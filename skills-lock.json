@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "skills": {
+    "robotics-design-patterns": {
+      "source": "arpitg1304/robotics-agent-skills",
+      "sourceType": "github",
+      "skillPath": "skills/robotics-design-patterns/SKILL.md",
+      "computedHash": "45a96f3dbdc2ce75a71216a478449ff5f451e253088e26575c0106340a227269"
+    }
+  }
+}

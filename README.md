@@ -1,1 +1,51 @@
 # cave-mapping
+
+Handheld cave mapper on ROS 2 Jazzy: Raspberry Pi, WitMotion WT901C IMU, two LDROBOT LD-D800
+2D lidars (one horizontal for SLAM, one tilted for the 3D sweep) and a webcam for photo pins.
+It works without GPS, WiFi or light, and never uses the magnetometer. The rig records raw data
+underground, and the final 3D map is rebuilt on a laptop afterwards.
+
+Design and roadmap: [docs/PLAN.md](docs/PLAN.md). Current stage: **0 — skeleton**.
+
+## Setup (Ubuntu 24.04 + ROS 2 Jazzy)
+
+```bash
+./scripts/install_deps.sh   # rosdep install for everything in src/ (uses sudo)
+./scripts/build.sh          # colcon build --symlink-install
+source install/setup.zsh     # or install/setup.bash in bash
+```
+
+Always build and test through `scripts/`: they force the system Python. If CMake picks up
+PlatformIO's venv or the conda env instead, the build fails (they lack numpy/catkin_pkg).
+
+## Run
+
+```bash
+ros2 launch cave_mapping_bringup rig.launch.py tilted_lidar_tilt_deg:=45
+```
+
+Open Foxglove Studio → *Open connection* → `ws://localhost:8765`, and add a 3D panel to see the rig
+model and TF tree. Change `tilted_lidar_tilt_deg` to match the measured mount angle. Measure the
+other sensor offsets and record them in
+[rig_geometry.yaml](src/cave_mapping_description/config/rig_geometry.yaml).
+
+| Launch argument | Default | Meaning |
+|---|---|---|
+| `tilted_lidar_tilt_deg` | `45.0` | Tilt of the 3D-sweep lidar; positive tips the front of its scan plane down |
+| `use_tilted_lidar` | `true` | Include the tilted lidar |
+| `use_camera` | `true` | Include the camera |
+| `use_foxglove` | `true` | Run `foxglove_bridge` |
+| `foxglove_address` | `127.0.0.1` | Bridge interface. The bridge has no authentication, so keep it on localhost or the Pi's wired link |
+| `use_sim_time` | `false` | Use `/clock` for bag replay |
+
+## Test
+
+```bash
+./scripts/test.sh
+```
+
+## Packages
+
+- `cave_mapping_msgs` — button, LED, health and photo-pin interfaces
+- `cave_mapping_description` — URDF/TF tree with the tilt as a launch argument
+- `cave_mapping_bringup` — top-level launch
