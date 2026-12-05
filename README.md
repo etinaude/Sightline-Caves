@@ -38,6 +38,17 @@ other sensor offsets and record them in
 | `foxglove_address` | `127.0.0.1` | Bridge interface. The bridge has no authentication, so keep it on localhost or the Pi's wired link |
 | `use_sim_time` | `false` | Use `/clock` for bag replay |
 
+## Livox Mid-360S test
+
+```bash
+./scripts/livox/setup.sh    # once: Livox SDK, ROS 2 driver and Viewer 2 under ~/livox (no root)
+./scripts/livox/viewer.sh   # Livox Viewer 2
+./scripts/livox/run.sh      # ROS 2 driver + RViz; add record:=true to record a bag
+```
+
+[docs/LIVOX_MID360S.md](docs/LIVOX_MID360S.md) covers wiring, the one-time firewall rule and
+troubleshooting.
+
 ## Test
 
 ```bash
