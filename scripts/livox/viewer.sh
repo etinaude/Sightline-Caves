@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Open Livox Viewer 2 with the lidar port set up. It finds the lidar by itself.
-# Close it before scripts/livox/run.sh: the lidar talks to one program at a time.
+# Close it before the ROS scripts (visualise.sh, record.sh, slam.sh): the lidar talks to one
+# program at a time.
 set -eo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 source "$here/env.sh"  # not -u safe, so source before enabling it

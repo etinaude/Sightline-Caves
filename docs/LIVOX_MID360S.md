@@ -17,7 +17,7 @@ sudo apt install ros-jazzy-pcl-ros
 | ROS 2 Jazzy (`ros-jazzy-desktop`, from apt) | `/opt/ros/jazzy`. Jazzy is the LTS for Ubuntu 24.04, which neon is built on, and the driver supports it |
 | Livox-SDK2 (upstream master `c0796f0`) | `~/livox/sdk` |
 | `livox_ros_driver2` 1.2.8 (upstream master `2144554`), built for Jazzy | `~/livox/ws` |
-| FAST-LIO2 (upstream `ROS2` branch `cc3c9e8`), for `run.sh --slam` | `~/livox/ws` |
+| FAST-LIO2 (upstream `ROS2` branch `cc3c9e8`), for `slam.sh` | `~/livox/ws` |
 | Livox Viewer 2 v2.5.9 for Linux | `~/livox/viewer2` |
 | Mid-360S manual, firmware 35.01.0113 and its release notes | `~/livox/downloads` |
 | NetworkManager profile `livox-mid360s`: `eno2` = `192.168.1.50/24`, no default route, not autoconnect | `nmcli connection show livox-mid360s` |
@@ -55,26 +55,35 @@ The viewer can also update the firmware. The latest file is
 
 Close the viewer before step 2: the lidar talks to one program at a time.
 
-## 2. ROS 2 + RViz
+## 2. ROS 2: three modes
+
+| Script | What it does | Saves |
+|---|---|---|
+| `scripts/livox/visualise.sh` | Live point cloud in RViz | Nothing |
+| `scripts/livox/record.sh` | Records the raw lidar and IMU data, to map from later | `<session>/bag/` |
+| `scripts/livox/slam.sh` | Real-time SLAM: FAST-LIO2 builds the map in RViz as you move | `<session>/map.pcd`, plus `<session>/bag/` with `--record` |
+
+Each script finds the lidar on 192.168.1.100-199, or takes its IP as the first argument.
+`<session>` is `~/cave_maps/livox_<date>_<time>/`, or the folder given with `-o DIR`. **Ctrl-C**
+stops any of them; `slam.sh` saves the map first. `--help` prints each script's options.
 
 ```bash
-scripts/livox/run.sh                  # finds the lidar on 192.168.1.100-199
-scripts/livox/run.sh 192.168.1.1XX    # or give its IP
+scripts/livox/visualise.sh
+scripts/livox/record.sh -o ~/cave_maps/entrance_test
+scripts/livox/slam.sh --record
 ```
 
-Each run gets a session folder, `~/cave_maps/livox_<date>_<time>/`, used only if something is
-saved. Options, in any order:
+Launch arguments go after the options, e.g. `rviz:=false` or `publish_freq:=20.0`. The full list
+is in `scripts/livox/mid360s.launch.py`.
 
-| Option | Meaning |
-|---|---|
-| `--slam` | Also run FAST-LIO2 and build a map (section 3) |
-| `--record` | Record `/livox/lidar` and `/livox/imu` to an MCAP bag in `<session>/bag/` |
-| `rviz:=false` | Don't open RViz |
-| `xfer_format:=1` | Publish Livox `CustomMsg` instead of `PointCloud2`. FAST-LIO needs it, RViz can't show it. `--slam` sets it |
-| `publish_freq:=20.0` | Point cloud rate in Hz (default 10) |
+**Recording format.** `record.sh` records the Livox `CustomMsg` format, because it keeps each
+point's capture time, which SLAM needs to undo the rig's motion during a scan. RViz and Foxglove
+can't display it, so `record.sh` shows progress lines instead of a picture: aim the lidar with
+`visualise.sh` first. Add `xfer_format:=0` to record viewable `PointCloud2` instead. A bag grows
+by about 4 MB/s, or 15 GB per hour.
 
 Topics, in frame `livox_frame`:
-- `/livox/lidar`: `PointCloud2`, or `CustomMsg` with `xfer_format:=1`.
+- `/livox/lidar`: `PointCloud2` in `visualise.sh`, `CustomMsg` in `record.sh` and `slam.sh`.
 - `/livox/imu`: the built-in IMU at 200 Hz.
 
 The driver only creates these topics once data arrives.
@@ -95,15 +104,13 @@ and connect to `ws://localhost:8765`.
 
 After the test, `nmcli connection down livox-mid360s` takes `eno2` off the lidar subnet.
 
-## 3. SLAM: building a map with FAST-LIO2
-
-```bash
-scripts/livox/run.sh --slam             # add --record to keep the raw data as well
-```
+## 3. More on SLAM
 
 FAST-LIO2 fuses the lidar with the built-in IMU, so it copes with a handheld rig tipping and
-turning. Hold the rig still for the first couple of seconds, while FAST-LIO measures gravity and
-the IMU biases. Then walk.
+turning. It starts 8 s after the driver (`slam_delay:=`): when the driver starts, it first sends
+a burst of queued data, and FAST-LIO initialised on that burst diverged. **Hold the rig still
+until the first scan shows in RViz** (about 10 s), while FAST-LIO measures gravity and the IMU
+biases. Then walk.
 
 RViz opens with FAST-LIO's view, in frame `camera_init` (where the rig started):
 - `/cloud_registered`: the latest scan, placed in the map.
@@ -117,12 +124,17 @@ Closing RViz doesn't stop SLAM. To save a snapshot without stopping:
 ros2 service call /map_save std_srvs/srv/Trigger
 ```
 
-Without `--slam`, `run.sh` only shows the live scans and builds no map.
+The FAST-LIO settings are in `scripts/livox/fast_lio_mid360s.yaml`; `slam_config:=FILE` uses
+another file. They are upstream's Mid-360 settings with three changes:
+- the lidar-IMU offset is fixed at the value from the Mid-360S manual;
+- points closer than 0.3 m are dropped (upstream: 0.5 m), which still keeps most of the
+  operator's body out;
+- the map is kept at 0.2 m resolution (upstream: 0.5 m).
 
-The FAST-LIO settings are in `scripts/livox/fast_lio_mid360s.yaml`. They are upstream's Mid-360
-settings, with the lidar-IMU offset fixed at the value from the Mid-360S manual. For narrow
-passages, smaller `filter_size_surf` and `filter_size_map` (e.g. 0.2 m) keep more detail, at
-some cost in CPU.
+The last two are for tight spaces. With the lidar at rest among objects 0.2–2.8 m away, the
+pose drifted 0.98 m in 40 s with upstream's settings and 0.09 m with these.
+
+First SLAM test (2026-12-05, lidar at rest): the pose stayed within 3 cm over 30 s.
 
 ## Troubleshooting
 
@@ -130,7 +142,8 @@ some cost in CPU.
 |---|---|
 | `No Ethernet link on eno2` | Is the lidar powered? Is the cable in `eno2`? For another port, set `LIVOX_IFACE=<name>` |
 | `No lidar found` | The lidar takes a few seconds to boot after power-on. Pass its IP from the serial number, or read it in Viewer 2 |
-| Lidar found but no points | The `ufw` rule above. Viewer 2 still open. A wrong IP passed to `run.sh` |
+| Lidar found but no points, or `bind failed` | Another script or Viewer 2 still has the lidar. The `ufw` rule above. A wrong IP |
+| The scripts stopped working after the laptop slept | Nothing to fix: the next script you start puts `eno2` back on the lidar subnet |
 | Ctrl-C takes ~2 s | The driver ignores SIGINT, so the launch kills it after 2 s |
 | `FAST-LIO isn't built` | `sudo apt install ros-jazzy-pcl-ros`, then `scripts/livox/setup.sh` |
 | The SLAM map smears or the path jumps | Start with the rig still. Move more slowly. Featureless spots, such as a long smooth tube, give FAST-LIO little to match |
@@ -139,4 +152,4 @@ some cost in CPU.
 
 Run `scripts/livox/setup.sh` again. It checks out the pinned commits, rebuilds, and skips
 Viewer 2 on anything but x86_64, because Livox only ships it for x86_64. On the Pi, set
-`LIVOX_IFACE=eth0` (or the right port) for `setup.sh`, `run.sh` and `viewer.sh`.
+`LIVOX_IFACE=eth0` (or the right port) for all the scripts.

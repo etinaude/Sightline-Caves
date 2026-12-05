@@ -10,6 +10,7 @@ LIVOX_HOST_IP="${LIVOX_HOST_IP:-192.168.1.50}"  # this computer, as the Mid-360S
 LIVOX_NM_CON="${LIVOX_NM_CON:-livox-mid360s}"   # NetworkManager profile that sets that address
 LIVOX_SDK="$LIVOX_HOME/sdk"
 LIVOX_WS="$LIVOX_HOME/ws"
+LIVOX_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Source the driver workspace built by setup.sh.
 livox_source_ws() {
@@ -59,4 +60,97 @@ livox_find_lidar() {
     sleep 1
   done
   return 1
+}
+
+# Parse the arguments visualise.sh, record.sh and slam.sh share into LIDAR_IP, OUT_DIR (and
+# LIVOX_OUT_GIVEN), LIVOX_RECORD and LIVOX_LAUNCH_ARGS (name:=value launch arguments, passed on).
+livox_parse_args() {
+  LIDAR_IP=""
+  OUT_DIR=""
+  LIVOX_OUT_GIVEN=false
+  LIVOX_RECORD=false
+  LIVOX_LAUNCH_ARGS=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h | --help)
+        sed -n '2,/^[^#]/{/^#/s/^# \{0,1\}//p}' "$0"  # the calling script's header comment
+        exit 0
+        ;;
+      -o | --out)
+        if [ $# -lt 2 ]; then
+          echo "$1 needs a folder" >&2
+          exit 1
+        fi
+        OUT_DIR=$(realpath -m "$2")
+        LIVOX_OUT_GIVEN=true
+        shift
+        ;;
+      --record) LIVOX_RECORD=true ;;
+      -*)
+        echo "Unknown option $1 (see $0 --help)" >&2
+        exit 1
+        ;;
+      *)
+        if [[ $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          LIDAR_IP="$1"
+        else
+          LIVOX_LAUNCH_ARGS+=("$1")
+        fi
+        ;;
+    esac
+    shift
+  done
+  if [ -z "$OUT_DIR" ]; then
+    OUT_DIR="$HOME/cave_maps/livox_$(date +%Y%m%d_%H%M%S)"
+  fi
+}
+
+# Put the lidar port on the lidar's subnet and, unless LIDAR_IP is set, find the lidar.
+livox_connect() {
+  local found
+  livox_net_up
+  if [ -z "$LIDAR_IP" ]; then
+    if ! found=$(livox_find_lidar); then
+      echo "No lidar found. Pass its IP: 192.168.1.1XX, XX = last two digits of its serial." >&2
+      exit 1
+    fi
+    LIDAR_IP=$(head -n 1 <<<"$found")
+    if [ "$(wc -l <<<"$found")" -gt 1 ]; then
+      echo "Several lidars answered ($(tr '\n' ' ' <<<"$found")); using $LIDAR_IP." >&2
+    fi
+  fi
+  echo "Lidar: $LIDAR_IP, this computer: $LIVOX_HOST_IP on $LIVOX_IFACE" >&2
+}
+
+# The launch command, with the mode's own arguments before the user's so the user's win.
+livox_launch_cmd() {
+  LIVOX_LAUNCH=(ros2 launch "$LIVOX_SCRIPTS/mid360s.launch.py" lidar_ip:="$LIDAR_IP"
+    host_ip:="$LIVOX_HOST_IP" out_dir:="$OUT_DIR" "$@" "${LIVOX_LAUNCH_ARGS[@]}")
+}
+
+# Run LIVOX_LAUNCH in its own session, so that Ctrl-C (or closing the terminal) reaches only the
+# calling script. That then runs the function named in $1, if any (slam.sh saves the map), and
+# stops the launch. `env --default-signal` undoes bash ignoring SIGINT in background jobs.
+livox_supervise() {
+  LIVOX_STOP_HOOK="$1"
+  LIVOX_STOPPING=false
+  env --default-signal=INT setsid "${LIVOX_LAUNCH[@]}" &
+  LIVOX_LAUNCH_PID=$!
+  trap livox_stop INT TERM HUP
+  while kill -0 "$LIVOX_LAUNCH_PID" 2>/dev/null; do
+    wait "$LIVOX_LAUNCH_PID" || true
+  done
+  trap - INT TERM HUP
+}
+
+livox_stop() {
+  if $LIVOX_STOPPING; then
+    return 0
+  fi
+  LIVOX_STOPPING=true
+  echo >&2
+  if [ -n "$LIVOX_STOP_HOOK" ]; then
+    "$LIVOX_STOP_HOOK" || true
+  fi
+  kill -INT "$LIVOX_LAUNCH_PID" 2>/dev/null || true
 }

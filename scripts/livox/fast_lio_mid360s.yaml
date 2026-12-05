@@ -1,12 +1,16 @@
-# FAST-LIO2 for the Livox Mid-360S, used by mid360s.launch.py slam:=true.
-# Upstream config/mid360.yaml with one change, marked CHANGED. map_file_path is set by the launch.
+# FAST-LIO2 for the Livox Mid-360S, used by slam.sh (mid360s.launch.py slam:=true).
+# Upstream config/mid360.yaml with the changes marked CHANGED. map_file_path is set by the launch.
+#
+# The blind and filter_size changes are for tight spaces. With the lidar at rest among objects
+# 0.2-2.8 m away (2026-12-05), the pose drifted up to 0.98 m in 40 s with upstream's
+# blind 0.5 / filters 0.5, 0.06 m with 0.1 / 0.2, and 0.09 m with 0.3 / 0.2 (these settings).
 /**:
     ros__parameters:
         feature_extract_enable: false
         point_filter_num: 3
         max_iteration: 3
-        filter_size_surf: 0.5
-        filter_size_map: 0.5
+        filter_size_surf: 0.2            # CHANGED (upstream 0.5), m
+        filter_size_map: 0.2             # CHANGED (upstream 0.5), m
         cube_side_length: 1000.0
         runtime_pos_log_enable: false
 
@@ -19,7 +23,8 @@
         preprocess:
             lidar_type: 1                # Livox CustomMsg: the launch sets the driver's xfer_format to 1
             scan_line:  4
-            blind: 0.5                   # m; drops the operator's own body
+            blind: 0.3                   # CHANGED (upstream 0.5), m: points closer are dropped,
+                                         # which keeps most of the operator's body out of the map
             timestamp_unit: 3
             scan_rate: 10
 

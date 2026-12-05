@@ -2,7 +2,7 @@
 # Install the Livox Mid-360S software under ~/livox (LIVOX_HOME), without root:
 #   - Livox-SDK2, installed to ~/livox/sdk rather than /usr/local
 #   - livox_ros_driver2, built for ROS 2 Jazzy in the colcon workspace ~/livox/ws
-#   - FAST-LIO2 (for run.sh --slam) in the same workspace, if its apt dependencies are installed
+#   - FAST-LIO2 (for slam.sh) in the same workspace, if its apt dependencies are installed
 #   - Livox Viewer 2 (x86_64 only) in ~/livox/viewer2
 #   - a NetworkManager profile that gives the lidar port 192.168.1.50/24
 # Safe to re-run. Steps that need root (apt packages, the firewall rule) are printed instead.
@@ -54,7 +54,13 @@ rm -rf "$driver/launch"
 cp -r "$driver/launch_ROS2" "$driver/launch"
 
 echo "== FAST-LIO2 -> $LIVOX_WS"
-checkout "$FASTLIO_URL" "$LIVOX_WS/src/FAST_LIO" "$FASTLIO_REF"
+fastlio="$LIVOX_WS/src/FAST_LIO"
+if [ -d "$fastlio/.git" ]; then
+  git -C "$fastlio" checkout --quiet -- CMakeLists.txt  # undo the patch below before checkout
+fi
+checkout "$FASTLIO_URL" "$fastlio" "$FASTLIO_REF"
+# Its CMakeLists forces C++14, but Jazzy's rclcpp headers need C++17.
+sed -i 's/c++14/c++17/g; s/CMAKE_CXX_STANDARD 14/CMAKE_CXX_STANDARD 17/' "$fastlio/CMakeLists.txt"
 missing_debs=()
 for deb in "${FASTLIO_DEBS[@]}"; do
   dpkg -s "$deb" >/dev/null 2>&1 || missing_debs+=("$deb")
@@ -91,7 +97,7 @@ else
 fi
 
 echo "== NetworkManager profile '$LIVOX_NM_CON' on $LIVOX_IFACE"
-# Not autoconnect, so whatever profile normally owns the port keeps it until run.sh asks.
+# Not autoconnect, so whatever profile normally owns the port keeps it until a script asks.
 if nmcli -g NAME connection show | grep -qxF "$LIVOX_NM_CON"; then
   echo "already exists"
 elif ! nmcli connection add type ethernet con-name "$LIVOX_NM_CON" ifname "$LIVOX_IFACE" \
@@ -114,7 +120,7 @@ echo "Driver library links against $(ldd "$LIVOX_WS/install/livox_ros_driver2/li
 if [ ${#missing_debs[@]} -gt 0 ]; then
   cat <<EOF
 
-FAST-LIO (run.sh --slam) isn't built. Install what it needs, then re-run this script:
+FAST-LIO (slam.sh) isn't built. Install what it needs, then re-run this script:
   sudo apt install ${missing_debs[*]}
 EOF
 else
@@ -129,4 +135,4 @@ ufw is active. If the lidar is found but no points arrive, allow its traffic (ne
 EOF
 fi
 echo
-echo "Done. Next: scripts/livox/viewer.sh (Livox Viewer 2) or scripts/livox/run.sh (ROS 2 + RViz)."
+echo "Done. Next: scripts/livox/viewer.sh (Livox Viewer 2) or the ROS 2 modes: visualise.sh, record.sh, slam.sh."

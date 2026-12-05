@@ -2,8 +2,8 @@
 
     ros2 launch scripts/livox/mid360s.launch.py lidar_ip:=192.168.1.1XX [slam:=true]
 
-scripts/livox/run.sh finds the lidar and calls this. The driver reads its IPs from a JSON file,
-so this writes one from the driver's MID360s_config.json with the IPs filled in.
+visualise.sh, record.sh and slam.sh find the lidar and call this. The driver reads its IPs from
+a JSON file, so this writes one from the driver's MID360s_config.json with the IPs filled in.
 
 Topics: /livox/lidar (PointCloud2, or Livox CustomMsg with xfer_format:=1 or slam:=true) and
 /livox/imu (the built-in IMU, 200 Hz), both in frame livox_frame.
@@ -11,7 +11,7 @@ Topics: /livox/lidar (PointCloud2, or Livox CustomMsg with xfer_format:=1 or sla
 With slam:=true, FAST-LIO2 also publishes /cloud_registered (latest scan), /Laser_map (the map so
 far), /Odometry and /path in frame camera_init, and
     ros2 service call /map_save std_srvs/srv/Trigger
-writes the map to <out_dir>/map.pcd. run.sh calls that when you press Ctrl-C.
+writes the map to <out_dir>/map.pcd. slam.sh calls that when you press Ctrl-C.
 """
 
 import json
@@ -21,7 +21,7 @@ import time
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction, TimerAction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
@@ -73,16 +73,19 @@ def _launch(context):
     rviz_config = os.path.join(driver_share, 'config', 'display_point_cloud_ROS2.rviz')
     if slam:
         os.makedirs(out_dir, exist_ok=True)
-        actions.append(Node(
+        # When its publishers come up, the driver first sends a burst of queued data: ~2 s of
+        # clouds and sparse IMU samples. FAST-LIO initialised on that burst diverges, so start it
+        # once the data is streaming steadily.
+        actions.append(TimerAction(period=float(arg('slam_delay')), actions=[Node(
             package='fast_lio',
             executable='fastlio_mapping',
             name='fast_lio',
             output='screen',
             parameters=[
-                os.path.join(HERE, 'fast_lio_mid360s.yaml'),
+                os.path.expanduser(arg('slam_config')),
                 {'map_file_path': os.path.join(out_dir, 'map.pcd')},
             ],
-        ))
+        )]))
         rviz_config = os.path.join(
             get_package_share_directory('fast_lio'), 'rviz', 'fastlio.rviz')
 
@@ -106,6 +109,12 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'slam', default_value='false',
             description='Run FAST-LIO2 and build a map (forces xfer_format 1)'),
+        DeclareLaunchArgument(
+            'slam_config', default_value=os.path.join(HERE, 'fast_lio_mid360s.yaml'),
+            description='FAST-LIO parameters file'),
+        DeclareLaunchArgument(
+            'slam_delay', default_value='8.0',
+            description='Seconds after the driver starts before FAST-LIO starts'),
         DeclareLaunchArgument(
             'xfer_format', default_value='0',
             description='0 = PointCloud2 (RViz/Foxglove), 1 = Livox CustomMsg (FAST-LIO)'),

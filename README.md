@@ -43,7 +43,9 @@ other sensor offsets and record them in
 ```bash
 ./scripts/livox/setup.sh    # once: Livox SDK, ROS 2 driver and Viewer 2 under ~/livox (no root)
 ./scripts/livox/viewer.sh   # Livox Viewer 2
-./scripts/livox/run.sh      # ROS 2 driver + RViz; --slam builds a map, --record saves a bag
+./scripts/livox/visualise.sh   # live point cloud in RViz
+./scripts/livox/record.sh      # record lidar + IMU to ~/cave_maps/livox_<time>/bag (or -o DIR)
+./scripts/livox/slam.sh        # real-time FAST-LIO2 map in RViz; Ctrl-C saves map.pcd
 ```
 
 [docs/LIVOX_MID360S.md](docs/LIVOX_MID360S.md) covers wiring, the one-time firewall rule and
