@@ -31,7 +31,8 @@ sudo ufw allow in on eno2 from 192.168.1.0/24 comment 'Livox Mid-360S'
   wires and an RJ-45. Plug the RJ-45 into `eno2`, or set `LIVOX_IFACE` to another port, e.g.
   a USB-Ethernet adapter (`ip -br link` lists them).
 - **Address:** the lidar ships at `192.168.1.1XX`, where XX is the last two digits of the
-  serial number on its label.
+  serial number on its label. Our unit is at `192.168.1.161` (MAC `f8:40:68:6e:f7:9a`) and
+  links at 100 Mb/s.
 
 ## 1. Livox Viewer 2 (no ROS)
 
@@ -76,6 +77,9 @@ source ~/livox/ws/install/setup.zsh
 ros2 topic hz /livox/lidar    # ~10 Hz
 ros2 topic hz /livox/imu      # ~200 Hz
 ```
+
+First bench test (2026-12-05): `/livox/lidar` at 9.8 Hz with ~20,000 points per cloud
+(200k points/s), and `/livox/imu` at 200 Hz.
 
 To use Foxglove instead of RViz, start `ros2 launch foxglove_bridge foxglove_bridge_launch.xml`
 and connect to `ws://localhost:8765`.
