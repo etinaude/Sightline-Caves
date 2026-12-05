@@ -1,22 +1,29 @@
 # Livox Mid-360S bench test
 
-How to get the Mid-360S showing points on the laptop: first in Livox Viewer 2, then in ROS 2.
+How to get the Mid-360S showing points on the laptop: first in Livox Viewer 2, then in ROS 2,
+then building a map with FAST-LIO2.
 
 ## What's installed
 
-`scripts/livox/setup.sh` installs everything below without root. It is safe to re-run.
+`scripts/livox/setup.sh` installs everything below without root. It is safe to re-run. The one
+apt package it needs, for FAST-LIO, must be installed first:
+
+```bash
+sudo apt install ros-jazzy-pcl-ros
+```
 
 | What | Where |
 |---|---|
 | ROS 2 Jazzy (`ros-jazzy-desktop`, from apt) | `/opt/ros/jazzy`. Jazzy is the LTS for Ubuntu 24.04, which neon is built on, and the driver supports it |
 | Livox-SDK2 (upstream master `c0796f0`) | `~/livox/sdk` |
 | `livox_ros_driver2` 1.2.8 (upstream master `2144554`), built for Jazzy | `~/livox/ws` |
+| FAST-LIO2 (upstream `ROS2` branch `cc3c9e8`), for `run.sh --slam` | `~/livox/ws` |
 | Livox Viewer 2 v2.5.9 for Linux | `~/livox/viewer2` |
 | Mid-360S manual, firmware 35.01.0113 and its release notes | `~/livox/downloads` |
 | NetworkManager profile `livox-mid360s`: `eno2` = `192.168.1.50/24`, no default route, not autoconnect | `nmcli connection show livox-mid360s` |
 
-**Once, before the first test:** `ufw` is active and drops the lidar's broadcasts and UDP data.
-Allow the lidar subnet on the lidar port:
+`ufw` is active on this laptop but let the lidar's data through on the first test. If the lidar
+is found but no points arrive, allow the lidar subnet on the lidar port:
 
 ```bash
 sudo ufw allow in on eno2 from 192.168.1.0/24 comment 'Livox Mid-360S'
@@ -55,14 +62,16 @@ scripts/livox/run.sh                  # finds the lidar on 192.168.1.100-199
 scripts/livox/run.sh 192.168.1.1XX    # or give its IP
 ```
 
-Add launch arguments after the IP, or on their own:
+Each run gets a session folder, `~/cave_maps/livox_<date>_<time>/`, used only if something is
+saved. Options, in any order:
 
-| Argument | Default | Meaning |
-|---|---|---|
-| `record:=true` | `false` | Record `/livox/lidar` and `/livox/imu` to an MCAP bag in `~/cave_maps/livox_<date>_<time>/` |
-| `rviz:=false` | `true` | Don't open RViz |
-| `xfer_format:=1` | `0` | Publish Livox `CustomMsg`, which FAST-LIO needs but RViz can't show |
-| `publish_freq:=20.0` | `10.0` | Point cloud rate, Hz |
+| Option | Meaning |
+|---|---|
+| `--slam` | Also run FAST-LIO2 and build a map (section 3) |
+| `--record` | Record `/livox/lidar` and `/livox/imu` to an MCAP bag in `<session>/bag/` |
+| `rviz:=false` | Don't open RViz |
+| `xfer_format:=1` | Publish Livox `CustomMsg` instead of `PointCloud2`. FAST-LIO needs it, RViz can't show it. `--slam` sets it |
+| `publish_freq:=20.0` | Point cloud rate in Hz (default 10) |
 
 Topics, in frame `livox_frame`:
 - `/livox/lidar`: `PointCloud2`, or `CustomMsg` with `xfer_format:=1`.
@@ -86,6 +95,35 @@ and connect to `ws://localhost:8765`.
 
 After the test, `nmcli connection down livox-mid360s` takes `eno2` off the lidar subnet.
 
+## 3. SLAM: building a map with FAST-LIO2
+
+```bash
+scripts/livox/run.sh --slam             # add --record to keep the raw data as well
+```
+
+FAST-LIO2 fuses the lidar with the built-in IMU, so it copes with a handheld rig tipping and
+turning. Hold the rig still for the first couple of seconds, while FAST-LIO measures gravity and
+the IMU biases. Then walk.
+
+RViz opens with FAST-LIO's view, in frame `camera_init` (where the rig started):
+- `/cloud_registered`: the latest scan, placed in the map.
+- `/Laser_map`: the map so far.
+- `/Odometry` and `/path`: where the rig is and where it has been.
+
+**Ctrl-C in the terminal** saves the map to `<session>/map.pcd`, then stops everything.
+Closing RViz doesn't stop SLAM. To save a snapshot without stopping:
+
+```bash
+ros2 service call /map_save std_srvs/srv/Trigger
+```
+
+Without `--slam`, `run.sh` only shows the live scans and builds no map.
+
+The FAST-LIO settings are in `scripts/livox/fast_lio_mid360s.yaml`. They are upstream's Mid-360
+settings, with the lidar-IMU offset fixed at the value from the Mid-360S manual. For narrow
+passages, smaller `filter_size_surf` and `filter_size_map` (e.g. 0.2 m) keep more detail, at
+some cost in CPU.
+
 ## Troubleshooting
 
 | Symptom | Check |
@@ -94,6 +132,8 @@ After the test, `nmcli connection down livox-mid360s` takes `eno2` off the lidar
 | `No lidar found` | The lidar takes a few seconds to boot after power-on. Pass its IP from the serial number, or read it in Viewer 2 |
 | Lidar found but no points | The `ufw` rule above. Viewer 2 still open. A wrong IP passed to `run.sh` |
 | Ctrl-C takes ~2 s | The driver ignores SIGINT, so the launch kills it after 2 s |
+| `FAST-LIO isn't built` | `sudo apt install ros-jazzy-pcl-ros`, then `scripts/livox/setup.sh` |
+| The SLAM map smears or the path jumps | Start with the rig still. Move more slowly. Featureless spots, such as a long smooth tube, give FAST-LIO little to match |
 
 ## Re-installing, or the Pi
 

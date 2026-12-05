@@ -2,9 +2,10 @@
 # Install the Livox Mid-360S software under ~/livox (LIVOX_HOME), without root:
 #   - Livox-SDK2, installed to ~/livox/sdk rather than /usr/local
 #   - livox_ros_driver2, built for ROS 2 Jazzy in the colcon workspace ~/livox/ws
+#   - FAST-LIO2 (for run.sh --slam) in the same workspace, if its apt dependencies are installed
 #   - Livox Viewer 2 (x86_64 only) in ~/livox/viewer2
 #   - a NetworkManager profile that gives the lidar port 192.168.1.50/24
-# Safe to re-run. The firewall rule needs root, so it is printed at the end instead.
+# Safe to re-run. Steps that need root (apt packages, the firewall rule) are printed instead.
 set -eo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 source "$here/env.sh"  # not -u safe, so source before enabling it
@@ -15,6 +16,11 @@ SDK_URL=https://github.com/Livox-SDK/Livox-SDK2.git
 SDK_REF=c0796f04c143143899c87a773d9f6b7136453c0b
 DRIVER_URL=https://github.com/Livox-SDK/livox_ros_driver2.git
 DRIVER_REF=21445540f0d100dc86a7e6df312dd70bbdb4afdf
+# FAST-LIO2's ROS 2 branch, 2026-10-25.
+FASTLIO_URL=https://github.com/hku-mars/FAST_LIO.git
+FASTLIO_REF=cc3c9e8b1469b33b8072764d6db2348ed6dc597f
+# What FAST-LIO needs from apt beyond ros-jazzy-desktop.
+FASTLIO_DEBS=("ros-$ROS_DISTRO-pcl-ros")
 # From https://www.livoxtech.com/mid-360s/downloads
 VIEWER_NAME=Viewer2_2.5.9_Linux
 VIEWER_URL="https://terra-1-g.djicdn.com/65c028cd298f4669a7f0e40e50ba1131/Mid-360S/Livox%20Viewer%202-%20Ubuntu/$VIEWER_NAME.zip"
@@ -28,6 +34,7 @@ checkout() {  # url dir ref
     git -C "$2" fetch --quiet origin
   fi
   git -C "$2" checkout --quiet --detach "$3"
+  git -C "$2" submodule update --quiet --init --recursive
 }
 
 echo "== Livox-SDK2 -> $LIVOX_SDK"
@@ -45,9 +52,23 @@ checkout "$DRIVER_URL" "$driver" "$DRIVER_REF"
 cp -f "$driver/package_ROS2.xml" "$driver/package.xml"
 rm -rf "$driver/launch"
 cp -r "$driver/launch_ROS2" "$driver/launch"
+
+echo "== FAST-LIO2 -> $LIVOX_WS"
+checkout "$FASTLIO_URL" "$LIVOX_WS/src/FAST_LIO" "$FASTLIO_REF"
+missing_debs=()
+for deb in "${FASTLIO_DEBS[@]}"; do
+  dpkg -s "$deb" >/dev/null 2>&1 || missing_debs+=("$deb")
+done
+skip=()
+if [ ${#missing_debs[@]} -gt 0 ]; then
+  echo "Skipping the FAST-LIO build: it needs ${missing_debs[*]}"
+  skip=(--packages-skip fast_lio)
+fi
+
+echo "== colcon build"
 # The driver's CMake only looks for the SDK in /usr/local, so point it at ours, and bake the SDK
 # path into the library's RPATH so nothing needs LD_LIBRARY_PATH at run time.
-(cd "$LIVOX_WS" && colcon build --base-paths src --cmake-args \
+(cd "$LIVOX_WS" && colcon build --base-paths src "${skip[@]}" --cmake-args \
   -DROS_EDITION=ROS2 -DDISTRO_ROS="$ROS_DISTRO" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
   -DCMAKE_LIBRARY_PATH="$LIVOX_SDK/lib" -DCMAKE_INCLUDE_PATH="$LIVOX_SDK/include" \
   -DCMAKE_INSTALL_RPATH="$LIVOX_SDK/lib")
@@ -90,10 +111,20 @@ if [ -n "$missing" ]; then
 fi
 echo "Driver library links against $(ldd "$LIVOX_WS/install/livox_ros_driver2/lib/liblivox_ros_driver2.so" | grep -o '/[^ ]*liblivox_lidar_sdk_shared.so')"
 
+if [ ${#missing_debs[@]} -gt 0 ]; then
+  cat <<EOF
+
+FAST-LIO (run.sh --slam) isn't built. Install what it needs, then re-run this script:
+  sudo apt install ${missing_debs[*]}
+EOF
+else
+  ros2 pkg prefix fast_lio
+fi
+
 if systemctl is-active --quiet ufw; then
   cat <<EOF
 
-ufw is active and will drop the lidar's UDP traffic. Allow it once (needs your password):
+ufw is active. If the lidar is found but no points arrive, allow its traffic (needs your password):
   sudo ufw allow in on $LIVOX_IFACE from 192.168.1.0/24 comment 'Livox Mid-360S'
 EOF
 fi
