@@ -1,0 +1,2 @@
+# Installed into ~/livox/venv by scripts/map_merge.sh on first run.
+open3d-cpu==0.20.0

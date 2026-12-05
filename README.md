@@ -51,10 +51,22 @@ other sensor offsets and record them in
 [docs/LIVOX_MID360S.md](docs/LIVOX_MID360S.md) covers wiring, the one-time firewall rule and
 troubleshooting.
 
+## Merge scans
+
+```bash
+./scripts/map_merge.sh         # drop several map.pcd files (or session folders) in the browser
+./scripts/map_merge.sh A.pcd B.pcd --view   # or merge in the terminal, then explore the result
+```
+
+It lines the maps up by shape, refuses files that aren't of the same place or don't overlap
+enough, writes `~/cave_maps/merged_<time>/merged.pcd`, and opens a 3D explorer with orbit and
+fly-through modes. See [docs/MAP_MERGE.md](docs/MAP_MERGE.md).
+
 ## Test
 
 ```bash
 ./scripts/test.sh
+./scripts/test_map_merge.sh   # the scan merge
 ```
 
 ## Packages

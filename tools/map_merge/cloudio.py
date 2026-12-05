@@ -1,0 +1,110 @@
+"""Point-cloud files: reading through Open3D, writing PCD and PLY with the merge's extra fields."""
+
+import os
+
+import numpy as np
+
+EXTENSIONS = ('.pcd', '.ply', '.xyz', '.xyzn', '.xyzrgb', '.pts')
+
+
+class CloudError(Exception):
+    """A file that can't be used, explained for the user."""
+
+
+def read_cloud(path, label=None):
+    """Return (xyz float64 (N, 3), intensity float32 (N,) or None), without invalid points."""
+    import open3d as o3d
+
+    label = label or os.path.basename(path)
+    ext = os.path.splitext(path)[1].lower()
+    if ext not in EXTENSIONS:
+        raise CloudError(f"{label}: can't read {ext or 'files without an extension'}; "
+                         f"use {', '.join(e[1:].upper() for e in EXTENSIONS)}")
+    if not os.path.isfile(path):
+        raise CloudError(f'{label}: file not found')
+    if os.path.getsize(path) == 0:
+        raise CloudError(f'{label} is empty')
+    try:
+        pc = o3d.t.io.read_point_cloud(path)
+    except RuntimeError as e:
+        raise CloudError(f"{label}: couldn't read it ({e})") from e
+    if 'positions' not in pc.point or pc.point.positions.shape[0] == 0:
+        raise CloudError(f'{label}: no points in it. It may be damaged, or not a point cloud.')
+    xyz = pc.point.positions.numpy().astype(np.float64)
+    intensity = None
+    if 'intensity' in pc.point:
+        intensity = pc.point['intensity'].numpy().reshape(-1).astype(np.float32)
+    # Drivers write points with no return as (0, 0, 0).
+    keep = np.isfinite(xyz).all(1) & np.any(xyz != 0, axis=1)
+    if intensity is not None:
+        keep &= np.isfinite(intensity)
+        intensity = intensity[keep]
+    xyz = xyz[keep]
+    if len(xyz) == 0:
+        raise CloudError(f'{label}: none of its points are valid')
+    return xyz, intensity
+
+
+def thin(xyz, resolution):
+    """Indices that keep one point (the first) per cube of side `resolution`, in input order."""
+    if resolution <= 0 or len(xyz) == 0:
+        return np.arange(len(xyz))
+    cells = np.floor(xyz / resolution).astype(np.int64)
+    cells -= cells.min(0)
+    span = cells.max(0) + 1
+    if np.prod(span.astype(np.float64)) < 2.0 ** 62:
+        keys = (cells[:, 0] * span[1] + cells[:, 1]) * span[2] + cells[:, 2]
+        _, first = np.unique(keys, return_index=True)
+    else:
+        _, first = np.unique(cells, axis=0, return_index=True)
+    return np.sort(first)
+
+
+def write_pcd(path, xyz, intensity, source):
+    """Binary PCD with fields x y z intensity source (the input file each point came from)."""
+    rec = np.empty(len(xyz), [('x', '<f4'), ('y', '<f4'), ('z', '<f4'),
+                              ('intensity', '<f4'), ('source', 'u1')])
+    rec['x'], rec['y'], rec['z'] = xyz[:, 0], xyz[:, 1], xyz[:, 2]
+    rec['intensity'] = intensity
+    rec['source'] = source
+    header = ('# .PCD v0.7 - Point Cloud Data file format\nVERSION 0.7\n'
+              'FIELDS x y z intensity source\nSIZE 4 4 4 4 1\nTYPE F F F F U\nCOUNT 1 1 1 1 1\n'
+              f'WIDTH {len(xyz)}\nHEIGHT 1\nVIEWPOINT 0 0 0 1 0 0 0\nPOINTS {len(xyz)}\n'
+              'DATA binary\n')
+    with open(path, 'wb') as f:
+        f.write(header.encode('ascii'))
+        f.write(rec.tobytes())
+
+
+def write_ply(path, xyz, intensity, source):
+    """Binary PLY with x y z intensity source, coloured by height for viewers that want colour."""
+    rec = np.empty(len(xyz), [('x', '<f4'), ('y', '<f4'), ('z', '<f4'), ('intensity', '<f4'),
+                              ('source', 'u1'), ('red', 'u1'), ('green', 'u1'), ('blue', 'u1')])
+    rec['x'], rec['y'], rec['z'] = xyz[:, 0], xyz[:, 1], xyz[:, 2]
+    rec['intensity'] = intensity
+    rec['source'] = source
+    rgb = height_colours(xyz[:, 2])
+    rec['red'], rec['green'], rec['blue'] = rgb[:, 0], rgb[:, 1], rgb[:, 2]
+    header = ('ply\nformat binary_little_endian 1.0\ncomment merged by cave-mapping map_merge\n'
+              f'element vertex {len(xyz)}\n'
+              'property float x\nproperty float y\nproperty float z\nproperty float intensity\n'
+              'property uchar source\nproperty uchar red\nproperty uchar green\n'
+              'property uchar blue\nend_header\n')
+    with open(path, 'wb') as f:
+        f.write(header.encode('ascii'))
+        f.write(rec.tobytes())
+
+
+def height_colours(z):
+    """uint8 RGB from blue (low) through green to red (high), over the 2nd-98th percentile."""
+    if len(z) == 0:
+        return np.zeros((0, 3), np.uint8)
+    lo, hi = np.percentile(z, [2, 98])
+    t = np.clip((z - lo) / max(hi - lo, 1e-9), 0, 1)
+    # Piecewise-linear blue -> cyan -> green -> yellow -> red.
+    stops = np.array([[0.19, 0.07, 0.99], [0.07, 0.75, 0.93], [0.25, 0.85, 0.35],
+                      [0.98, 0.83, 0.12], [0.85, 0.15, 0.10]])
+    x = t * (len(stops) - 1)
+    i = np.minimum(x.astype(int), len(stops) - 2)
+    f = (x - i)[:, None]
+    return np.round(255 * (stops[i] * (1 - f) + stops[i + 1] * f)).astype(np.uint8)

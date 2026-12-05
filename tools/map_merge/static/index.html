@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="token" content="__TOKEN__">
+<title>Scan merge</title>
+<link rel="stylesheet" href="/static/style.css">
+<script type="importmap">
+{"imports": {"three": "/static/vendor/three.module.js", "three/addons/": "/static/vendor/"}}
+</script>
+<script type="module" src="/static/app.js"></script>
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<div id="placeholder">
+  <p class="big">Drop scan files here</p>
+  <p>map.pcd files from slam.sh sessions, or whole session folders.<br>
+     They are lined up by shape and merged into one map you can explore.</p>
+</div>
+
+<div id="drop-overlay" hidden><p>Drop to add</p></div>
+
+<aside id="panel">
+  <header>
+    <h1>Scan merge</h1>
+    <button id="collapse" class="icon" title="Hide this panel (H)" aria-label="Hide panel">&#x2039;</button>
+  </header>
+
+  <section>
+    <div id="dropzone" role="button" tabindex="0">
+      <strong>Drop scan files or session folders</strong>
+      <span>PCD, PLY, XYZ or PTS, or click to choose files</span>
+    </div>
+    <input type="file" id="picker" multiple accept=".pcd,.ply,.xyz,.xyzn,.xyzrgb,.pts" hidden>
+    <ol id="files"></ol>
+    <p id="frame-hint" class="hint" hidden>The merged map keeps the position and heading of the
+      first file. Drag files to reorder.</p>
+    <details id="settings">
+      <summary>Settings</summary>
+      <label>Minimum overlap
+        <span><input id="min-overlap" type="number" min="0" max="100" step="1" value="5"> %</span></label>
+      <p class="hint">How much of each map must overlap the others.</p>
+      <label>Registration voxel
+        <span><input id="voxel" type="number" min="0" step="0.01" placeholder="auto"> m</span></label>
+      <p class="hint">Detail used to line the maps up; auto picks 5–25 cm from the maps.</p>
+      <label>Output point spacing
+        <span><input id="resolution" type="number" min="0" step="0.005" value="0.02"> m</span></label>
+      <p class="hint">Points closer than this are thinned out; 0 keeps them all.</p>
+    </details>
+    <div class="buttons">
+      <button id="run" class="primary" disabled>Merge</button>
+      <button id="cancel" hidden>Cancel</button>
+      <button id="clear" disabled>Clear</button>
+    </div>
+  </section>
+
+  <section id="progress" hidden>
+    <div class="bar"><div id="bar"></div></div>
+    <pre id="log"></pre>
+  </section>
+
+  <section id="error" hidden>
+    <h2 id="error-title">Can't merge these files</h2>
+    <p id="error-text"></p>
+  </section>
+
+  <section id="result" hidden>
+    <h2 id="result-title">Merged</h2>
+    <table id="result-table"></table>
+    <ul id="warnings"></ul>
+    <p id="out-dir" class="path"></p>
+    <div class="buttons" id="downloads"></div>
+  </section>
+
+  <section id="controls" hidden>
+    <h2>View</h2>
+    <div class="seg" id="colour-mode" role="group" aria-label="Colour by">
+      <button data-mode="height" class="on">Height</button>
+      <button data-mode="scan">Scan</button>
+      <button data-mode="intensity">Intensity</button>
+    </div>
+    <div id="legend"></div>
+    <label class="row">Point size <input type="range" id="point-size" min="0" max="100" value="40"></label>
+    <label class="row"><span><input type="checkbox" id="edl" checked> Depth shading</span></label>
+    <div class="buttons">
+      <button id="fly">Fly through (F)</button>
+      <button id="reset">Reset view (R)</button>
+    </div>
+    <p class="hint">Drag to turn, right-drag to pan, scroll to zoom, double-click a point to
+      orbit around it. H hides this panel.</p>
+    <p id="stats" class="hint"></p>
+  </section>
+</aside>
+
+<button id="expand" class="icon" title="Show the panel (H)" aria-label="Show panel" hidden>&#x203A;</button>
+<div id="fly-help" hidden>Mouse to look · W A S D to move · E / Q up and down · Shift faster ·
+  scroll changes speed · Esc stops</div>
+</body>
+</html>
