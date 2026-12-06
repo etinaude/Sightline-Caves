@@ -1,6 +1,7 @@
 """The drop-files interface: a small web server on 127.0.0.1 that takes the dropped scan files, runs
 each merge as a `main.py --json` subprocess (so it can be cancelled, and a crash can't take the
-server down), and serves the result to the 3D explorer in static/.
+server down), and serves the result to the 3D explorer: the Svelte app in web/, built into web/build
+by map_merge.sh (with Bun).
 
 After a merge, the Finish tools work on it in steps, each a `finish.py --json` subprocess: trim
 stray points (a new stage of the map, which Undo drops), make walls (a mesh on the current
@@ -28,10 +29,13 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import cloudio
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-STATIC = os.path.join(HERE, 'static')
+WEB = os.path.join(HERE, 'web', 'build')  # the built interface (web/, built by map_merge.sh)
 MIME = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
         '.css': 'text/css; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
-        '.svg': 'image/svg+xml'}
+        '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png',
+        '.woff2': 'font/woff2'}
+NOT_BUILT = ("The interface isn't built. Start it with scripts/map_merge.sh, which builds it (with "
+             "Bun) the first time.")
 DOWNLOADS = {'merged.pcd': 'application/octet-stream', 'merged.ply': 'application/octet-stream',
              'report.json': 'application/json'}
 ID = re.compile(r'^[A-Za-z0-9_-]{1,40}$')
@@ -373,12 +377,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != 'HEAD':
             self.wfile.write(body)
 
-    def _send_file(self, path, ctype, headers=()):
+    def _send_file(self, path, ctype, headers=(), cache='no-store'):
         size = os.path.getsize(path)
         self.send_response(200)
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(size))
-        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Cache-Control', cache)
         self.send_header('X-Content-Type-Options', 'nosniff')
         for k, v in headers:
             self.send_header(k, v)
@@ -386,6 +390,28 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != 'HEAD':
             with open(path, 'rb') as f:
                 shutil.copyfileobj(f, self.wfile, 1 << 20)
+
+    def _web(self, parts):
+        """The interface's files. Any other path is one of the app's own pages, which all start
+        from index.html (with this run's token in it)."""
+        root = os.path.realpath(WEB)
+        if parts and parts != ['index.html']:
+            path = os.path.realpath(os.path.join(root, *parts))
+            if path.startswith(root + os.sep) and os.path.isfile(path):
+                # Names under _app/immutable change whenever their contents do.
+                immutable = parts[:2] == ['_app', 'immutable']
+                return self._send_file(path, MIME.get(os.path.splitext(path)[1],
+                                                      'application/octet-stream'),
+                                       cache='max-age=31536000, immutable' if immutable
+                                       else 'no-store')
+            if '.' in parts[-1]:
+                raise HttpError(404, 'Not found')
+        try:
+            with open(os.path.join(root, 'index.html'), encoding='utf-8') as f:
+                page = f.read().replace('__TOKEN__', self.app.token)
+        except FileNotFoundError:
+            return self._send(503, NOT_BUILT, MIME['.txt'])
+        return self._send(200, page, MIME['.html'])
 
     def _route(self):
         app = self.app
@@ -396,16 +422,8 @@ class Handler(BaseHTTPRequestHandler):
         query = parse_qs(url.query)
         get = self.command in ('GET', 'HEAD')
 
-        if get and parts in ([], ['index.html']):
-            with open(os.path.join(STATIC, 'index.html'), encoding='utf-8') as f:
-                page = f.read().replace('__TOKEN__', app.token)
-            return self._send(200, page, MIME['.html'])
-        if get and parts and parts[0] == 'static':
-            path = os.path.realpath(os.path.join(STATIC, *parts[1:]))
-            if not path.startswith(STATIC + os.sep) or not os.path.isfile(path):
-                raise HttpError(404, 'Not found')
-            ext = os.path.splitext(path)[1]
-            return self._send_file(path, MIME.get(ext, 'application/octet-stream'))
+        if get and (not parts or parts[0] != 'api'):
+            return self._web(parts)
         if not parts or parts[0] != 'api':
             raise HttpError(404, 'Not found')
 

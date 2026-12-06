@@ -1,0 +1,5 @@
+node_modules
+.svelte-kit
+build
+# The repo root ignores lib/ (a Python habit); SvelteKit keeps its code there.
+!src/lib/

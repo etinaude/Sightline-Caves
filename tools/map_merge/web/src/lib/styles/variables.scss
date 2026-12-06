@@ -1,0 +1,29 @@
+// t = transparent, l = light, d = dark
+
+$bg: #0d1014;
+$panel: rgba(22, 26, 32, 0.94);
+$line: #2c333d;
+$text: #e6e9ee;
+$muted: #98a2b0;
+
+$accent: #3fb6a8;
+$accent-l: #52c8ba;
+$accent-t: rgba(63, 182, 168, 0.12);
+$accent-text: #06231f;
+
+$error: #ff6b5f;
+$error-t: rgba(255, 107, 95, 0.1);
+$ok: #6fd08c;
+$warn: #f0c35a;
+$removed: #ff4d3d; // the colour removed points are drawn in
+
+$button: #262d37;
+$button-l: #2f3744;
+$button-line: #39424f;
+$field: #11151a;
+$item: #1b2028;
+$track: #2a313b;
+
+$panel-width: 360px;
+$radius: 7px;
+$mono: ui-monospace, 'DejaVu Sans Mono', monospace;

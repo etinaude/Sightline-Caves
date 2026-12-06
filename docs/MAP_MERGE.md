@@ -14,7 +14,8 @@ scripts/map_merge.sh
 This opens the interface in the browser. Drop `map.pcd` files, or whole session folders, onto
 it. Every session's file is called `map.pcd`, so in a dropped folder the files are labelled by
 folder name. Then press **Merge**. The first run sets up `~/livox/venv` (Open3D, about 600 MB,
-no root). Ctrl-C in the terminal stops the interface.
+no root) and builds the interface with [Bun](https://bun.sh) (see *The interface* below). Ctrl-C
+in the terminal stops the interface.
 
 The same from a terminal, without the browser:
 
@@ -166,6 +167,38 @@ All tested on 2026-12-05:
 - **Only this computer** can open the interface: it listens on 127.0.0.1, and the page carries a
   per-run token.
 
+## The interface
+
+The page is a Svelte app in `tools/map_merge/web` (SvelteKit, TypeScript, three.js). It is built
+into static files in `web/build`, which `server.py` serves with this run's token in the page. The
+merging and finishing stay in Python; the browser only uploads files, follows the jobs and draws
+the map.
+
+`map_merge.sh` builds it whenever `web/build` is missing or its sources have changed, so nothing
+needs doing by hand. That needs Bun (`curl -fsSL https://bun.sh/install | bash`, no root). The first
+build downloads the packages once (about 200 MB in `web/node_modules`); after that it all works
+offline. Bun 1.4 or newer builds it on its own; with an older Bun, Node runs the build instead
+(`bun upgrade` fixes that).
+
+To work on the interface, keep a build running and reload the page after each change:
+
+```bash
+cd tools/map_merge/web
+bun install
+bun run watch        # rebuilds web/build on every change; run map_merge.sh in another terminal
+bun run check        # type-check the Svelte and TypeScript
+bun run format       # Prettier
+```
+
+| Where | What |
+|---|---|
+| `src/routes/+page.svelte` | The page: the side panel and the 3D view |
+| `src/lib/components/` | Its parts: file list, progress, result table, Finish, view controls |
+| `src/lib/session.svelte.ts` | The files, the jobs on the server, and their state |
+| `src/lib/view.svelte.ts` | How the map is shown (colours, point size, shading) |
+| `src/lib/viewer/` | The three.js viewer: orbit and fly, eye-dome lighting, colours |
+| `src/lib/api.ts` | Calls to `server.py` |
+
 ## Tests
 
 ```bash
@@ -173,4 +206,5 @@ scripts/test_map_merge.sh    # ~6 minutes
 ```
 
 `test_merge.py` covers merging; `test_finish.py` covers trimming, walls, saving, and the
-interface's finishing steps through its HTTP API.
+interface's finishing steps through its HTTP API; `test_web.py` covers how the built interface
+is served.
