@@ -4,21 +4,22 @@ This project is an open source, low cost cave mapping toolkit using the Livox Mi
 
 ## Hardware Overview
 
-| Component          | Description              | ~Cost (£) | URL                                                                     |
-| ------------------ | ------------------------ | --------- | ----------------------------------------------------------------------- |
-| Livox Mid-360S     | 3D LiDAR & IMU           | £700      | https://livoxtech.com/mid-360s                                          |
-| NanoPi M5          | 8GB SBC                  | £100      | https://friendlyelec.com/index.php?route=product/product&product_id=309 |
-| SmallRig VT-05     | Action Tripod with Clip  | £20       |                                                                         |
-| SmallRig Dual NP-F | Hot-swap Battery plate   | £20       |                                                                         |
-| NP-F970            | Batteries                | £80       |                                                                         |
-|                    | lens Cover               | £20       | ???                                                                     |
-|                    | 1TB SSD                  | £100      |                                                                         |
-|                    | Water proof buttons      | £10       |                                                                         |
-|                    | esp32 with mini oled     | £10       |                                                                         |
-|                    | cable glands             | £5        |                                                                         |
-| ???                | Waterproof case          | £30       |                                                                         |
-|                    |                          |           |                                                                         |
-|                    | Total Cost (ex-shipping) | ~£1,000   |                                                                         |
+| Component          | Description             | ~Cost (£) | URL                                                                     |
+| ------------------ | ----------------------- | --------- | ----------------------------------------------------------------------- |
+| Livox Mid-360S     | 3D LiDAR & IMU          | £700      | https://livoxtech.com/mid-360s                                          |
+| NanoPi M5          | 8GB SBC                 | £100      | https://friendlyelec.com/index.php?route=product/product&product_id=309 |
+| SmallRig VT-05     | Action Tripod with Clip | £20       | https://www.aliexpress.com/item/1005009718570411.html                   |
+| SmallRig Dual NP-F | Hot-swap Battery plate  | £20       | https://www.aliexpress.com/item/1005009039134404.html                   |
+|                    | lens Cover              | £20       | https://www.aliexpress.com/item/1005013069593717.html                   |
+|                    | D-tap cable             | £20       | https://www.aliexpress.com/item/1005006029506887.html                   |
+|                    | Water proof buttons     | £10       | https://www.aliexpress.com/item/1005009644685488.html                   |
+| NP-F970            | Batteries               | £80       | Find on amazon                                                          |
+|                    | 1TB SSD                 | £100      | Find on amazon                                                          |
+|                    | esp32 with mini oled    | £10       |                                                                         |
+|                    | cable glands            | £5        |                                                                         |
+| ???                | Waterproof case         | £30       |                                                                         |
+|                    |                         |           |                                                                         |
+|                    | Total Cost              | ~£1,000   |                                                                         |
 
 ### Battery Life and data Estimate
 
