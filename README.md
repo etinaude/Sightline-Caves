@@ -60,7 +60,8 @@ troubleshooting.
 
 It lines the maps up by shape, refuses files that aren't of the same place or don't overlap
 enough, writes `~/cave_maps/merged_<time>/merged.pcd`, and opens a 3D explorer with orbit and
-fly-through modes. See [docs/MAP_MERGE.md](docs/MAP_MERGE.md).
+fly-through modes. Its Finish tools then trim stray points, build walls (a surface mesh), and
+save the result as a final scan in `~/cave_maps/<name>/`. See [docs/MAP_MERGE.md](docs/MAP_MERGE.md).
 
 ## Test
 

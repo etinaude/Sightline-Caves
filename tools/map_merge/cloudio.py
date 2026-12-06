@@ -11,8 +11,9 @@ class CloudError(Exception):
     """A file that can't be used, explained for the user."""
 
 
-def read_cloud(path, label=None):
-    """Return (xyz float64 (N, 3), intensity float32 (N,) or None), without invalid points."""
+def read_cloud(path, label=None, with_source=False):
+    """Return (xyz float64 (N, 3), intensity float32 (N,) or None), without invalid points.
+    with_source adds a third item: the `source` field of a merged map (uint8), or None."""
     import open3d as o3d
 
     label = label or os.path.basename(path)
@@ -31,18 +32,23 @@ def read_cloud(path, label=None):
     if 'positions' not in pc.point or pc.point.positions.shape[0] == 0:
         raise CloudError(f'{label}: no points in it. It may be damaged, or not a point cloud.')
     xyz = pc.point.positions.numpy().astype(np.float64)
-    intensity = None
+    intensity = source = None
     if 'intensity' in pc.point:
         intensity = pc.point['intensity'].numpy().reshape(-1).astype(np.float32)
+    if with_source and 'source' in pc.point:
+        source = pc.point['source'].numpy().reshape(-1)
+        source = np.clip(np.nan_to_num(source), 0, 255).astype(np.uint8)
     # Drivers write points with no return as (0, 0, 0).
     keep = np.isfinite(xyz).all(1) & np.any(xyz != 0, axis=1)
     if intensity is not None:
         keep &= np.isfinite(intensity)
         intensity = intensity[keep]
+    if source is not None:
+        source = source[keep]
     xyz = xyz[keep]
     if len(xyz) == 0:
         raise CloudError(f'{label}: none of its points are valid')
-    return xyz, intensity
+    return (xyz, intensity, source) if with_source else (xyz, intensity)
 
 
 def thin(xyz, resolution):

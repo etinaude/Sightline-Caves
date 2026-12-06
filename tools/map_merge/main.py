@@ -174,6 +174,8 @@ def main(argv=None):
         import server
         return server.serve(args.out, args.port, not args.no_browser,
                             preload={'view': args.view_cache, 'out_dir': out_dir, 'report': rep,
+                                     'points': (os.path.join(out_dir, 'merged.pcd') if out_dir
+                                                else os.path.abspath(args.files[0])),
                                      'labels': [s.label for s in result.scans],
                                      'warnings': result.warnings})
     return 0

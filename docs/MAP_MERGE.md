@@ -56,6 +56,57 @@ because a FAST-LIO map repeats every surface many times. Use 0 to keep every poi
 The explorer shows up to 4 million points; bigger maps are thinned for display only. The
 explorer's files are part of the tool, so it works without internet.
 
+## Finishing: trim, walls, save
+
+After a merge, or after viewing a single file, the **Finish** section works on the map in steps.
+**Undo** takes back the latest step, and nothing is written until you save.
+
+**Trim outliers** removes stray points. The removed points stay in view in red until you save,
+so you can check them. A tick box hides them. There are three strengths:
+
+| Strength | Removes | Bench maps (2026-12-05) |
+|---|---|---|
+| Light | Only points with nobody near (no other point within 50 cm), and tiny clumps far from everything | 0–0.03% |
+| Normal | Also points sitting just off a surface (dust, mist, ghost points off edges), and floating clumps | 0.15–0.55% |
+| Strong | Closer and more of both | 0.6–2% |
+
+The tests are relative to how dense the map is around each point. So a sparse but real surface,
+such as a floor far from the lidar, stays. A clump only counts as floating if dense points can't
+reach the rest of the map. A thin trail of ghost points doesn't tie it to a wall. Clumps touching
+a wall are kept, because they could be rock. On synthetic caves, *Normal* removes 75–85% of dust
+in the air, about 60% of edge streaks, and every clump more than 0.75 m clear of the walls. It
+loses no wall points. *Strong* removes 90%+, 85%+, and every clump more than 0.3 m clear. Trimming
+again trims the trimmed map.
+
+**Make walls** builds solid surfaces over the points: a triangle mesh by screened Poisson
+reconstruction. The detail can be coarse (10 cm), normal (5 cm) or fine (3 cm), or the map's own
+spacing where that is coarser. Poisson needs to know which side of each surface is open space.
+Each point is tested by looking along 24 directions from just in front of it and just behind it:
+the open side has walls all round, while out in the rock most directions find nothing. Points
+the test can't decide follow their neighbours. The mesh is then cut back to within two spacings
+of the points, so gaps the lidar never saw stay open rather than being guessed. The view switches
+between **Points**, **Walls** and **Both**, and the colour modes apply to the walls too. Trimming
+after making walls clears them, because they no longer match; make them again.
+
+On a synthetic cave the walls faced into the passage 99.9% of the time and sat a median 0.8 cm
+from the true wall. A 100 m passage of 2.8 million points takes 8 s to trim (1 GB of memory)
+and 46 s to make walls at normal detail (2 GB, 1.1 million triangles). Very large maps are made
+coarser, up to 800k points, rather than slower.
+
+**Save final scan** writes the map as it is now into `~/cave_maps/<name>/`. The name defaults to
+`final_<date>_<time>`, and an existing folder is never overwritten:
+
+| File | What |
+|---|---|
+| `<name>.pcd` | The points, as `merged.pcd`: x y z, intensity, source |
+| `<name>.ply` | The same, coloured by height |
+| `<name>_walls.ply` | The walls, if made: binary PLY with normals and height colours |
+| `<name>_walls.obj` | The same walls as OBJ, which most 3D programs open (Blender, MeshLab, CloudCompare) |
+| `report.json` | The scans it came from, the merge report, each trim's counts and the walls' settings |
+
+The steps also run from a terminal: `tools/map_merge/finish.py trim|walls|save --help`, using
+`~/livox/venv/bin/python`.
+
 ## How the fit works
 
 Each SLAM session starts its map wherever the rig was, facing whichever way it faced. FAST-LIO's
@@ -118,5 +169,8 @@ All tested on 2026-12-05:
 ## Tests
 
 ```bash
-scripts/test_map_merge.sh    # ~3 minutes
+scripts/test_map_merge.sh    # ~6 minutes
 ```
+
+`test_merge.py` covers merging; `test_finish.py` covers trimming, walls, saving, and the
+interface's finishing steps through its HTTP API.

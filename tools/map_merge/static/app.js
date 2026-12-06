@@ -304,10 +304,14 @@ async function runMerge() {
   $('log').textContent = '';
   $('bar').style.width = '0';
   $('progress').hidden = false;
-  job = { state: 'running' };
+  showFinishError(null);
+  job = { state: 'running', task: 'merge' };
   renderFiles();
+  renderFinish(job);
   poll();
 }
+
+const isMerge = (s) => !s.task || s.task === 'merge';
 
 async function poll() {
   if (polling) return;
@@ -315,13 +319,18 @@ async function poll() {
   try {
     for (;;) {
       const s = await (await api(`jobs/${jobId}?since=${logCount}`)).json();
-      if (s.log.length) {
-        const log = $('log');
-        log.textContent += s.log.join('\n') + '\n';
-        log.scrollTop = log.scrollHeight;
+      if (isMerge(s)) {
+        if (s.log.length) {
+          const log = $('log');
+          log.textContent += s.log.join('\n') + '\n';
+          log.scrollTop = log.scrollHeight;
+        }
+        $('bar').style.width = `${Math.round(s.progress * 100)}%`;
+      } else {
+        if (s.log.length) $('finish-msg').textContent = s.log[s.log.length - 1];
+        $('finish-bar').style.width = `${Math.round(s.progress * 100)}%`;
       }
       logCount = s.log_total;
-      $('bar').style.width = `${Math.round(s.progress * 100)}%`;
       job = s;
       if (s.state !== 'running') {
         await finished(s);
@@ -335,16 +344,171 @@ async function poll() {
   } finally {
     polling = false;
     renderFiles();
+    renderFinish(job);
   }
 }
 
+const FAILED = { trim: "Couldn't trim", walls: "Couldn't make the walls", save: "Couldn't save" };
+
 async function finished(s) {
-  if (s.state === 'failed') {
-    showError(s.result ? 'Something went wrong' : "Can't merge these files", s.error);
-  } else if (s.state === 'done') {
-    showResult(s);
-    if (s.view) await loadView();
+  if (isMerge(s)) {
+    if (s.state === 'failed') {
+      showError(s.result ? 'Something went wrong' : "Can't merge these files", s.error);
+    } else if (s.state === 'done') {
+      showResult(s);
+      $('final-name').value = defaultName();
+      if (s.view) await loadStage(s, false);
+    }
+    return;
   }
+  $('finish-progress').hidden = true;
+  if (s.state === 'failed') {
+    showFinishError(FAILED[s.task] || 'Something went wrong', s.error);
+  } else if (s.state === 'done') {
+    if (s.task === 'trim') {
+      await loadStage(s, true);
+    } else if (s.task === 'walls') {
+      await loadMesh();
+      viewer.setShow('walls');
+    } else if (s.task === 'save') {
+      $('final-name').value = defaultName();
+    }
+  }
+}
+
+// Everything a page reload needs to show again: the merge, the current stage, its walls.
+async function restore(s) {
+  if (s.result) showResult(s);
+  if (s.view) await loadStage(s, false);
+  if (s.state === 'failed') {
+    if (isMerge(s)) showError(s.result ? 'Something went wrong' : "Can't merge these files", s.error);
+    else showFinishError(FAILED[s.task] || 'Something went wrong', s.error);
+  }
+  renderFinish(s);
+}
+
+// ---------------------------------------------------------------- finishing
+
+const currentStage = (s) => (s.stages && s.stages.length ? s.stages[s.stages.length - 1] : null);
+
+function defaultName() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `final_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_`
+    + `${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+function showFinishError(title, text) {
+  if (!title) {
+    $('finish-error').hidden = true;
+    return;
+  }
+  $('finish-error-title').textContent = title;
+  $('finish-error-text').textContent = text || '';
+  $('finish-error').hidden = false;
+}
+
+function renderFinish(s) {
+  const stage = currentStage(s || {});
+  $('finish').hidden = !stage;
+  if (!stage) return;
+  const busy = s.state === 'running';
+  const trims = s.stages.filter((x) => x.kind === 'trim');
+  const status = $('trim-status');
+  if (stage.kind === 'trim') {
+    const i = stage.info;
+    const pct = (100 * i.removed / i.points).toFixed(i.removed / i.points < 0.001 ? 3 : 2);
+    status.textContent = `${trims.length > 1 ? `Trim ${trims.length}: removed` : 'Removed'} `
+      + `${i.removed.toLocaleString()} of ${i.points.toLocaleString()} points (${pct}%): `
+      + `${i.alone.toLocaleString()} alone, ${i.off_surface.toLocaleString()} just off surfaces, `
+      + `${i.clump_points.toLocaleString()} in ${i.clumps} floating `
+      + `clump${i.clumps === 1 ? '' : 's'}.`;
+    status.className = 'status removed';
+    status.hidden = false;
+  } else {
+    status.hidden = true;
+  }
+  $('show-removed-row').hidden = stage.kind !== 'trim' || stage.info.removed === 0;
+
+  const walls = stage.walls[stage.walls.length - 1];
+  const ws = $('walls-status');
+  const earlier = s.stages.slice(0, -1).some((x) => x.walls.length);
+  if (walls) {
+    ws.textContent = `Walls: ${walls.triangles.toLocaleString()} triangles, `
+      + `${Math.round(walls.spacing_m * 100)} cm detail.`;
+    ws.className = 'status';
+    ws.hidden = false;
+  } else if (earlier) {
+    ws.textContent = 'The walls were made before this trim; make them again to match.';
+    ws.className = 'status stale';
+    ws.hidden = false;
+  } else {
+    ws.hidden = true;
+  }
+  $('show-mode').hidden = !walls;
+
+  const undoable = walls ? 'walls' : s.stages.length > 1 ? 'trim' : null;
+  $('undo').disabled = busy || !undoable;
+  $('undo').textContent = undoable === 'walls' ? 'Undo walls' : undoable === 'trim' ? 'Undo trim' : 'Undo';
+  for (const id of ['trim', 'walls', 'save', 'trim-strength', 'walls-detail']) $(id).disabled = busy;
+  $('finish-cancel').hidden = !(busy && !isMerge(s));
+  $('finish-progress').hidden = !(busy && !isMerge(s));
+  if (!$('final-name').value) $('final-name').value = defaultName();
+  if (s.out_root) {
+    $('save-hint').textContent = `Saves the map as it is now, with its walls if made, into `
+      + `${s.out_root}/<name>/: points as PCD and PLY, walls as PLY and OBJ, and a report.`;
+  }
+  const saved = s.saved;
+  $('saved').hidden = !saved;
+  if (saved) {
+    $('saved-dir').textContent = saved.dir;
+    $('saved-files').textContent = '';
+    for (const f of saved.files) $('saved-files').append(cell('li', f));
+  }
+}
+
+async function runStep(step, body) {
+  if (job.state === 'running') return;
+  showFinishError(null);
+  showError(null);
+  try {
+    await api(`jobs/${jobId}/${step}`, { method: 'POST', json: body });
+  } catch (err) {
+    showFinishError(FAILED[step] || "Couldn't start", err.message);
+    return;
+  }
+  logCount = 0;
+  $('finish-msg').textContent = 'Starting…';
+  $('finish-bar').style.width = '0';
+  job = { ...job, state: 'running', task: step };
+  renderFinish(job);
+  renderFiles();
+  poll();
+}
+
+async function undo() {
+  showFinishError(null);
+  try {
+    await api(`jobs/${jobId}/undo`, { method: 'POST' });
+    const s = await (await api(`jobs/${jobId}?since=${logCount}`)).json();
+    logCount = s.log_total;
+    job = s;
+    await loadStage(s, true);
+    renderFinish(s);
+  } catch (err) {
+    showFinishError("Couldn't undo", err.message);
+  }
+}
+
+function saveFinal() {
+  const name = $('final-name').value.trim().replace(/\s+/g, '_');
+  $('final-name').value = name;
+  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(name)) {
+    showFinishError("Can't use that name",
+      'Use letters, digits, - _ and . only, starting with a letter or digit.');
+    return;
+  }
+  runStep('save', { name });
 }
 
 function showError(title, text) {
@@ -417,13 +581,29 @@ function showResult(s) {
   $('result').hidden = false;
 }
 
-async function loadView() {
+// The current stage of the map: its points, what its trim removed, and its walls.
+async function loadStage(s, keepView) {
   try {
     const header = await (await api(`jobs/${jobId}/view.json`)).json();
     const buf = await (await api(`jobs/${jobId}/view.bin`)).arrayBuffer();
-    viewer.show(header, buf);
+    viewer.show(header, buf, keepView);
+    const stage = currentStage(s);
+    viewer.setRemoved(stage && stage.kind === 'trim' && stage.info.removed
+      ? await (await api(`jobs/${jobId}/removed.bin`)).arrayBuffer() : null);
+    if (stage && stage.walls.length) await loadMesh();
+    else viewer.clearMesh();
   } catch (err) {
     showError("Couldn't show the map", err.message);
+  }
+}
+
+async function loadMesh() {
+  try {
+    const header = await (await api(`jobs/${jobId}/mesh.json`)).json();
+    const buf = await (await api(`jobs/${jobId}/mesh.bin`)).arrayBuffer();
+    viewer.setMesh(header, buf);
+  } catch (err) {
+    showFinishError("Couldn't show the walls", err.message);
   }
 }
 
@@ -503,6 +683,18 @@ class Viewer {
 
     this.points = null;
     this.data = null;
+    this.removed = null;      // red points: what the latest trim took out
+    this.showRemoved = true;
+    this.mesh = null;         // the walls
+    this.meshData = null;
+    this.showing = 'walls';   // with walls made: points, walls or both
+    // The walls are lit from above and by a lamp at the camera, so their shape shows.
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x3a3f47, 1.2));
+    this.headlight = new THREE.DirectionalLight(0xffffff, 1.6);
+    this.headlight.position.set(0, 0, 0);
+    this.headlight.target.position.set(0, 0, -1);
+    this.camera.add(this.headlight, this.headlight.target);
+    this.scene.add(this.camera);
     this.disc = discTexture();  // round points rather than squares
     this.mode = 'height';
     this.edl = true;
@@ -576,11 +768,13 @@ class Viewer {
     this.dirty = true;
   }
 
-  show(header, buf) {
+  // keepView: the same map after a trim or undo, so the camera, colours and point size stay.
+  show(header, buf, keepView = false) {
     const n = header.shown;
     const pos = new Float32Array(buf, 0, n * 3);
     const intensity = new Uint8Array(buf, n * 12, n);
     const source = new Uint8Array(buf, n * 13, n);
+    const first = !this.points;
     if (this.points) {
       this.scene.remove(this.points);
       this.points.geometry.dispose();
@@ -597,14 +791,17 @@ class Viewer {
     this.points = new THREE.Points(geometry, material);
     this.points.rotation.x = -Math.PI / 2;  // the maps are z-up; three.js is y-up
     this.scene.add(this.points);
-    this.data = { header, pos, intensity, source, n };
+    this.data = { header, pos, intensity, source, n, colours: this.colours };
+    keepView = keepView && !first;
 
-    // Height range for colouring, from up to 200k points.
-    const step = Math.max(1, Math.floor(n / 200000));
-    const zs = [];
-    for (let i = 0; i < n; i += step) zs.push(pos[i * 3 + 2]);
-    zs.sort((a, b) => a - b);
-    this.zRange = [zs[Math.floor(zs.length * 0.02)] ?? 0, zs[Math.floor(zs.length * 0.98)] ?? 1];
+    if (!keepView) {
+      // Height range for colouring, from up to 200k points.
+      const step = Math.max(1, Math.floor(n / 200000));
+      const zs = [];
+      for (let i = 0; i < n; i += step) zs.push(pos[i * 3 + 2]);
+      zs.sort((a, b) => a - b);
+      this.zRange = [zs[Math.floor(zs.length * 0.02)] ?? 0, zs[Math.floor(zs.length * 0.98)] ?? 1];
+    }
 
     const ext = header.max.map((v, i) => v - header.min[i]);
     this.radius = Math.max(0.5, Math.hypot(...ext) / 2);
@@ -615,8 +812,10 @@ class Viewer {
     this.edlMaterial.uniforms.cameraFar.value = this.camera.far;
     this.speed = Math.min(20, Math.max(0.5, this.radius / 15));
 
-    const size = Math.min(0.5, Math.max(0.004, (header.spacing || 0.02) * 1.6));
-    $('point-size').value = Math.round(Math.log(size / 0.004) / Math.log(125) * 100);
+    if (!keepView) {
+      const size = Math.min(0.5, Math.max(0.004, (header.spacing || 0.02) * 1.6));
+      $('point-size').value = Math.round(Math.log(size / 0.004) / Math.log(125) * 100);
+    }
     this.setPointSize($('point-size').value);
     const hasIntensity = header.intensity;
     document.querySelector('#colour-mode [data-mode=intensity]').disabled = !hasIntensity;
@@ -628,7 +827,8 @@ class Viewer {
     if (header.labels.length > 1 && this.lastLabels !== header.labels.join('\n')) mode = 'scan';
     this.lastLabels = header.labels.join('\n');
     this.setMode(mode);
-    this.resetView();
+    if (!keepView) this.resetView();
+    this.applyShow();
 
     const dims = ext.map((v) => v.toFixed(1)).join(' × ');
     $('stats').textContent = `${header.total.toLocaleString()} points`
@@ -638,9 +838,89 @@ class Viewer {
     $('placeholder').hidden = true;
   }
 
+  // What the latest trim removed, drawn in red (float32 xyz relative to the view's centre).
+  setRemoved(buf) {
+    if (this.removed) {
+      this.scene.remove(this.removed);
+      this.removed.geometry.dispose();
+      this.removed.material.dispose();
+      this.removed = null;
+    }
+    if (buf && buf.byteLength >= 12) {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(buf), 3));
+      const material = new THREE.PointsMaterial({ color: 0xff4d3d, size: 0.05,
+                                                  sizeAttenuation: true, alphaMap: this.disc,
+                                                  alphaTest: 0.5 });
+      this.removed = new THREE.Points(geometry, material);
+      this.removed.rotation.x = -Math.PI / 2;
+      this.scene.add(this.removed);
+      this.setPointSize($('point-size').value);
+    }
+    this.applyShow();
+  }
+
+  // The walls: float32 vertex xyz, uint32 triangle corners, uint8 intensity and source.
+  setMesh(header, buf) {
+    this.clearMesh();
+    const v = header.vertices;
+    const t = header.triangles;
+    const pos = new Float32Array(buf, 0, v * 3);
+    const index = new Uint32Array(buf, v * 12, t * 3);
+    const intensity = new Uint8Array(buf, v * 12 + t * 12, v);
+    const source = new Uint8Array(buf, v * 13 + t * 12, v);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geometry.setIndex(new THREE.BufferAttribute(index, 1));
+    geometry.computeVertexNormals();
+    const colours = new Uint8Array(v * 3);
+    geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3, true));
+    geometry.computeBoundingSphere();
+    // Pushed back a little, so points on the walls show through in "Both".
+    const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide,
+                                                     polygonOffset: true, polygonOffsetFactor: 1,
+                                                     polygonOffsetUnits: 1 });
+    this.mesh = new THREE.Mesh(geometry, material);
+    this.mesh.rotation.x = -Math.PI / 2;
+    this.scene.add(this.mesh);
+    this.meshData = { pos, intensity, source, n: v, colours };
+    this.colourise(this.meshData);
+    geometry.attributes.color.needsUpdate = true;
+    this.applyShow();
+  }
+
+  clearMesh() {
+    if (this.mesh) {
+      this.scene.remove(this.mesh);
+      this.mesh.geometry.dispose();
+      this.mesh.material.dispose();
+    }
+    this.mesh = null;
+    this.meshData = null;
+    this.applyShow();
+  }
+
+  setShow(what) {
+    this.showing = what;
+    this.applyShow();
+  }
+
+  applyShow() {
+    const walls = this.mesh !== null;
+    const what = walls ? this.showing : 'points';
+    if (this.points) this.points.visible = what !== 'walls';
+    if (this.mesh) this.mesh.visible = what !== 'points';
+    if (this.removed) this.removed.visible = this.showRemoved;
+    for (const b of document.querySelectorAll('#show-mode button')) {
+      b.classList.toggle('on', b.dataset.show === this.showing);
+    }
+    this.dirty = true;
+  }
+
   setPointSize(slider) {
     if (!this.points) return;
     this.points.material.size = 0.004 * Math.pow(125, slider / 100);
+    if (this.removed) this.removed.material.size = this.points.material.size * 1.6;
     this.dirty = true;
   }
 
@@ -650,16 +930,26 @@ class Viewer {
       b.classList.toggle('on', b.dataset.mode === mode);
     }
     if (!this.data) return;
-    const { pos, intensity, source, n, header } = this.data;
-    const c = this.colours;
-    if (mode === 'height') {
+    this.colourise(this.data);
+    this.points.geometry.attributes.color.needsUpdate = true;
+    if (this.meshData) {
+      this.colourise(this.meshData);
+      this.mesh.geometry.attributes.color.needsUpdate = true;
+    }
+    this.dirty = true;
+    this.legend(this.data.header);
+  }
+
+  // Colours for points or wall vertices ({pos, intensity, source, n, colours}) by this.mode.
+  colourise({ pos, intensity, source, n, colours: c }) {
+    if (this.mode === 'height') {
       const [lo, hi] = this.zRange;
       const span = Math.max(hi - lo, 1e-6);
       for (let i = 0; i < n; i++) {
         const rgb = ramp((pos[i * 3 + 2] - lo) / span);
         c[i * 3] = rgb[0]; c[i * 3 + 1] = rgb[1]; c[i * 3 + 2] = rgb[2];
       }
-    } else if (mode === 'scan') {
+    } else if (this.mode === 'scan') {
       const pal = PALETTE.map(hexRgb);
       for (let i = 0; i < n; i++) {
         const rgb = pal[source[i] % pal.length];
@@ -671,9 +961,6 @@ class Viewer {
         c[i * 3] = g; c[i * 3 + 1] = g; c[i * 3 + 2] = g * 0.94 + 10;
       }
     }
-    this.points.geometry.attributes.color.needsUpdate = true;
-    this.dirty = true;
-    this.legend(header);
   }
 
   legend(header) {
@@ -728,7 +1015,8 @@ class Viewer {
                                   -((e.clientY - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.camera);
     this.raycaster.params.Points.threshold = Math.max(this.points.material.size, 0.02);
-    const hit = this.raycaster.intersectObject(this.points)[0];
+    const targets = [this.points, this.mesh].filter((o) => o && o.visible);
+    const hit = this.raycaster.intersectObjects(targets, false)[0];
     if (!hit) return;
     this.targetAnim = { from: this.orbit.target.clone(), to: hit.point.clone(), t: 0 };
   }
@@ -843,6 +1131,7 @@ try {
 } catch (err) {
   $('placeholder').querySelector('.big').textContent = "This browser can't show 3D (WebGL)";
   viewer = { show() {}, setMode() {}, setPointSize() {}, resetView() {}, startFlying() {},
+             setRemoved() {}, setMesh() {}, clearMesh() {}, setShow() {},
              points: null, edl: true, dirty: true };
 }
 
@@ -897,6 +1186,7 @@ $('clear').addEventListener('click', async () => {
   showError(null);
   $('result').hidden = true;
   $('progress').hidden = true;
+  $('finish').hidden = true;
 });
 $('collapse').addEventListener('click', () => setPanel(false));
 $('expand').addEventListener('click', () => setPanel(true));
@@ -907,6 +1197,25 @@ $('point-size').addEventListener('input', (e) => viewer.setPointSize(e.target.va
 $('edl').addEventListener('change', (e) => { viewer.edl = e.target.checked; viewer.dirty = true; });
 $('fly').addEventListener('click', () => viewer.startFlying());
 $('reset').addEventListener('click', () => viewer.resetView());
+$('trim').addEventListener('click', () => runStep('trim', { strength: $('trim-strength').value }));
+$('walls').addEventListener('click', () => runStep('walls', { detail: $('walls-detail').value }));
+$('undo').addEventListener('click', undo);
+$('save').addEventListener('click', saveFinal);
+$('final-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') saveFinal(); });
+$('finish-cancel').addEventListener('click', () => {
+  api(`jobs/${jobId}/cancel`, { method: 'POST' }).catch((err) => showFinishError('Cancel failed', err.message));
+});
+$('show-removed').addEventListener('change', (e) => {
+  viewer.showRemoved = e.target.checked;
+  if (viewer.applyShow) viewer.applyShow();
+});
+for (const b of document.querySelectorAll('#show-mode button')) {
+  b.addEventListener('click', () => viewer.setShow(b.dataset.show));
+}
+$('open-final').addEventListener('click', () => {
+  api(`jobs/${jobId}/reveal`, { method: 'POST', json: { what: 'final' } })
+    .catch((err) => showFinishError("Couldn't open the folder", err.message));
+});
 window.addEventListener('keydown', (e) => {
   if (viewer.flying || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target.closest && e.target.closest('input, textarea, select')) return;
@@ -928,10 +1237,13 @@ window.addEventListener('keydown', (e) => {
     }
     renderFiles();
     if (s.state === 'running') {
-      $('progress').hidden = false;
+      if (isMerge(s)) $('progress').hidden = false;
+      else if (s.view) await loadStage(s, false);  // the map so far, under the running step
+      if (s.result) showResult(s);
+      renderFinish(s);
       poll();
     } else {
-      await finished(s);
+      await restore(s);
     }
   } catch {
     history.replaceState(null, '', location.pathname);  // from an earlier run of the server

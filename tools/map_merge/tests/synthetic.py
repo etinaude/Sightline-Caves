@@ -62,6 +62,23 @@ class Cave:
         return p + rng.normal(0, noise, p.shape)
 
 
+def strays(cave, wall, length, seed, dust_per_point=1 / 3000):
+    """Lidar junk for a passage sampled between arc lengths 1 and 1 + length: dust in the air
+    near the middle, six floating blobs (a person, a bat colony), and streaks of ghost points
+    trailing off the wall. Returns (dust, blobs, streaks)."""
+    rng = np.random.default_rng(seed)
+    n_dust = max(1, int(len(wall) * dust_per_point))
+    dust = (cave.centre[(rng.uniform(1, length + 1, n_dust) / cave.ds).astype(int)]
+            + rng.normal(0, 0.5, (n_dust, 3)))
+    blobs = np.vstack([cave.centre[int(rng.uniform(2, length) / cave.ds)] + rng.normal(0, 0.3, 3)
+                       + rng.normal(0, 0.12, (300, 3)) for _ in range(6)])
+    start = wall[rng.choice(len(wall), 150)]
+    near = np.argmin(((cave.centre[None, ::10] - start[:, None]) ** 2).sum(2), axis=1) * 10
+    toward = cave.centre[near] - start
+    streaks = (start[:, None, :] + rng.uniform(0.1, 1.0, (150, 8, 1)) * toward[:, None, :])
+    return dust, blobs, streaks.reshape(-1, 3)
+
+
 def room(size, furniture, seed, n=40000, noise=0.01):
     """Walls, floor and ceiling of a box room of `size`, plus box furniture [(lo, hi), ...]."""
     rng = np.random.default_rng(seed)

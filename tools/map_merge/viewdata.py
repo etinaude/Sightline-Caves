@@ -31,20 +31,29 @@ def spacing(xyz, sample=1_000_000):
     return float(cell)
 
 
-def build(xyz, intensity, source, labels, max_points=MAX_POINTS):
+def scale_intensity(values, reference):
+    """values as uint8, 0-255 over the 1st-99th percentile of reference (all zeros if none)."""
+    if values is None or reference is None or not np.any(reference):
+        return np.zeros(0 if values is None else len(values), np.uint8)
+    a, b = np.percentile(reference, [1, 99])
+    return np.clip((values - a) / max(b - a, 1e-9) * 255, 0, 255).astype(np.uint8)
+
+
+def build(xyz, intensity, source, labels, max_points=MAX_POINTS, centre=None):
+    """centre: keep an earlier view's, so the camera stays put when the map is trimmed."""
     n = len(xyz)
+    if intensity is None:
+        intensity = np.zeros(n, np.float32)
+    if source is None:
+        source = np.zeros(n, np.uint8)
     if n > max_points:
         idx = np.sort(np.random.default_rng(0).choice(n, max_points, replace=False))
         xyz, intensity, source = xyz[idx], intensity[idx], source[idx]
     lo, hi = xyz.min(0), xyz.max(0)
-    centre = np.round((lo + hi) / 2, 1)
+    centre = np.round((lo + hi) / 2, 1) if centre is None else np.asarray(centre, np.float64)
     pos = (xyz - centre).astype('<f4')
-    has_intensity = bool(intensity is not None and np.any(intensity))
-    if has_intensity:
-        a, b = np.percentile(intensity, [1, 99])
-        inten = np.clip((intensity - a) / max(b - a, 1e-9) * 255, 0, 255).astype(np.uint8)
-    else:
-        inten = np.zeros(len(xyz), np.uint8)
+    has_intensity = bool(np.any(intensity))
+    inten = scale_intensity(intensity, intensity)
     header = {
         'total': int(n), 'shown': int(len(xyz)), 'centre': centre.tolist(),
         'min': (lo - centre).tolist(), 'max': (hi - centre).tolist(),
@@ -53,8 +62,8 @@ def build(xyz, intensity, source, labels, max_points=MAX_POINTS):
     return header, pos.tobytes() + inten.tobytes() + source.astype(np.uint8).tobytes()
 
 
-def write(directory, xyz, intensity, source, labels):
-    header, data = build(xyz, intensity, source, labels)
+def write(directory, xyz, intensity, source, labels, centre=None):
+    header, data = build(xyz, intensity, source, labels, centre=centre)
     os.makedirs(directory, exist_ok=True)
     with open(os.path.join(directory, 'view.bin'), 'wb') as f:
         f.write(data)

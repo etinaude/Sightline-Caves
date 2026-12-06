@@ -74,6 +74,68 @@
     <div class="buttons" id="downloads"></div>
   </section>
 
+  <section id="finish" hidden>
+    <h2>Finish</h2>
+    <div class="step">
+      <div class="step-row">
+        <button id="trim">Trim outliers</button>
+        <select id="trim-strength" aria-label="How much to trim">
+          <option value="light">Light</option>
+          <option value="normal" selected>Normal</option>
+          <option value="strong">Strong</option>
+        </select>
+      </div>
+      <p class="hint">Removes stray points: dust and mist in the air, ghosts trailing off edges, and
+        small clumps floating free of the map. They show in red until you save.</p>
+      <p id="trim-status" class="status" hidden></p>
+      <label class="row" id="show-removed-row" hidden><span><input type="checkbox" id="show-removed"
+        checked> Show the removed points</span></label>
+    </div>
+    <div class="step">
+      <div class="step-row">
+        <button id="walls">Make walls</button>
+        <select id="walls-detail" aria-label="Wall detail">
+          <option value="coarse">Coarse (10 cm)</option>
+          <option value="normal" selected>Normal (5 cm)</option>
+          <option value="fine">Fine (3 cm)</option>
+        </select>
+      </div>
+      <p class="hint">Builds solid surfaces over the points. Gaps the lidar never saw stay open.</p>
+      <p id="walls-status" class="status" hidden></p>
+      <div class="seg" id="show-mode" role="group" aria-label="Show" hidden>
+        <button data-show="points">Points</button>
+        <button data-show="walls" class="on">Walls</button>
+        <button data-show="both">Both</button>
+      </div>
+    </div>
+    <div id="finish-progress" hidden>
+      <div class="bar"><div id="finish-bar"></div></div>
+      <p id="finish-msg" class="hint"></p>
+    </div>
+    <div id="finish-error" hidden>
+      <h3 id="finish-error-title"></h3>
+      <p id="finish-error-text"></p>
+    </div>
+    <div class="buttons">
+      <button id="undo" disabled>Undo</button>
+      <button id="finish-cancel" hidden>Cancel</button>
+    </div>
+    <div class="step save">
+      <label for="final-name">Final scan name</label>
+      <div class="step-row">
+        <input id="final-name" type="text" spellcheck="false" autocomplete="off" maxlength="80">
+        <button id="save" class="primary">Save final scan</button>
+      </div>
+      <p id="save-hint" class="hint">Saves the map as it is now, with its walls if made.</p>
+      <div id="saved" hidden>
+        <p class="ok">Saved</p>
+        <p id="saved-dir" class="path"></p>
+        <ul id="saved-files" class="path"></ul>
+        <div class="buttons"><button id="open-final">Open folder</button></div>
+      </div>
+    </div>
+  </section>
+
   <section id="controls" hidden>
     <h2>View</h2>
     <div class="seg" id="colour-mode" role="group" aria-label="Colour by">

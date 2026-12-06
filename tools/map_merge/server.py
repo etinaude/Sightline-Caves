@@ -2,6 +2,10 @@
 each merge as a `main.py --json` subprocess (so it can be cancelled, and a crash can't take the
 server down), and serves the result to the 3D explorer in static/.
 
+After a merge, the Finish tools work on it in steps, each a `finish.py --json` subprocess: trim
+stray points (a new stage of the map, which Undo drops), make walls (a mesh on the current
+stage), and save the current stage, with its walls, as the final scan in a named folder.
+
 Only this computer can reach it. API calls need the token embedded in the page, and the Host
 header must be this server's own address, so other web pages can't drive it.
 """
@@ -31,6 +35,10 @@ MIME = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=ut
 DOWNLOADS = {'merged.pcd': 'application/octet-stream', 'merged.ply': 'application/octet-stream',
              'report.json': 'application/json'}
 ID = re.compile(r'^[A-Za-z0-9_-]{1,40}$')
+NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$')
+STRENGTHS = ('light', 'normal', 'strong')   # as finish.py's, without importing numpy here
+DETAILS = ('coarse', 'normal', 'fine')
+VERBS = {'merge': 'merge', 'trim': 'trim', 'walls': 'make the walls', 'save': 'save'}
 
 
 class HttpError(Exception):
@@ -40,32 +48,50 @@ class HttpError(Exception):
 
 
 class Job:
-    """One set of dropped files and the latest merge of them."""
+    """One set of dropped files, the latest merge of them, and the finishing steps since."""
 
     def __init__(self, root):
         self.id = secrets.token_hex(6)
         self.dir = os.path.join(root, self.id)
         os.makedirs(os.path.join(self.dir, 'inputs'))
         self.files = {}         # file id -> {'label', 'path', 'size'}
-        self.state = 'idle'     # idle, running, done, failed, cancelled
+        self.state = 'idle'     # of the latest task: idle, running, done, failed, cancelled
+        self.task = None        # merge, trim, walls or save
         self.log = []
         self.progress = 0.0
         self.error = None
         self.result = None      # the merge's 'done' event: out_dir, report, labels, warnings
-        self.view = None        # folder holding view.json and view.bin
+        self.view = None        # folder holding view.json and view.bin of the current stage
+        # The merged map, then each trim of it: {'kind': 'merge' or 'trim', 'points': file,
+        # 'view': folder, 'dir': folder or None, 'info': trim counts, 'walls': [{'dir', 'info'}]}.
+        self.stages = []
+        self.saved = None       # the latest save's 'done' event: dir, files
         self.proc = None
         self.run = 0
+        self.seq = 0
         self.lock = threading.Lock()
 
     def status(self, since=0):
         with self.lock:
             return {
-                'id': self.id, 'state': self.state, 'progress': self.progress,
-                'log': self.log[since:], 'log_total': len(self.log), 'error': self.error,
-                'result': self.result, 'view': self.view is not None, 'run': self.run,
+                'id': self.id, 'state': self.state, 'task': self.task,
+                'progress': self.progress, 'log': self.log[since:], 'log_total': len(self.log),
+                'error': self.error, 'result': self.result, 'view': self.view is not None,
+                'run': self.run, 'saved': self.saved,
+                'stages': [{'kind': s['kind'], 'info': s['info'],
+                            'walls': [w['info'] for w in s['walls']]} for s in self.stages],
                 'files': [{'id': k, 'label': f['label'], 'size': f['size']}
                           for k, f in self.files.items()],
             }
+
+    def next_dir(self, kind):
+        self.seq += 1
+        return os.path.join(self.dir, f'{kind}{self.seq}')
+
+    def stage(self):
+        if not self.stages:
+            raise HttpError(409, 'Merge or view some files first')
+        return self.stages[-1]
 
 
 class App:
@@ -117,15 +143,34 @@ class App:
                 cmd.append('--out=' + self.next_out_dir().replace('%', '%%'))
             cmd += [f"--label={f['label']}" for f in files]
             cmd += ['--'] + [f['path'] for f in files]
-            job.state, job.log, job.progress = 'running', [], 0.0
-            job.error = job.result = job.view = None
-            job.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                        stdin=subprocess.DEVNULL, text=True, bufsize=1,
-                                        start_new_session=True)
-            threading.Thread(target=self._follow, args=(job, job.proc, view_dir),
-                             daemon=True).start()
+            job.result = job.view = job.saved = None
+            job.stages = []
+            first = files[0]['path']
 
-    def _follow(self, job, proc, view_dir):
+            def merged(done):
+                job.result = done
+                if not os.path.exists(os.path.join(view_dir, 'view.bin')):
+                    return
+                job.view = view_dir
+                points = (os.path.join(done['out_dir'], 'merged.pcd') if done.get('out_dir')
+                          else first)
+                job.stages = [{'kind': 'merge', 'points': points, 'view': view_dir, 'dir': None,
+                               'info': None, 'walls': []}]
+            self._launch(job, 'merge', cmd, merged)
+
+    def _launch(self, job, task, cmd, on_done):
+        """Run cmd (JSON events on stdout) as job's task; on_done(event) when it succeeds.
+        The caller holds job.lock."""
+        job.task = task
+        job.state, job.log, job.progress, job.error = 'running', [], 0.0, None
+        job.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL, text=True, bufsize=1,
+                                    start_new_session=True)
+        threading.Thread(target=self._follow, args=(job, job.proc, task, on_done),
+                         daemon=True).start()
+
+    def _follow(self, job, proc, task, on_done):
+        done = None
         for line in proc.stdout:
             line = line.rstrip('\n')
             try:
@@ -144,19 +189,108 @@ class App:
                 if 'error' in event:
                     job.error = str(event['error'])
                 if 'done' in event:
-                    job.result = event['done']
+                    done = event['done']
         code = proc.wait()
         with job.lock:
             if job.proc is not proc or job.state == 'cancelled':
                 return
-            if code == 0 and job.result is not None:
+            if code == 0 and done is not None:
+                try:
+                    on_done(done)
+                except (OSError, ValueError, KeyError, TypeError) as e:
+                    job.state, job.error = 'failed', f"Couldn't use the result: {e}"
+                    return
                 job.state, job.progress = 'done', 1.0
-                job.view = view_dir if os.path.exists(os.path.join(view_dir, 'view.bin')) else None
             else:
                 job.state = 'failed'
                 if not job.error:
-                    job.error = (f'The merge stopped unexpectedly (exit code {code}). '
-                                 f'The log may say why.')
+                    job.error = (f"Couldn't {VERBS[task]}: it stopped unexpectedly (exit code "
+                                 f"{code}). The log may say why.")
+
+    def _finish_cmd(self, step, *args):
+        return [sys.executable, os.path.join(HERE, 'finish.py'), step, '--json', *args]
+
+    def trim(self, job, strength):
+        with job.lock:
+            self._idle(job)
+            stage = job.stage()
+            out = job.next_dir('stage')
+            cmd = self._finish_cmd('trim', f'--strength={strength}',
+                                   f"--base-view={job.stages[0]['view']}", '--', stage['points'],
+                                   out)
+
+            def trimmed(info):
+                job.stages.append({'kind': 'trim', 'points': os.path.join(out, 'points.pcd'),
+                                   'view': out, 'dir': out, 'info': info, 'walls': []})
+                job.view = out
+            self._launch(job, 'trim', cmd, trimmed)
+
+    def walls(self, job, detail):
+        with job.lock:
+            self._idle(job)
+            stage = job.stage()
+            out = job.next_dir('walls')
+            cmd = self._finish_cmd('walls', f'--detail={detail}',
+                                   f"--base-view={job.stages[0]['view']}", '--', stage['points'],
+                                   out)
+
+            def made(info):
+                stage['walls'].append({'dir': out, 'info': info})
+            self._launch(job, 'walls', cmd, made)
+
+    def undo(self, job):
+        """Take back the latest trim or walls."""
+        with job.lock:
+            self._idle(job)
+            stage = job.stage()
+            if stage['walls']:
+                stage['walls'].pop()
+            elif len(job.stages) > 1:
+                job.stages.pop()
+                job.view = job.stages[-1]['view']
+            else:
+                raise HttpError(409, 'Nothing to undo')
+
+    def save(self, job, name):
+        if not NAME.match(name or ''):
+            raise HttpError(400, 'Name the scan with letters, digits, - _ or . (starting with a '
+                                 'letter or digit)')
+        dest = os.path.join(self.out_root, name)
+        with job.lock:
+            self._idle(job)
+            stage = job.stage()
+            if os.path.exists(dest):
+                raise HttpError(409, f'{dest} already exists; choose another name')
+            walls = stage['walls'][-1] if stage['walls'] else None
+            try:
+                with open(os.path.join(stage['view'], 'view.json')) as f:
+                    points = json.load(f)['total']
+            except (OSError, ValueError, KeyError):
+                points = None
+            result = job.result or {}
+            report = {
+                'name': name, 'saved': time.strftime('%Y-%m-%d %H:%M:%S'), 'points': points,
+                'scans': result.get('labels'), 'merged_folder': result.get('out_dir'),
+                'merge': result.get('report'),
+                'trims': [s['info'] for s in job.stages if s['kind'] == 'trim'],
+                'walls': walls['info'] if walls else None,
+            }
+            report_path = job.next_dir('report') + '.json'
+            with open(report_path, 'w') as f:
+                json.dump(report, f)
+            args = [f'--name={name}', f'--report={report_path}']
+            if walls:
+                args.append(f"--walls={os.path.join(walls['dir'], 'walls.ply')}")
+            cmd = self._finish_cmd('save', *args, '--', stage['points'], dest)
+
+            def saved(done):
+                job.saved = done
+            self._launch(job, 'save', cmd, saved)
+
+    @staticmethod
+    def _idle(job):
+        if job.state == 'running':
+            raise HttpError(409, f'Wait for the {job.task} to finish, or cancel it')
 
     def cancel(self, job):
         with job.lock:
@@ -289,7 +423,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if rest == [] and get:
             since = int(query.get('since', ['0'])[0] or 0)
-            return self._send(200, job.status(max(since, 0)))
+            return self._send(200, {**job.status(max(since, 0)), 'out_root': app.out_root})
         if len(rest) == 2 and rest[0] == 'files' and ID.match(rest[1]):
             if self.command == 'PUT':
                 return self._upload(job, rest[1])
@@ -313,6 +447,25 @@ class Handler(BaseHTTPRequestHandler):
         if rest == ['cancel'] and self.command == 'POST':
             app.cancel(job)
             return self._send(200, {'ok': True})
+        if rest == ['trim'] and self.command == 'POST':
+            strength = self._json_body().get('strength', 'normal')
+            if strength not in STRENGTHS:
+                raise HttpError(400, f"Strength must be {', '.join(STRENGTHS)}")
+            app.trim(job, strength)
+            return self._send(200, {'ok': True})
+        if rest == ['walls'] and self.command == 'POST':
+            detail = self._json_body().get('detail', 'normal')
+            if detail not in DETAILS:
+                raise HttpError(400, f"Detail must be {', '.join(DETAILS)}")
+            app.walls(job, detail)
+            return self._send(200, {'ok': True})
+        if rest == ['undo'] and self.command == 'POST':
+            app.undo(job)
+            return self._send(200, {'ok': True})
+        if rest == ['save'] and self.command == 'POST':
+            name = self._json_body().get('name')
+            app.save(job, name if isinstance(name, str) else '')
+            return self._send(200, {'ok': True})
         if rest in (['view.json'], ['view.bin']) and get:
             with job.lock:
                 view = job.view
@@ -321,6 +474,21 @@ class Handler(BaseHTTPRequestHandler):
             name = rest[0]
             return self._send_file(os.path.join(view, name), 'application/json'
                                    if name.endswith('.json') else 'application/octet-stream')
+        if rest == ['removed.bin'] and get:
+            with job.lock:
+                stage = job.stage()
+            if stage['kind'] != 'trim':
+                raise HttpError(404, 'Nothing trimmed')
+            return self._send_file(os.path.join(stage['dir'], 'removed.bin'),
+                                   'application/octet-stream')
+        if rest in (['mesh.json'], ['mesh.bin']) and get:
+            with job.lock:
+                walls = job.stage()['walls']
+                folder = walls[-1]['dir'] if walls else None
+            if folder is None:
+                raise HttpError(404, 'No walls made')
+            return self._send_file(os.path.join(folder, rest[0]), 'application/json'
+                                   if rest[0].endswith('.json') else 'application/octet-stream')
         if len(rest) == 2 and rest[0] == 'download' and rest[1] in DOWNLOADS and get:
             with job.lock:
                 out_dir = (job.result or {}).get('out_dir')
@@ -329,8 +497,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_file(os.path.join(out_dir, rest[1]), DOWNLOADS[rest[1]],
                                    [('Content-Disposition', f'attachment; filename="{rest[1]}"')])
         if rest == ['reveal'] and self.command == 'POST':
+            what = self._json_body().get('what', 'merge')
             with job.lock:
-                out_dir = (job.result or {}).get('out_dir')
+                out_dir = ((job.saved or {}) if what == 'final' else (job.result or {})).get(
+                    'dir' if what == 'final' else 'out_dir')
             if not out_dir or not os.path.isdir(out_dir):
                 raise HttpError(404, 'No output folder')
             subprocess.Popen(['xdg-open', out_dir], stdin=subprocess.DEVNULL,
@@ -395,8 +565,8 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, {'ok': True})
 
 
-def serve(out_root, port, open_browser, preload=None):
-    """Run the interface until Ctrl-C. preload: a finished merge to show (main.py --view)."""
+def make_server(out_root, port):
+    """The HTTP server and its App, on port (or any free port if that one is busy)."""
     app = App(out_root)
     handler = type('BoundHandler', (Handler,), {'app': app})
     httpd = None
@@ -410,11 +580,19 @@ def serve(out_root, port, open_browser, preload=None):
             print(f'Port {p} is busy ({e.strerror}), so using another one.')
     httpd.daemon_threads = True
     app.port = httpd.server_address[1]
+    return httpd, app
+
+
+def serve(out_root, port, open_browser, preload=None):
+    """Run the interface until Ctrl-C. preload: a finished merge to show (main.py --view)."""
+    httpd, app = make_server(out_root, port)
     url = f'http://127.0.0.1:{app.port}/'
     if preload:
         job = app.new_job()
-        job.state, job.progress, job.view = 'done', 1.0, preload['view']
+        job.state, job.task, job.progress, job.view = 'done', 'merge', 1.0, preload['view']
         job.result = {k: preload[k] for k in ('out_dir', 'report', 'labels', 'warnings')}
+        job.stages = [{'kind': 'merge', 'points': preload['points'], 'view': preload['view'],
+                       'dir': None, 'info': None, 'walls': []}]
         app.extra_dirs.append(preload['view'])
         url += f'#job={job.id}'
     print(f'\nScan merge interface: {url}\nPress Ctrl-C here to stop it.', flush=True)
