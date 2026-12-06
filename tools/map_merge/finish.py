@@ -15,6 +15,7 @@ The interface runs each step as a subprocess (so it can be cancelled):
 """
 
 import argparse
+import csv
 import json
 import os
 import shutil
@@ -479,6 +480,19 @@ def run_walls(args, log):
     return info
 
 
+def level_rotation(up):
+    """The smallest rotation taking `up` to +z, which keeps the heading as near as it can (the
+    viewer's coords.levelRotation does the same)."""
+    u = np.asarray(up, np.float64)
+    u = u / np.linalg.norm(u)
+    v = np.cross(u, [0.0, 0.0, 1.0])
+    s, c = np.linalg.norm(v), u[2]
+    if s < 1e-12:
+        return np.eye(3) if c > 0 else np.diag([1.0, -1.0, -1.0])
+    k = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+    return np.eye(3) + k + k @ k * ((1 - c) / s ** 2)
+
+
 def run_save(args, log):
     dest = os.path.abspath(args.dest)
     if os.path.exists(dest) and (not os.path.isdir(dest) or os.listdir(dest)):
@@ -487,6 +501,18 @@ def run_save(args, log):
     n = len(xyz)
     inten = intensity if intensity is not None else np.zeros(n, np.float32)
     src = source if source is not None else np.zeros(n, np.uint8)
+    # Levelled: everything turned about the map's origin (the start), so up is +z.
+    rot = None
+    if args.up:
+        up = [float(v) for v in args.up.split(',')]
+        rot = level_rotation(up)
+        xyz = xyz @ rot.T
+    markers = []
+    if args.markers:
+        with open(args.markers) as f:
+            markers = json.load(f)
+        for m in markers:
+            m['p'] = (rot @ np.asarray(m['p']) if rot is not None else np.asarray(m['p'])).round(4).tolist()
     os.makedirs(dest, exist_ok=True)
     try:
         files = []
@@ -496,17 +522,34 @@ def run_save(args, log):
             files.append(args.name + ext)
         if args.walls:
             log('Writing the walls', 0.6)
-            shutil.copyfile(args.walls, os.path.join(dest, args.name + '_walls.ply'))
-            files.append(args.name + '_walls.ply')
+            ply = os.path.join(dest, args.name + '_walls.ply')
             mesh = _o3d().io.read_triangle_mesh(args.walls)
             vertices = np.asarray(mesh.vertices)
             triangles = np.asarray(mesh.triangles)
+            if rot is None:
+                shutil.copyfile(args.walls, ply)
+            else:
+                vertices = vertices @ rot.T
+                write_mesh(ply, vertices, triangles)  # height colours along the new up
+            files.append(args.name + '_walls.ply')
             write_obj(os.path.join(dest, args.name + '_walls.obj'), vertices, triangles)
             files.append(args.name + '_walls.obj')
+        if markers:
+            with open(os.path.join(dest, 'markers.json'), 'w') as f:
+                json.dump({'levelled': rot is not None, 'markers': markers}, f, indent=2)
+            with open(os.path.join(dest, 'markers.csv'), 'w', newline='') as f:
+                w = csv.writer(f)
+                w.writerow(['name', 'x', 'y', 'z', 'note'])
+                for m in markers:
+                    w.writerow([m['name'], *m['p'], m.get('note', '')])
+            files += ['markers.json', 'markers.csv']
         report = {}
         if args.report:
             with open(args.report) as f:
                 report = json.load(f)
+        report['levelled'] = None if rot is None else {
+            'from': args.up_from, 'up_in_map': up, 'rotation': rot.round(9).tolist()}
+        report['markers'] = markers
         report['files'] = files + ['report.json']
         with open(os.path.join(dest, 'report.json'), 'w') as f:
             json.dump(report, f, indent=2)
@@ -551,6 +594,9 @@ def _parser():
     s.add_argument('--name', required=True)
     s.add_argument('--walls')
     s.add_argument('--report')
+    s.add_argument('--up', metavar='X,Y,Z', help='level the saved files: this way is up')
+    s.add_argument('--up-from', default='points', help='where up came from, for the report')
+    s.add_argument('--markers', metavar='JSON', help='markers to save: [{name, note, p}]')
     for q in (t, w, s):
         q.add_argument('--json', action='store_true', help='progress as JSON lines')
     return p

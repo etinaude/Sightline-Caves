@@ -1,9 +1,12 @@
 <script lang="ts">
-	// Finishing the merged map: trim stray points, make walls, undo, and save the final scan.
+	// Finishing the merged map: trim stray points, make walls, level it, undo, and save the final
+	// scan.
 	import Alert from '#lib/components/Alert.svelte';
 	import Progress from '#lib/components/Progress.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
+	import { tip } from '#lib/keys.ts';
 	import { isMerge, session } from '#lib/session.svelte.ts';
+	import { tools } from '#lib/tools.svelte.ts';
 	import type { StageT, TrimInfoT } from '#lib/types/types.ts';
 	import { view } from '#lib/view.svelte.ts';
 
@@ -101,6 +104,39 @@
 			</div>
 		{:else if stale}
 			<p class="status stale">The walls were made before this trim; make them again to match.</p>
+		{/if}
+	</div>
+
+	<div class="step">
+		<div class="step-row">
+			<button
+				disabled={busy}
+				aria-pressed={tools.tool === 'level'}
+				class:on={tools.tool === 'level'}
+				title={tip('level')}
+				onclick={() => tools.use('level')}
+			>
+				{tools.tool === 'level' ? `Levelling: ${tools.levelPoints.length} of 3` : 'Level the map'}
+			</button>
+			{#if view.level}
+				<button disabled={busy} onclick={() => tools.unlevel()}>Undo levelling</button>
+			{/if}
+		</div>
+		<p class="hint">
+			Click three points on floor you know is level. Heights, cuts and plans then use real up, and
+			the final scan is saved level.
+		</p>
+		{#if view.level}
+			<p class="status">
+				Levelled from three floor points{tools.levelTilt !== null
+					? `: the map turned ${tools.levelTilt.toFixed(1)}°`
+					: ''}.
+			</p>
+			{#if (tools.levelTilt ?? 0) > 30}
+				<p class="status stale">That's a big turn. Were those three points on the floor?</p>
+			{/if}
+		{:else}
+			<p class="status">Not levelled: up is whichever way the first scan's rig was tilted.</p>
 		{/if}
 	</div>
 

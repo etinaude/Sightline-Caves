@@ -1,33 +1,54 @@
-// The 3D explorer: the merged points, what a trim removed, and the walls, with orbit and fly
-// controls and eye-dome lighting. It draws only when something changed.
+// The 3D explorer: the merged points, what a trim removed, and the walls. Orbit and fly; plan and
+// elevation views; cuts; the point under the cursor; eye-dome lighting. Everything in the map is
+// in one group turned by the map's Frame (levelling included), and colours are worked out on the
+// GPU. It draws only when something changed.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 import type { ColourModeT, MeshHeaderT, ShowT, ViewHeaderT } from '#lib/types/types.ts';
-import { PALETTE, hexRgb, ramp } from './colours';
+import { Frame, vec, type LevelT, type Vec3T } from './coords';
 import { EDL_FRAGMENT, EDL_VERTEX } from './edl';
+import { Gizmo } from './gizmo';
+import {
+	MODES,
+	disposeShared,
+	pickPointsMaterial,
+	pickWallsMaterial,
+	pointsMaterial,
+	sharedUniforms,
+	wallsMaterial
+} from './shaders';
 
-// Points or wall vertices, with the attributes their colours come from.
-type CloudT = {
-	pos: Float32Array;
-	intensity: Uint8Array;
-	source: Uint8Array;
-	n: number;
-	colours: Uint8Array;
-};
+export type ProjectionT = '3d' | 'plan' | 'elevation';
 
-type PointsT = THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
-type MeshT = THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
+// What's under the cursor: where (map coordinates) and which point (null on the walls).
+export type PickT = { map: Vec3T; index: number | null };
+
+// The camera in map coordinates, for links and reloads. height: metres shown top to bottom.
+export type CameraT = { position: Vec3T; target: Vec3T; projection: ProjectionT; height: number };
+
+// What's hidden: above or below a height (above the start, along up), and everything but a
+// vertical slab (normal: horizontal, in map coordinates).
+export type SectionT = { centre: Vec3T; normal: Vec3T; thickness: number };
+export type CutsT = { above: number | null; below: number | null; section: SectionT | null };
+
+type PointsT = THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
+type MeshT = THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
 
 export type ViewerEventsT = {
 	onFly?: (flying: boolean) => void;
 	onError?: (title: string, text: string) => void;
+	onClick?: (hit: PickT | null) => void; // a click (not a drag) on the map
+	onHover?: (hit: PickT | null) => void; // while setHover(true)
+	onRender?: () => void; // after each frame: the overlay follows
+	onRest?: () => void; // the camera stopped moving
 };
 
 export type ShowOptionsT = {
 	keepView: boolean; // the same map after a trim or undo: the camera and height colours stay
 	mode: ColourModeT;
 	pointSize: number;
+	level: LevelT | null;
 };
 
 // The point-size slider (0-100) runs from 4 mm to 50 cm on a log scale.
@@ -37,41 +58,63 @@ export function defaultSlider(spacing: number | undefined) {
 	return Math.round((Math.log(size / 0.004) / Math.log(125)) * 100);
 }
 
+const PICK = 15; // device pixels around the cursor searched for a point
+const LOOK = Math.tan(Math.PI / 6); // orthographic points drawn as big as perspective ones
+const START = new THREE.Vector3(0.55, 0.6, 0.6).normalize(); // the reset view's direction
+
 export class Viewer {
-	zRange: [number, number] = [0, 1];
+	heights: [number, number] = [0, 1]; // what the colour ramp spans, above the start
 	flying = false;
+	projection: ProjectionT = '3d';
+	frame: Frame | null = null;
+	toolActive = false; // a tool takes the clicks: double-click doesn't recentre then
 
 	private readonly renderer: THREE.WebGLRenderer;
 	private readonly scene = new THREE.Scene();
-	private readonly camera = new THREE.PerspectiveCamera(60, 1, 0.03, 1000);
+	private readonly map = new THREE.Group(); // points, removed points and walls, in map coordinates
+	private readonly persp = new THREE.PerspectiveCamera(60, 1, 0.03, 1000);
+	private readonly ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 1000);
+	private camera: THREE.PerspectiveCamera | THREE.OrthographicCamera = this.persp;
+	private orthoHeight = 10;
 	private readonly orbit: OrbitControls;
 	private readonly fly: PointerLockControls;
 	private readonly timer = new THREE.Timer();
 	private readonly raycaster = new THREE.Raycaster();
-	private readonly disc = discTexture(); // round points rather than squares
+	private readonly u = sharedUniforms();
+	private readonly planes: THREE.Plane[] = []; // the cuts, shared by every material
+	private readonly pickPoints: THREE.ShaderMaterial;
+	private readonly pickWalls: THREE.ShaderMaterial;
+	private readonly pickTarget: THREE.WebGLRenderTarget | null; // null: no float targets
+	private readonly pickBuffer = new Float32Array(PICK * PICK * 4);
+	private readonly gizmo = new Gizmo();
 	private readonly edlMaterial: THREE.ShaderMaterial;
 	private readonly quadScene = new THREE.Scene();
 	private readonly quadCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 	private readonly listeners: [EventTarget, string, EventListener, AddEventListenerOptions?][] = [];
 	private rt: THREE.WebGLRenderTarget | null = null; // made by resize()
+	private readonly size = new THREE.Vector2(); // drawing buffer
+	private shift = 0; // CSS px the picture is moved by, to centre it beside the panel
 
 	private points: PointsT | null = null;
-	private data: CloudT | null = null;
+	private data: { pos: Float32Array; intensity: Uint8Array; source: Uint8Array } | null = null;
 	private removed: PointsT | null = null; // red points: what the latest trim took out
 	private mesh: MeshT | null = null; // the walls
-	private meshData: CloudT | null = null;
 
-	private mode: ColourModeT = 'height';
-	private pointSlider = 40;
+	private cuts: CutsT = { above: null, below: null, section: null };
 	private showing: ShowT = 'walls'; // with walls made: points, walls or both
 	private showRemoved = true;
 	private edl = true;
 	private dirty = true;
+	private moving = false;
 	private radius = 10;
 	private speed = 2;
 	private leftInset = 0;
 	private keys = new Set<string>();
 	private targetAnim: { from: THREE.Vector3; to: THREE.Vector3; t: number } | null = null;
+	private down: { x: number; y: number; t: number } | null = null;
+	private pointer: { x: number; y: number } | null = null;
+	private hoverWanted = false;
+	private hoverStale = false;
 
 	constructor(
 		private readonly canvas: HTMLCanvasElement,
@@ -84,36 +127,52 @@ export class Viewer {
 			powerPreference: 'high-performance'
 		});
 		this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+		this.renderer.localClippingEnabled = true;
 		this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 		this.scene.background = new THREE.Color(0x0d1014);
+		this.scene.add(this.map);
 
-		this.orbit = new OrbitControls(this.camera, canvas);
+		this.orbit = new OrbitControls(this.persp, canvas);
 		this.orbit.enableDamping = true;
 		this.orbit.dampingFactor = 0.15;
 		this.orbit.screenSpacePanning = true;
 		this.orbit.addEventListener('change', () => (this.dirty = true));
 
-		this.fly = new PointerLockControls(this.camera, canvas);
+		this.fly = new PointerLockControls(this.persp, canvas);
 		this.fly.addEventListener('change', () => (this.dirty = true));
 		this.fly.addEventListener('lock', () => this.flyStarted());
 		this.fly.addEventListener('unlock', () => this.flyStopped());
 
 		// The walls are lit from above and by a lamp at the camera, so their shape shows.
 		this.scene.add(new THREE.HemisphereLight(0xffffff, 0x3a3f47, 1.2));
-		const headlight = new THREE.DirectionalLight(0xffffff, 1.6);
-		headlight.position.set(0, 0, 0);
-		headlight.target.position.set(0, 0, -1);
-		this.camera.add(headlight, headlight.target);
-		this.scene.add(this.camera);
+		for (const camera of [this.persp, this.ortho]) {
+			const headlight = new THREE.DirectionalLight(0xffffff, 1.6);
+			headlight.position.set(0, 0, 0);
+			headlight.target.position.set(0, 0, -1);
+			camera.add(headlight, headlight.target);
+			this.scene.add(camera);
+		}
+		this.ortho.visible = false; // and so its lamp is off
+
+		this.pickPoints = pickPointsMaterial(this.u, this.planes);
+		this.pickWalls = pickWallsMaterial(this.planes);
+		this.pickTarget = this.renderer.extensions.has('EXT_color_buffer_float')
+			? new THREE.WebGLRenderTarget(PICK, PICK, {
+					type: THREE.FloatType,
+					minFilter: THREE.NearestFilter,
+					magFilter: THREE.NearestFilter
+				})
+			: null;
 
 		this.edlMaterial = new THREE.ShaderMaterial({
 			uniforms: {
 				tColor: { value: null },
 				tDepth: { value: null },
 				uSize: { value: new THREE.Vector2(1, 1) },
-				cameraNear: { value: this.camera.near },
-				cameraFar: { value: this.camera.far },
-				strength: { value: 1.0 }
+				cameraNear: { value: this.persp.near },
+				cameraFar: { value: this.persp.far },
+				strength: { value: 1.0 },
+				uOrtho: { value: 0 }
 			},
 			vertexShader: EDL_VERTEX,
 			fragmentShader: EDL_FRAGMENT,
@@ -124,6 +183,21 @@ export class Viewer {
 
 		this.listen(window, 'resize', () => this.resize());
 		this.listen(canvas, 'dblclick', (e) => this.centreOn(e as MouseEvent));
+		this.listen(canvas, 'pointerdown', (e) => {
+			const p = e as PointerEvent;
+			if (p.button === 0 && !this.flying)
+				this.down = { x: p.clientX, y: p.clientY, t: p.timeStamp };
+		});
+		this.listen(canvas, 'pointerup', (e) => this.pointerUp(e as PointerEvent));
+		this.listen(canvas, 'pointermove', (e) => {
+			const p = e as PointerEvent;
+			this.pointer = { x: p.clientX, y: p.clientY };
+			this.hoverStale = true;
+		});
+		this.listen(canvas, 'pointerleave', () => {
+			this.pointer = null;
+			if (this.hoverWanted) this.events.onHover?.(null);
+		});
 		this.listen(
 			canvas,
 			'wheel',
@@ -174,10 +248,16 @@ export class Viewer {
 		if (this.points) disposeObject(this.points);
 		this.rt?.depthTexture?.dispose();
 		this.rt?.dispose();
+		this.pickTarget?.dispose();
+		this.pickPoints.dispose();
+		this.pickWalls.dispose();
 		this.edlMaterial.dispose();
-		this.disc.dispose();
+		this.gizmo.dispose();
+		disposeShared(this.u);
 		this.renderer.dispose();
 	}
+
+	// ------------------------------------------------------------ the view's size
 
 	// Pixels on the left covered by the panel: the picture is centred in the rest.
 	setLeftInset(px: number) {
@@ -189,24 +269,39 @@ export class Viewer {
 		const w = window.innerWidth;
 		const h = window.innerHeight;
 		this.renderer.setSize(w, h, false);
-		this.camera.aspect = w / h;
+		const aspect = w / h;
+		this.persp.aspect = aspect;
+		const half = this.orthoHeight / 2;
+		this.ortho.left = -half * aspect;
+		this.ortho.right = half * aspect;
+		this.ortho.top = half;
+		this.ortho.bottom = -half;
 		const panel = this.leftInset;
-		if (panel > 0 && w > panel * 2) this.camera.setViewOffset(w, h, -panel / 2, 0, w, h);
-		else this.camera.clearViewOffset();
-		this.camera.updateProjectionMatrix();
-		const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+		this.shift = panel > 0 && w > panel * 2 ? -panel / 2 : 0;
+		for (const camera of [this.persp, this.ortho]) this.offset(camera);
+		this.renderer.getDrawingBufferSize(this.size);
 		// A new target rather than setSize(): its depth texture would keep the old size.
 		if (this.rt) {
 			this.rt.depthTexture?.dispose();
 			this.rt.dispose();
 		}
-		this.rt = new THREE.WebGLRenderTarget(size.x, size.y);
-		this.rt.depthTexture = new THREE.DepthTexture(size.x, size.y);
+		this.rt = new THREE.WebGLRenderTarget(this.size.x, this.size.y);
+		this.rt.depthTexture = new THREE.DepthTexture(this.size.x, this.size.y);
 		this.edlMaterial.uniforms.tColor.value = this.rt.texture;
 		this.edlMaterial.uniforms.tDepth.value = this.rt.depthTexture;
-		this.edlMaterial.uniforms.uSize.value.copy(size);
+		this.edlMaterial.uniforms.uSize.value.copy(this.size);
 		this.dirty = true;
 	}
+
+	private offset(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera) {
+		const w = window.innerWidth;
+		const h = window.innerHeight;
+		if (this.shift) camera.setViewOffset(w, h, this.shift, 0, w, h);
+		else camera.clearViewOffset();
+		camera.updateProjectionMatrix();
+	}
+
+	// ------------------------------------------------------------ what's shown
 
 	show(header: ViewHeaderT, buf: ArrayBuffer, options: ShowOptionsT) {
 		const n = header.shown;
@@ -217,45 +312,69 @@ export class Viewer {
 		if (this.points) disposeObject(this.points);
 		const geometry = new THREE.BufferGeometry();
 		geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-		const colours = new Uint8Array(n * 3);
-		geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3, true));
-		geometry.computeBoundingSphere();
-		const material = new THREE.PointsMaterial({
-			size: 0.03,
-			vertexColors: true,
-			sizeAttenuation: true,
-			alphaMap: this.disc,
-			alphaTest: 0.5
-		});
-		this.points = new THREE.Points(geometry, material);
-		this.points.rotation.x = -Math.PI / 2; // the maps are z-up; three.js is y-up
-		this.scene.add(this.points);
-		this.data = { pos, intensity, source, n, colours };
-
-		if (!keepView) {
-			// Height range for colouring, from up to 200k points.
-			const step = Math.max(1, Math.floor(n / 200000));
-			const zs: number[] = [];
-			for (let i = 0; i < n; i += step) zs.push(pos[i * 3 + 2]);
-			zs.sort((a, b) => a - b);
-			this.zRange = [zs[Math.floor(zs.length * 0.02)] ?? 0, zs[Math.floor(zs.length * 0.98)] ?? 1];
+		geometry.setAttribute('intensity', new THREE.BufferAttribute(intensity, 1, true));
+		geometry.setAttribute('source', new THREE.BufferAttribute(source, 1));
+		if (header.fit) {
+			geometry.setAttribute(
+				'fit',
+				new THREE.BufferAttribute(new Uint8Array(buf, n * 14, n), 1, true)
+			);
 		}
+		geometry.computeBoundingSphere();
+		this.points = new THREE.Points(geometry, pointsMaterial(this.u, this.planes));
+		this.map.add(this.points);
+		this.data = { pos, intensity, source };
 
 		const ext = header.max.map((v, i) => v - header.min[i]);
 		this.radius = Math.max(0.5, Math.hypot(...ext) / 2);
-		this.camera.near = Math.min(0.03, this.radius / 100);
-		this.camera.far = Math.max(100, this.radius * 20);
-		this.camera.updateProjectionMatrix();
-		this.edlMaterial.uniforms.cameraNear.value = this.camera.near;
-		this.edlMaterial.uniforms.cameraFar.value = this.camera.far;
+		this.persp.near = Math.min(0.03, this.radius / 100);
+		this.persp.far = Math.max(100, this.radius * 20);
+		this.persp.updateProjectionMatrix();
 		this.speed = Math.min(20, Math.max(0.5, this.radius / 15));
 
-		this.pointSlider = options.pointSize;
-		this.applyPointSize();
-		this.mode = options.mode;
-		this.recolour();
+		this.setFrame(new Frame(header.centre, options.level?.up ?? null), !keepView);
+		this.setPointSize(options.pointSize);
+		this.setMode(options.mode);
 		if (!keepView) this.resetView();
 		this.applyShow();
+	}
+
+	private setFrame(frame: Frame, fresh: boolean) {
+		this.frame = frame;
+		this.map.quaternion.copy(frame.rotation);
+		this.map.updateMatrixWorld(true);
+		this.u.uUp.value.copy(frame.up);
+		this.gizmo.setFrame(frame.rotation, frame.levelled);
+		if (fresh) this.fitHeights();
+		this.applyCuts();
+	}
+
+	// The colour ramp spans the 2nd to 98th percentile of height (from up to 200k points).
+	private fitHeights() {
+		if (!this.data || !this.frame) return;
+		const { pos } = this.data;
+		const n = pos.length / 3;
+		const up = this.frame.up;
+		const step = Math.max(1, Math.floor(n / 200000));
+		const hs: number[] = [];
+		for (let i = 0; i < n; i += step) {
+			hs.push(pos[i * 3] * up.x + pos[i * 3 + 1] * up.y + pos[i * 3 + 2] * up.z);
+		}
+		hs.sort((a, b) => a - b);
+		const lo = hs[Math.floor(hs.length * 0.02)] ?? 0;
+		const hi = hs[Math.floor(hs.length * 0.98)] ?? 1;
+		this.u.uRange.value.set(lo, hi);
+		this.heights = [lo + this.frame.centreHeight, hi + this.frame.centreHeight];
+		this.dirty = true;
+	}
+
+	// Level the map (or not): it turns about the spot in the middle of the view.
+	setLevel(level: LevelT | null) {
+		if (!this.frame) return;
+		const target = this.frame.toMap(this.orbit.target);
+		const height = this.visibleHeight();
+		this.setFrame(new Frame(this.frame.centre.toArray() as Vec3T, level?.up ?? null), true);
+		this.place('3d', this.frame.toWorld(target), START, height);
 	}
 
 	// What the latest trim removed, drawn in red (float32 xyz relative to the view's centre).
@@ -265,17 +384,8 @@ export class Viewer {
 		if (buf && buf.byteLength >= 12) {
 			const geometry = new THREE.BufferGeometry();
 			geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(buf), 3));
-			const material = new THREE.PointsMaterial({
-				color: 0xff4d3d,
-				size: 0.05,
-				sizeAttenuation: true,
-				alphaMap: this.disc,
-				alphaTest: 0.5
-			});
-			this.removed = new THREE.Points(geometry, material);
-			this.removed.rotation.x = -Math.PI / 2;
-			this.scene.add(this.removed);
-			this.applyPointSize();
+			this.removed = new THREE.Points(geometry, pointsMaterial(this.u, this.planes, 0xff4d3d));
+			this.map.add(this.removed);
 		}
 		this.applyShow();
 	}
@@ -284,37 +394,30 @@ export class Viewer {
 		this.clearMesh();
 		const v = header.vertices;
 		const t = header.triangles;
-		const pos = new Float32Array(buf, 0, v * 3);
-		const index = new Uint32Array(buf, v * 12, t * 3);
-		const intensity = new Uint8Array(buf, v * 12 + t * 12, v);
-		const source = new Uint8Array(buf, v * 13 + t * 12, v);
 		const geometry = new THREE.BufferGeometry();
-		geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-		geometry.setIndex(new THREE.BufferAttribute(index, 1));
+		geometry.setAttribute(
+			'position',
+			new THREE.BufferAttribute(new Float32Array(buf, 0, v * 3), 3)
+		);
+		geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(buf, v * 12, t * 3), 1));
+		const at = v * 12 + t * 12;
+		geometry.setAttribute(
+			'intensity',
+			new THREE.BufferAttribute(new Uint8Array(buf, at, v), 1, true)
+		);
+		geometry.setAttribute('source', new THREE.BufferAttribute(new Uint8Array(buf, at + v, v), 1));
+		// The walls weren't compared between scans: grey when colouring by fit.
+		geometry.setAttribute('fit', new THREE.BufferAttribute(new Uint8Array(v).fill(255), 1, true));
 		geometry.computeVertexNormals();
-		const colours = new Uint8Array(v * 3);
-		geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3, true));
 		geometry.computeBoundingSphere();
-		// Pushed back a little, so points on the walls show through in "Both".
-		const material = new THREE.MeshLambertMaterial({
-			vertexColors: true,
-			side: THREE.DoubleSide,
-			polygonOffset: true,
-			polygonOffsetFactor: 1,
-			polygonOffsetUnits: 1
-		});
-		this.mesh = new THREE.Mesh(geometry, material);
-		this.mesh.rotation.x = -Math.PI / 2;
-		this.scene.add(this.mesh);
-		this.meshData = { pos, intensity, source, n: v, colours };
-		this.colourise(this.meshData);
+		this.mesh = new THREE.Mesh(geometry, wallsMaterial(this.u, this.planes));
+		this.map.add(this.mesh);
 		this.applyShow();
 	}
 
 	clearMesh() {
 		if (this.mesh) disposeObject(this.mesh);
 		this.mesh = null;
-		this.meshData = null;
 		this.applyShow();
 	}
 
@@ -337,14 +440,7 @@ export class Viewer {
 	}
 
 	setPointSize(slider: number) {
-		this.pointSlider = slider;
-		this.applyPointSize();
-	}
-
-	private applyPointSize() {
-		if (!this.points) return;
-		this.points.material.size = sliderToSize(this.pointSlider);
-		if (this.removed) this.removed.material.size = this.points.material.size * 1.6;
+		this.u.uSize.value = sliderToSize(slider);
 		this.dirty = true;
 	}
 
@@ -354,80 +450,328 @@ export class Viewer {
 	}
 
 	setMode(mode: ColourModeT) {
-		this.mode = mode;
-		this.recolour();
-	}
-
-	private recolour() {
-		if (this.data) this.colourise(this.data);
-		if (this.meshData) this.colourise(this.meshData);
+		this.u.uMode.value = MODES[mode];
 		this.dirty = true;
 	}
 
-	// Colours for points or wall vertices by this.mode.
-	private colourise(cloud: CloudT) {
-		const { pos, intensity, source, n, colours: c } = cloud;
-		if (this.mode === 'height') {
-			const [lo, hi] = this.zRange;
-			const span = Math.max(hi - lo, 1e-6);
-			for (let i = 0; i < n; i++) {
-				const rgb = ramp((pos[i * 3 + 2] - lo) / span);
-				c[i * 3] = rgb[0];
-				c[i * 3 + 1] = rgb[1];
-				c[i * 3 + 2] = rgb[2];
-			}
-		} else if (this.mode === 'scan') {
-			const pal = PALETTE.map(hexRgb);
-			for (let i = 0; i < n; i++) {
-				const rgb = pal[source[i] % pal.length];
-				c[i * 3] = rgb[0];
-				c[i * 3 + 1] = rgb[1];
-				c[i * 3 + 2] = rgb[2];
-			}
-		} else {
-			for (let i = 0; i < n; i++) {
-				const g = 35 + 220 * Math.pow(intensity[i] / 255, 0.8);
-				c[i * 3] = g;
-				c[i * 3 + 1] = g;
-				c[i * 3 + 2] = g * 0.94 + 10;
+	// Fit colours: centimetres at the top of the ramp.
+	setFitMax(metres: number) {
+		this.u.uFitMax.value = metres;
+		this.dirty = true;
+	}
+
+	// Intensity (0-1), scan and fit byte of point i, for the readout.
+	pointInfo(i: number) {
+		const d = this.data;
+		if (!d || i < 0 || i >= d.intensity.length) return null;
+		const fit = this.points?.geometry.getAttribute('fit') as THREE.BufferAttribute | undefined;
+		return {
+			intensity: d.intensity[i] / 255,
+			source: d.source[i],
+			fit: fit ? (fit.array as Uint8Array)[i] : null
+		};
+	}
+
+	// ------------------------------------------------------------ cuts
+
+	setCuts(cuts: CutsT) {
+		this.cuts = cuts;
+		this.applyCuts();
+	}
+
+	private applyCuts() {
+		const f = this.frame;
+		const c = this.cuts;
+		this.planes.length = 0;
+		if (f) {
+			// World y is height less the centre's height.
+			const y = (h: number) => h - f.centreHeight;
+			if (c.above !== null)
+				this.planes.push(new THREE.Plane(new THREE.Vector3(0, -1, 0), y(c.above)));
+			if (c.below !== null)
+				this.planes.push(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y(c.below)));
+			if (c.section) {
+				const p = f.toWorld(c.section.centre);
+				const n = vec(c.section.normal).applyQuaternion(f.rotation).normalize();
+				const t = c.section.thickness / 2;
+				this.planes.push(
+					new THREE.Plane(n.clone(), t - n.dot(p)),
+					new THREE.Plane(n.clone().negate(), t + n.dot(p))
+				);
 			}
 		}
-		const object = cloud === this.data ? this.points : this.mesh;
-		if (object) object.geometry.attributes.color.needsUpdate = true;
+		this.dirty = true;
+	}
+
+	// A section through map point p, across the way the camera looks (level, so vertical).
+	sectionAt(p: Vec3T, thickness: number): SectionT | null {
+		if (!this.frame) return null;
+		const dir = new THREE.Vector3();
+		this.camera.getWorldDirection(dir);
+		dir.y = 0;
+		if (dir.lengthSq() < 0.04) {
+			// Looking down: across the screen's up instead.
+			dir.set(0, 1, 0).applyQuaternion(this.camera.quaternion).setY(0);
+		}
+		dir.normalize();
+		const normal = dir.applyQuaternion(this.frame.rotation.clone().invert());
+		return { centre: p, normal: [normal.x, normal.y, normal.z], thickness };
+	}
+
+	// Look at the section face on, in an orthographic elevation.
+	faceSection(s: SectionT) {
+		if (!this.frame) return;
+		const n = vec(s.normal).applyQuaternion(this.frame.rotation);
+		const height = Math.max(4, Math.min(this.visibleHeight(), 30));
+		this.place('elevation', this.frame.toWorld(s.centre), n.negate(), height);
+	}
+
+	// ------------------------------------------------------------ the camera
+
+	setProjection(projection: ProjectionT) {
+		const target = this.orbit.target.clone();
+		const dir = this.camera.position.clone().sub(target).normalize();
+		if (projection === '3d' && Math.abs(dir.y) > 0.98) {
+			// From the plan view: tip back to 50 degrees, looking the way the screen's up was.
+			const ahead = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion).setY(0);
+			dir.copy(ahead.normalize().multiplyScalar(-Math.cos(0.87))).setY(Math.sin(0.87));
+		}
+		this.place(projection, target, dir, this.visibleHeight());
 	}
 
 	resetView() {
+		const d = (this.radius / Math.sin(THREE.MathUtils.degToRad(this.persp.fov / 2))) * 0.85;
+		const height = 2 * d * Math.tan(THREE.MathUtils.degToRad(this.persp.fov / 2));
+		this.place('3d', new THREE.Vector3(), START, height);
+	}
+
+	getCamera(): CameraT | null {
+		if (!this.frame) return null;
+		return {
+			position: this.frame.toMap(this.camera.position),
+			target: this.frame.toMap(this.orbit.target),
+			projection: this.projection,
+			height: this.visibleHeight()
+		};
+	}
+
+	setCamera(c: CameraT) {
+		if (!this.frame) return;
+		const target = this.frame.toWorld(c.target);
+		const dir = this.frame.toWorld(c.position).sub(target);
+		if (dir.lengthSq() < 1e-12) return;
+		this.place(c.projection, target, dir, c.height);
+	}
+
+	// Look at target from direction dir, showing `height` metres top to bottom.
+	private place(
+		projection: ProjectionT,
+		target: THREE.Vector3,
+		dir: THREE.Vector3,
+		height: number
+	) {
 		if (this.flying) this.fly.unlock();
 		this.targetAnim = null;
-		this.orbit.target.set(0, 0, 0);
-		const d = (this.radius / Math.sin(THREE.MathUtils.degToRad(this.camera.fov / 2))) * 0.85;
-		this.camera.position.set(0.55, 0.6, 0.6).normalize().multiplyScalar(d);
-		this.camera.up.set(0, 1, 0);
-		this.camera.lookAt(0, 0, 0);
+		this.projection = projection;
+		height = Math.max(0.2, height);
+		const d = dir.clone().normalize();
+		if (projection === '3d') {
+			const dist = height / 2 / Math.tan(THREE.MathUtils.degToRad(this.persp.fov / 2));
+			this.persp.position.copy(target).addScaledVector(d, dist);
+			this.persp.up.set(0, 1, 0);
+			this.use(this.persp, 0, Math.PI);
+		} else {
+			// Orthographic, from outside the map; turning only about the vertical.
+			const phi = projection === 'plan' ? 1e-4 : Math.PI / 2;
+			const away = this.radius * 3 + 1;
+			const spherical = new THREE.Vector3().setFromSphericalCoords(away, phi, Math.atan2(d.x, d.z));
+			this.ortho.position.copy(target).add(spherical);
+			this.ortho.up.set(0, 1, 0);
+			this.ortho.zoom = 1;
+			this.ortho.near = 0.01;
+			this.ortho.far = away * 2 + this.radius * 2;
+			this.orthoHeight = height;
+			this.use(this.ortho, phi, phi);
+		}
+		this.orbit.target.copy(target);
+		this.camera.lookAt(target);
 		this.orbit.update();
-		this.dirty = true;
+		this.resize();
+	}
+
+	private use(
+		camera: THREE.PerspectiveCamera | THREE.OrthographicCamera,
+		minPolar: number,
+		maxPolar: number
+	) {
+		this.camera = camera;
+		this.orbit.object = camera;
+		this.orbit.minPolarAngle = minPolar;
+		this.orbit.maxPolarAngle = maxPolar;
+		this.persp.visible = camera === this.persp;
+		this.ortho.visible = camera === this.ortho;
+		const ortho = camera === this.ortho ? 1 : 0;
+		this.u.uOrtho.value = ortho;
+		const edl = this.edlMaterial.uniforms;
+		edl.uOrtho.value = ortho;
+		edl.cameraNear.value = camera.near;
+		edl.cameraFar.value = camera.far;
+	}
+
+	// Metres from the top of the view to the bottom, at the orbit centre.
+	private visibleHeight() {
+		if (this.camera === this.ortho) return (this.ortho.top - this.ortho.bottom) / this.ortho.zoom;
+		const d = this.persp.position.distanceTo(this.orbit.target);
+		return 2 * d * Math.tan(THREE.MathUtils.degToRad(this.persp.fov / 2));
+	}
+
+	// Metres per CSS pixel: exact in plan and elevation, none in perspective (no single scale).
+	metresPerPixel() {
+		return this.camera === this.ortho ? this.visibleHeight() / window.innerHeight : null;
+	}
+
+	// Where map point p is on screen (CSS px in the canvas), or null behind the camera.
+	project(p: Vec3T) {
+		if (!this.frame) return null;
+		const v = this.frame.toWorld(p).project(this.camera);
+		if (v.z > 1 || v.z < -1) return null;
+		return { x: ((v.x + 1) / 2) * window.innerWidth, y: ((1 - v.y) / 2) * window.innerHeight };
+	}
+
+	// Orbit around map point p (fly to it).
+	lookAt(p: Vec3T) {
+		if (!this.frame || this.flying) return;
+		this.targetAnim = { from: this.orbit.target.clone(), to: this.frame.toWorld(p), t: 0 };
+	}
+
+	private lookAlong(dir: THREE.Vector3) {
+		const height = this.visibleHeight();
+		if (Math.abs(dir.y) > 0.9) this.place('plan', this.orbit.target.clone(), dir, height);
+		else this.place('elevation', this.orbit.target.clone(), dir, height);
+	}
+
+	// ------------------------------------------------------------ picking
+
+	setHover(on: boolean) {
+		this.hoverWanted = on;
+		this.hoverStale = on;
+		if (!on) this.events.onHover?.(null);
+	}
+
+	// The point (or wall) drawn nearest the cursor at (clientX, clientY), honouring the cuts.
+	pick(clientX: number, clientY: number): PickT | null {
+		if (!this.points || !this.frame) return null;
+		const r = this.canvas.getBoundingClientRect();
+		return this.pickTarget
+			? this.gpuPick(clientX - r.left, clientY - r.top)
+			: this.rayPick(clientX - r.left, clientY - r.top, r);
+	}
+
+	// Draw a small window around the cursor with every point writing its world position and
+	// index, then read it back: exact, and a few ms even for millions of points.
+	private gpuPick(x: number, y: number): PickT | null {
+		const target = this.pickTarget!;
+		const dpr = this.renderer.getPixelRatio();
+		const half = (PICK - 1) / 2;
+		const camera = this.camera;
+		camera.setViewOffset(
+			this.size.x,
+			this.size.y,
+			this.shift * dpr + x * dpr - half,
+			y * dpr - half,
+			PICK,
+			PICK
+		);
+		camera.updateProjectionMatrix();
+		const background = this.scene.background;
+		const removedVisible = this.removed?.visible ?? false;
+		this.scene.background = null;
+		if (this.removed) this.removed.visible = false;
+		const pointsMaterial = this.points!.material;
+		const meshMaterial = this.mesh?.material;
+		this.points!.material = this.pickPoints;
+		if (this.mesh) this.mesh.material = this.pickWalls;
+		const clear = this.renderer.getClearAlpha();
+		this.renderer.setClearAlpha(0);
+		this.renderer.setRenderTarget(target);
+		this.renderer.clear();
+		this.renderer.render(this.scene, camera);
+		this.renderer.setRenderTarget(null);
+		this.renderer.setClearAlpha(clear);
+		this.points!.material = pointsMaterial;
+		if (this.mesh && meshMaterial) this.mesh.material = meshMaterial;
+		if (this.removed) this.removed.visible = removedVisible;
+		this.scene.background = background;
+		this.offset(camera);
+
+		const buf = this.pickBuffer;
+		this.renderer.readRenderTargetPixels(target, 0, 0, PICK, PICK, buf);
+		let best = -1;
+		let bestD = Infinity;
+		for (let j = 0; j < PICK; j++) {
+			for (let i = 0; i < PICK; i++) {
+				const k = (j * PICK + i) * 4;
+				if (buf[k + 3] === 0) continue;
+				const d = (i - half) ** 2 + (j - half) ** 2;
+				if (d < bestD) {
+					bestD = d;
+					best = k;
+				}
+			}
+		}
+		if (best < 0) return null;
+		const world = new THREE.Vector3(buf[best], buf[best + 1], buf[best + 2]);
+		const id = buf[best + 3];
+		return { map: this.frame!.toMap(world), index: id > 0 ? Math.round(id) - 1 : null };
+	}
+
+	// Without float targets: test every point on the CPU (clicks only).
+	private rayPick(x: number, y: number, r: DOMRect): PickT | null {
+		const ndc = new THREE.Vector2((x / r.width) * 2 - 1, -(y / r.height) * 2 + 1);
+		this.raycaster.setFromCamera(ndc, this.camera);
+		this.raycaster.params.Points.threshold = Math.max(this.u.uSize.value, 0.02);
+		const targets = [this.points, this.mesh].filter(
+			(o): o is PointsT | MeshT => o !== null && o.visible
+		);
+		const hit = this.raycaster
+			.intersectObjects(targets, false)
+			.find((h) => this.planes.every((p) => p.distanceToPoint(h.point) >= 0));
+		if (!hit) return null;
+		return {
+			map: this.frame!.toMap(hit.point),
+			index: hit.object === this.points ? (hit.index ?? null) : null
+		};
+	}
+
+	private pointerUp(e: PointerEvent) {
+		const d = this.down;
+		this.down = null;
+		if (!d || e.button !== 0 || this.flying) return;
+		if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4 || e.timeStamp - d.t > 400) return; // a drag
+		const r = this.canvas.getBoundingClientRect();
+		const x = e.clientX - r.left;
+		const y = e.clientY - r.top;
+		if (this.points && this.gizmo.contains(x, y, r.width, r.height)) {
+			const dir = this.gizmo.hit(x, y, r.width, r.height);
+			if (dir) this.lookAlong(dir);
+			return;
+		}
+		this.events.onClick?.(this.pick(e.clientX, e.clientY));
 	}
 
 	// Double-click: orbit around the point under the cursor.
 	private centreOn(e: MouseEvent) {
-		if (!this.points || this.flying) return;
-		const r = this.canvas.getBoundingClientRect();
-		const ndc = new THREE.Vector2(
-			((e.clientX - r.left) / r.width) * 2 - 1,
-			-((e.clientY - r.top) / r.height) * 2 + 1
-		);
-		this.raycaster.setFromCamera(ndc, this.camera);
-		this.raycaster.params.Points.threshold = Math.max(this.points.material.size, 0.02);
-		const targets = [this.points, this.mesh].filter(
-			(o): o is PointsT | MeshT => o !== null && o.visible
-		);
-		const hit = this.raycaster.intersectObjects(targets, false)[0];
-		if (!hit) return;
-		this.targetAnim = { from: this.orbit.target.clone(), to: hit.point.clone(), t: 0 };
+		if (this.toolActive || this.flying) return;
+		const hit = this.pick(e.clientX, e.clientY);
+		if (hit) this.lookAt(hit.map);
 	}
 
+	// ------------------------------------------------------------ flying
+
 	startFlying() {
-		if (this.points) this.fly.lock();
+		if (!this.points) return;
+		if (this.projection !== '3d') this.setProjection('3d');
+		this.fly.lock();
 	}
 
 	private flyStarted() {
@@ -441,9 +785,9 @@ export class Viewer {
 		this.flying = false;
 		this.keys.clear();
 		const dir = new THREE.Vector3();
-		this.camera.getWorldDirection(dir);
+		this.persp.getWorldDirection(dir);
 		this.orbit.target
-			.copy(this.camera.position)
+			.copy(this.persp.position)
 			.addScaledVector(dir, Math.min(3, Math.max(0.5, this.radius / 10)));
 		this.orbit.enabled = true;
 		this.orbit.update();
@@ -454,8 +798,8 @@ export class Viewer {
 	private moveFly(dt: number) {
 		const k = this.keys;
 		const dir = new THREE.Vector3();
-		this.camera.getWorldDirection(dir);
-		const right = new THREE.Vector3().crossVectors(dir, this.camera.up).normalize();
+		this.persp.getWorldDirection(dir);
+		const right = new THREE.Vector3().crossVectors(dir, this.persp.up).normalize();
 		const move = new THREE.Vector3();
 		if (k.has('KeyW') || k.has('ArrowUp')) move.add(dir);
 		if (k.has('KeyS') || k.has('ArrowDown')) move.sub(dir);
@@ -465,8 +809,37 @@ export class Viewer {
 		if (k.has('KeyQ') || k.has('KeyC')) move.y -= 1;
 		if (move.lengthSq() === 0) return false;
 		const fast = k.has('ShiftLeft') || k.has('ShiftRight') ? 4 : 1;
-		this.camera.position.addScaledVector(move.normalize(), this.speed * fast * Math.min(dt, 0.1));
+		this.persp.position.addScaledVector(move.normalize(), this.speed * fast * Math.min(dt, 0.1));
 		return true;
+	}
+
+	// ------------------------------------------------------------ drawing
+
+	// The view as an image, `scale` times the screen's resolution, without the part under the
+	// panel.
+	capture(scale = 1) {
+		const ratio = this.renderer.getPixelRatio();
+		const max = this.renderer.capabilities.maxTextureSize;
+		scale = Math.min(scale, max / (window.innerWidth * ratio));
+		if (scale !== 1) {
+			this.renderer.setPixelRatio(ratio * scale);
+			this.resize();
+		}
+		this.render();
+		const k = this.renderer.getPixelRatio();
+		const left = Math.round(Math.max(0, -this.shift * 2) * k);
+		const out = document.createElement('canvas');
+		out.width = this.size.x - left;
+		out.height = this.size.y;
+		out
+			.getContext('2d')!
+			.drawImage(this.canvas, left, 0, out.width, out.height, 0, 0, out.width, out.height);
+		if (scale !== 1) {
+			this.renderer.setPixelRatio(ratio);
+			this.resize();
+		}
+		this.dirty = true;
+		return { canvas: out, pixelRatio: k, left: left / k };
 	}
 
 	private tick(time: number) {
@@ -488,19 +861,36 @@ export class Viewer {
 		if (moved || this.dirty) {
 			this.dirty = false;
 			this.render();
+			this.hoverStale = true;
+		}
+		if (this.moving && !moved) this.events.onRest?.();
+		this.moving = moved;
+		// What's under the cursor, once the camera is still (at most once a frame).
+		if (this.hoverWanted && this.hoverStale && !moved && this.pointer) {
+			this.hoverStale = false;
+			this.events.onHover?.(this.pick(this.pointer.x, this.pointer.y));
 		}
 	}
 
 	private render() {
+		const r = this.renderer;
+		r.setViewport(0, 0, window.innerWidth, window.innerHeight);
+		// Point sizes in pixels per metre (see shaders.ts).
+		this.u.uScale.value =
+			this.camera === this.ortho
+				? ((this.size.y * this.ortho.zoom) / (this.ortho.top - this.ortho.bottom)) * LOOK
+				: this.size.y * 0.5;
 		if (!this.edl || !this.points || !this.rt) {
-			this.renderer.setRenderTarget(null);
-			this.renderer.render(this.scene, this.camera);
-			return;
+			r.setRenderTarget(null);
+			r.render(this.scene, this.camera);
+		} else {
+			r.setRenderTarget(this.rt);
+			r.render(this.scene, this.camera);
+			r.setRenderTarget(null);
+			r.render(this.quadScene, this.quadCamera);
 		}
-		this.renderer.setRenderTarget(this.rt);
-		this.renderer.render(this.scene, this.camera);
-		this.renderer.setRenderTarget(null);
-		this.renderer.render(this.quadScene, this.quadCamera);
+		if (this.points) this.gizmo.render(r, this.camera, window.innerWidth);
+		this.events.onRender?.();
 	}
 }
 
@@ -508,15 +898,4 @@ function disposeObject(object: PointsT | MeshT) {
 	object.removeFromParent();
 	object.geometry.dispose();
 	object.material.dispose();
-}
-
-function discTexture() {
-	const c = document.createElement('canvas');
-	c.width = c.height = 64;
-	const g = c.getContext('2d')!;
-	g.fillStyle = '#fff';
-	g.beginPath();
-	g.arc(32, 32, 31, 0, 2 * Math.PI);
-	g.fill();
-	return new THREE.CanvasTexture(c);
 }

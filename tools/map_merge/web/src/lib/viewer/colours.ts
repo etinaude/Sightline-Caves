@@ -30,16 +30,34 @@ export const HEIGHT_CSS = `linear-gradient(to right, ${RAMP.map(
 ).join(', ')})`;
 export const INTENSITY_CSS = 'linear-gradient(to right, rgb(35,35,43), rgb(255,255,250))';
 
-// 0-255 RGB at t (0-1) along the ramp.
-export function ramp(t: number): RgbT {
-	t = Math.min(1, Math.max(0, t));
-	const x = t * (RAMP.length - 1);
-	const i = Math.min(Math.floor(x), RAMP.length - 2);
-	const f = x - i;
-	return [0, 1, 2].map((j) =>
-		Math.round(255 * (RAMP[i][j] * (1 - f) + RAMP[i + 1][j] * f))
+// Viridis (perceptually even, colour-blind safe) for the fit colouring: the same polynomial as
+// the shader's.
+const V = [
+	[0.2777273272234177, 0.005407344544966578, 0.3340998053353061],
+	[0.1050930431085774, 1.404613529898575, 1.384590162594685],
+	[-0.3308618287255563, 0.214847559468213, 0.09509516302823659],
+	[-4.634230498983486, -5.799100973351585, -19.33244095627987],
+	[6.228269936347081, 14.17993336680509, 56.69055260068105],
+	[4.776384997670288, -13.74514537774601, -65.35303263337234],
+	[-5.435455855934631, 4.645852612178535, 26.3124352495832]
+];
+export const viridis = (t: number): RgbT =>
+	[0, 1, 2].map((k) =>
+		Math.round(
+			255 *
+				Math.min(
+					1,
+					Math.max(
+						0,
+						V.reduceRight((acc, c) => acc * t + c[k], 0)
+					)
+				)
+		)
 	) as RgbT;
-}
+export const VIRIDIS_CSS = `linear-gradient(to right, ${[0, 0.25, 0.5, 0.75, 1]
+	.map((t) => `rgb(${viridis(t).join(',')})`)
+	.join(', ')})`;
+export const NO_FIT_CSS = 'rgb(107,107,107)';
 
 export const hexRgb = (hex: string): RgbT =>
 	[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as RgbT;

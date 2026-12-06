@@ -205,6 +205,41 @@ def test_steps_trim_walls_save(mapdir, capsys):
     assert code == 1 and 'not found' in ev[-1]['error'] and not os.path.exists(f'{d}/final2')
 
 
+def test_level_rotation_is_the_smallest_turn_to_up():
+    tilt = np.radians(20)
+    up = np.array([np.sin(tilt), 0, np.cos(tilt)])
+    r = finish.level_rotation(up)
+    assert np.allclose(r @ up, [0, 0, 1])
+    assert np.allclose(r @ r.T, np.eye(3)) and np.isclose(np.linalg.det(r), 1)
+    assert np.allclose(r @ [0, 1, 0], [0, 1, 0])  # the axis it turns about stays put
+    assert np.allclose(finish.level_rotation([0, 0, 1]), np.eye(3))
+    assert np.allclose(finish.level_rotation([0, 0, -1]) @ [0, 0, -1], [0, 0, 1])
+
+
+def test_save_levelled_with_markers(mapdir, capsys):
+    """A save with up and markers: the points, walls and markers are turned so up is +z, and the
+    report says how."""
+    d = str(mapdir)
+    tilt = np.radians(15)
+    up = [0.0, -np.sin(tilt), np.cos(tilt)]
+    with open(f'{d}/markers.json', 'w') as f:
+        json.dump([{'name': 'Sump', 'note': 'wet', 'p': up}], f)
+    code, ev = run(['save', f'{d}/merged.pcd', f'{d}/lev', '--name', 'cave',
+                    '--up', ','.join(map(str, up)), '--markers', f'{d}/markers.json'], capsys)
+    assert code == 0
+    assert ev[-1]['done']['files'] == ['cave.pcd', 'cave.ply', 'markers.json', 'markers.csv',
+                                       'report.json']
+    before = cloudio.read_cloud(f'{d}/merged.pcd')[0]
+    after = cloudio.read_cloud(f'{d}/lev/cave.pcd')[0]
+    rot = finish.level_rotation(up)
+    assert np.allclose(after, before @ rot.T, atol=1e-3)
+    report = json.load(open(f'{d}/lev/report.json'))
+    assert np.allclose(report['levelled']['rotation'], rot) and report['levelled']['from'] == 'points'
+    marker = json.load(open(f'{d}/lev/markers.json'))['markers'][0]
+    assert marker['name'] == 'Sump' and np.allclose(marker['p'], [0, 0, 1], atol=1e-4)
+    assert open(f'{d}/lev/markers.csv').read().splitlines()[1].startswith('Sump,')
+
+
 # ---------------------------------------------------------------- the web interface
 
 class Client:

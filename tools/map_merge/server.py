@@ -12,6 +12,7 @@ header must be this server's own address, so other web pages can't drive it.
 """
 
 import json
+import math
 import os
 import re
 import secrets
@@ -255,7 +256,7 @@ class App:
             else:
                 raise HttpError(409, 'Nothing to undo')
 
-    def save(self, job, name):
+    def save(self, job, name, level=None, markers=()):
         if not NAME.match(name or ''):
             raise HttpError(400, 'Name the scan with letters, digits, - _ or . (starting with a '
                                  'letter or digit)')
@@ -283,6 +284,14 @@ class App:
             with open(report_path, 'w') as f:
                 json.dump(report, f)
             args = [f'--name={name}', f'--report={report_path}']
+            if level:
+                args += ['--up=' + ','.join(f'{v:.9f}' for v in level['up']),
+                         f"--up-from={level['from']}"]
+            if markers:
+                markers_path = job.next_dir('markers') + '.json'
+                with open(markers_path, 'w') as f:
+                    json.dump(list(markers), f)
+                args.append(f'--markers={markers_path}')
             if walls:
                 args.append(f"--walls={os.path.join(walls['dir'], 'walls.ply')}")
             cmd = self._finish_cmd('save', *args, '--', stage['points'], dest)
@@ -318,6 +327,41 @@ def _kill(proc):
         os.killpg(proc.pid, signal.SIGTERM)
     except ProcessLookupError:
         pass
+
+
+def _level(value):
+    """The levelling the page sends ({up: [x, y, z], from}), checked; None for none."""
+    if value is None:
+        return None
+    try:
+        up = [float(v) for v in value['up']]
+        length = math.sqrt(sum(v * v for v in up))
+    except (TypeError, KeyError, ValueError):
+        raise HttpError(400, 'Bad levelling')
+    if len(up) != 3 or not math.isfinite(length) or length < 1e-6:
+        raise HttpError(400, 'Bad levelling')
+    source = value.get('from')
+    return {'up': [v / length for v in up], 'from': source if source in ('points', 'saved') else 'points'}
+
+
+def _markers(value):
+    """The markers the page sends ([{name, note, p: [x, y, z]}]), checked."""
+    if not value:
+        return []
+    if not isinstance(value, list) or len(value) > 2000:
+        raise HttpError(400, 'Bad markers')
+    out = []
+    for m in value:
+        try:
+            p = [float(v) for v in m['p']]
+            name = str(m.get('name') or '').strip()[:60] or 'Marker'
+            note = str(m.get('note') or '').strip()[:500]
+        except (TypeError, KeyError, ValueError, AttributeError):
+            raise HttpError(400, 'Bad markers')
+        if len(p) != 3 or not all(math.isfinite(v) for v in p):
+            raise HttpError(400, 'Bad markers')
+        out.append({'name': name, 'note': note, 'p': p})
+    return out
 
 
 def _safe_name(label):
@@ -481,8 +525,10 @@ class Handler(BaseHTTPRequestHandler):
             app.undo(job)
             return self._send(200, {'ok': True})
         if rest == ['save'] and self.command == 'POST':
-            name = self._json_body().get('name')
-            app.save(job, name if isinstance(name, str) else '')
+            body = self._json_body()
+            name = body.get('name')
+            app.save(job, name if isinstance(name, str) else '', _level(body.get('level')),
+                     _markers(body.get('markers')))
             return self._send(200, {'ok': True})
         if rest in (['view.json'], ['view.bin']) and get:
             with job.lock:

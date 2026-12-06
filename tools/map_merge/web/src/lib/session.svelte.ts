@@ -3,6 +3,8 @@
 import { replaceState } from '$app/navigation';
 import { api, apiBuffer, apiJson, message, upload } from '#lib/api.ts';
 import { defaultName, extOf, isCloud, newId, type FoundT } from '#lib/files.ts';
+import { writeHash } from '#lib/hash.ts';
+import { tools } from '#lib/tools.svelte.ts';
 import type {
 	AlertT,
 	FileItemT,
@@ -120,8 +122,15 @@ class Session {
 
 	async #ensureJob() {
 		if (this.jobId) return;
-		this.jobId = (await apiJson<{ id: string }>('jobs', { method: 'POST' })).id;
-		replaceState(`#job=${this.jobId}`, {});
+		this.#useJob((await apiJson<{ id: string }>('jobs', { method: 'POST' })).id);
+	}
+
+	// This page's job: in the URL, and the map its levelling, measurements and markers belong to.
+	#useJob(id: string) {
+		this.jobId = id;
+		writeHash({ job: id });
+		view.setScope(`job:${id}`);
+		tools.setScope(`job:${id}`, true);
 	}
 
 	async #pumpUploads() {
@@ -215,6 +224,9 @@ class Session {
 			this.setError("Couldn't start", message(err));
 			return;
 		}
+		// A new map: the old one's levelling, measurements and markers don't fit it.
+		tools.clear();
+		view.setLevel(null);
 		this.#logCount = 0;
 		this.log = '';
 		this.mergeBar = 0;
@@ -317,8 +329,15 @@ class Session {
 		}
 	}
 
-	// A merge to show straight away (map_merge.sh --view), or this page's earlier one on reload.
+	// A merge to show straight away (map_merge.sh --view), this page's earlier one on reload, or
+	// the one in hand when coming back from the Scans page.
 	async restore() {
+		if (this.jobId) {
+			this.#useJob(this.jobId);
+			if (this.job.view) await this.#loadStage(this.job, false); // under a running step too
+			if (this.busy) this.#poll();
+			return;
+		}
 		const m = location.hash.match(/job=([A-Za-z0-9_-]+)/);
 		if (!m) return;
 		let s: JobT;
@@ -328,7 +347,7 @@ class Session {
 			replaceState(location.pathname, {}); // from an earlier run of the server
 			return;
 		}
-		this.jobId = m[1];
+		this.#useJob(m[1]);
 		this.job = s;
 		this.files = (s.files ?? []).map((f): FileItemT => ({
 			...f,
@@ -390,7 +409,11 @@ class Session {
 			);
 			return;
 		}
-		this.runStep('save', { name });
+		this.runStep('save', {
+			name,
+			level: view.level,
+			markers: tools.markers.map((m) => ({ name: m.name, note: m.note, p: m.p }))
+		});
 	}
 
 	async reveal(what: 'merge' | 'final') {

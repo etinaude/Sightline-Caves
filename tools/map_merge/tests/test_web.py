@@ -104,3 +104,19 @@ def test_unbuilt_interface_says_how_to_build_it(site):
     (build / 'index.html').unlink()
     status, _, body = get(app, '/')
     assert status == 503 and 'map_merge.sh' in body
+
+
+def test_save_levelling_and_markers_are_checked():
+    assert server._level(None) is None
+    assert server._level({'up': [0, 0, 2]}) == {'up': [0.0, 0.0, 1.0], 'from': 'points'}
+    for bad in ({'up': [0, 0]}, {'up': [0, 0, 0]}, {'up': ['x', 1, 1]},
+                {'up': [float('nan'), 0, 1]}, {'nope': 1}, 'up'):
+        with pytest.raises(server.HttpError):
+            server._level(bad)
+    assert server._markers(None) == []
+    assert server._markers([{'name': ' Sump ', 'p': [1, 2, 3]}]) == [
+        {'name': 'Sump', 'note': '', 'p': [1.0, 2.0, 3.0]}]
+    assert server._markers([{'name': '', 'p': [0, 0, 0]}])[0]['name'] == 'Marker'
+    for bad in ([{'p': [1, 2]}], [{'name': 'x'}], 'x', [{'p': [1, 2, float('inf')]}], [3]):
+        with pytest.raises(server.HttpError):
+            server._markers(bad)

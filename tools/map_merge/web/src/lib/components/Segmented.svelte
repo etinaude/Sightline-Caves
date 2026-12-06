@@ -1,6 +1,6 @@
 <script lang="ts" generics="T extends string">
 	// A row of buttons, one of them on: a choice between a few options.
-	type OptionT = { value: T; label: string; disabled?: boolean };
+	type OptionT = { value: T; label: string; disabled?: boolean; title?: string };
 
 	let {
 		options,
@@ -16,6 +16,7 @@
 			class:on={o.value === value}
 			aria-pressed={o.value === value}
 			disabled={o.disabled}
+			title={o.title}
 			onclick={() => onselect(o.value)}
 		>
 			{o.label}

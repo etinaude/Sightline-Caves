@@ -79,6 +79,34 @@ button {
 		font-size: 18px;
 		line-height: 1.2;
 	}
+
+	// A tool that's on (aria-pressed says so too).
+	&.on {
+		background: $accent-t;
+		border-color: $accent;
+		color: $text;
+	}
+
+	// The little × and ⧉ in lists.
+	&.small {
+		padding: 0 6px;
+		background: transparent;
+		border: 0;
+		color: $muted;
+		font-size: 15px;
+
+		&:hover:not(:disabled) {
+			color: $text;
+			background: transparent;
+		}
+	}
+}
+
+h3 {
+	font-size: 13px;
+	color: $muted;
+	font-weight: 600;
+	margin: 14px 0 6px;
 }
 
 button,

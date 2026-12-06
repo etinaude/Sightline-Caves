@@ -1,5 +1,6 @@
 // Eye-dome lighting: darkens each point by how much nearer its neighbours on screen are, which
-// brings out the shape of walls and edges without needing normals.
+// brings out the shape of walls and edges without needing normals. Works for perspective and
+// orthographic (plan and elevation) cameras.
 
 export const EDL_VERTEX = `
 varying vec2 vUv;
@@ -16,12 +17,15 @@ uniform vec2 uSize;
 uniform float cameraNear;
 uniform float cameraFar;
 uniform float strength;
+uniform float uOrtho;
 varying vec2 vUv;
 
 float logDepth(vec2 uv) {
   float d = texture2D(tDepth, uv).x;
   if (d >= 1.0) return 0.0;
-  return log2(-perspectiveDepthToViewZ(d, cameraNear, cameraFar));
+  float z = uOrtho > 0.5 ? orthographicDepthToViewZ(d, cameraNear, cameraFar)
+                         : perspectiveDepthToViewZ(d, cameraNear, cameraFar);
+  return log2(-z);
 }
 
 float response(float depth, vec2 offset) {
