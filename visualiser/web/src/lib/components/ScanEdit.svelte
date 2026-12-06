@@ -1,16 +1,18 @@
 <script lang="ts">
-	// The owner's changes to a published scan, in the editor: who sees it, what it's called (and
-	// the scans it was merged from), its files (replace the full copy or the picture, delete the
-	// ones it can do without), and deleting it. Each change is saved to the online library at once
-	// (the security rules let only the owner).
+	// The owner's changes to a published scan, on the website or in the editor: who sees it, what
+	// it's called (and the scans it was merged from), its files (replace the full copy or the
+	// picture, delete the ones it can do without), and deleting it. Each change is saved to the
+	// online library at once (the security rules let only the owner). Pictures are stored as WebP,
+	// which is several times smaller than PNG, so a long list of scans loads quickly.
 	import { goto } from '$app/navigation';
 	import { cloud } from '#lib/cloud.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
 	import Progress from '#lib/components/Progress.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
-	import { disposition, extOf, fmtSize } from '#lib/files.ts';
+	import { disposition, extOf, fmtSize, toThumb } from '#lib/files.ts';
 	import { fbMessage, fileStore, firebase } from '#lib/firebase.ts';
 	import { library } from '#lib/library.svelte.ts';
+	import { EDITOR } from '#lib/mode.ts';
 	import type { CloudFileT, CloudScanT } from '#lib/types/types.ts';
 	import { view } from '#lib/view.svelte.ts';
 
@@ -41,7 +43,7 @@
 			gone: 'The list then shows the scan without a picture.'
 		}
 	];
-	const THUMB = { width: 800, height: 500 }; // the largest picture kept (the cards are 16:10)
+	const THUMB = { width: 640, height: 400 }; // the largest picture kept (the cards are 16:10)
 	const SITE = (import.meta.env.VITE_SITE_URL ?? '').replace(/\/+$/, '');
 
 	let form = $state({ name: '', cave: '', notes: '', labels: [] as string[] });
@@ -52,8 +54,9 @@
 	let upload = $state<{ what: string; progress: number } | null>(null);
 	let uploadTask: { cancel(): boolean } | null = null;
 
+	// The scans on this computer, to find the one it was published from (the editor's only).
 	$effect(() => {
-		if (!library.loaded) library.refresh();
+		if (EDITOR && !library.loaded) library.refresh();
 	});
 
 	$effect.pre(() => {
@@ -87,7 +90,7 @@
 	);
 	// The local scan it was published from, when it's on this computer.
 	let source = $derived(
-		scan.source ? library.scans.find((s) => s.folder === scan.source?.folder) : undefined
+		EDITOR && scan.source ? library.scans.find((s) => s.folder === scan.source?.folder) : undefined
 	);
 
 	async function run(what: string, job: () => Promise<void>) {
@@ -186,8 +189,9 @@
 		await run('raw', () => replace('raw', file, `raw${ext}`, RAW_TYPES[ext]));
 	}
 
-	// A PNG of an image, at most THUMB's size; cropped to the cards' shape when `crop`.
-	function toPng(img: CanvasImageSource, w: number, h: number, crop: boolean): Promise<Blob> {
+	// The picture as WebP (PNG where the browser can't make WebP), at most THUMB's size; cropped to
+	// the cards' shape when `crop`.
+	async function picture(img: CanvasImageSource, w: number, h: number, crop: boolean) {
 		let [sx, sy, sw, sh] = [0, 0, w, h];
 		if (crop) {
 			const want = THUMB.width / THUMB.height;
@@ -199,12 +203,7 @@
 		canvas.width = Math.round(sw * k);
 		canvas.height = Math.round(sh * k);
 		canvas.getContext('2d')!.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
-		return new Promise((resolve, reject) =>
-			canvas.toBlob(
-				(b) => (b ? resolve(b) : reject(new Error('Couldn’t make the picture.'))),
-				'image/png'
-			)
-		);
+		return toThumb(canvas);
 	}
 
 	// The picture from the 3D view as it is now (where the panel isn't).
@@ -212,15 +211,11 @@
 		run('thumb', async () => {
 			if (!view.viewer) throw new Error('The scan isn’t showing yet.');
 			const { canvas } = view.viewer.capture();
-			await replace(
-				'thumb',
-				await toPng(canvas, canvas.width, canvas.height, true),
-				'thumb.png',
-				'image/png'
-			);
+			const pic = await picture(canvas, canvas.width, canvas.height, true);
+			await replace('thumb', pic.blob, pic.name, pic.blob.type);
 		});
 
-	// The picture from an image file (any the browser can show), stored as a PNG.
+	// The picture from an image file (any the browser can show).
 	async function pictureFromFile(e: Event & { currentTarget: HTMLInputElement }) {
 		const file = e.currentTarget.files?.[0];
 		e.currentTarget.value = '';
@@ -232,9 +227,9 @@
 			} catch {
 				throw new Error(`${file.name} isn't a picture this browser can read.`);
 			}
-			const png = await toPng(img, img.width, img.height, false);
+			const pic = await picture(img, img.width, img.height, false);
 			img.close();
-			await replace('thumb', png, 'thumb.png', 'image/png');
+			await replace('thumb', pic.blob, pic.name, pic.blob.type);
 		});
 	}
 
@@ -268,7 +263,7 @@
 </script>
 
 <section id="edit">
-	<h2>Owner</h2>
+	<h2>Edit</h2>
 	<Segmented
 		label="Who sees it"
 		options={[
@@ -278,14 +273,11 @@
 		value={scan.public ? 'public' : 'hidden'}
 		onselect={(v) => setPublic(v === 'public')}
 	/>
-	<p class="hint">
-		{scan.public
-			? 'Anyone can find and open it.'
-			: 'Only you see it. (Anyone already given its download links can still use them.)'}
-		{#if SITE && scan.public}
+	{#if EDITOR && SITE && scan.public}
+		<p class="hint">
 			<a href="{SITE}/scans/{scan.id}" target="_blank" rel="noopener">Its page on the website ↗</a>
-		{/if}
-	</p>
+		</p>
+	{/if}
 
 	<label class="field">
 		Name
@@ -300,7 +292,7 @@
 		<textarea rows="3" maxlength="5000" placeholder="optional" bind:value={form.notes}></textarea>
 	</label>
 	{#if form.labels.length > 1}
-		<p class="sub">The scans it was merged from (the legend's names)</p>
+		<p class="sub">Merged from</p>
 		{#each form.labels as _, i (i)}
 			<input
 				type="text"
@@ -357,7 +349,7 @@
 				/>
 			</label>
 		</div>
-		<p class="sub">Picture in the list</p>
+		<p class="sub">Picture</p>
 		<div class="buttons">
 			<button
 				disabled={busy !== null || !view.header}
@@ -372,18 +364,12 @@
 			</label>
 		</div>
 	{/if}
-	{#if scan.source}
-		<p class="hint">
-			Published from {scan.source.folder}{source ? ', on this computer' : ''}{scan.percent
-				? `, with ${scan.percent}% of the points in the small copy`
-				: ''}.
-		</p>
-		{#if source}
-			<div class="buttons">
-				<a class="button" href="/local/{source.id}">Open the copy here</a>
-				<a class="button" href="/publish/{source.id}">Publish again…</a>
-			</div>
-		{/if}
+	{#if source}
+		<p class="sub">From {source.name}, on this computer</p>
+		<div class="buttons">
+			<a class="button" href="/local/{source.id}">Open it</a>
+			<a class="button" href="/publish/{source.id}">Publish again…</a>
+		</div>
 	{/if}
 
 	{#if error}<Alert title="Not saved" text={error} small scroll />{/if}

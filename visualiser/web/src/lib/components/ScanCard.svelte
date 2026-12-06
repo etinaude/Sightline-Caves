@@ -15,6 +15,7 @@
 		flag,
 		problem,
 		foot = true,
+		plus = false,
 		children
 	}: {
 		href?: string;
@@ -28,14 +29,17 @@
 		flag?: string | null; // a badge that stands out (Hidden)
 		problem?: string | null;
 		foot?: boolean; // whether to show children, below the card
+		plus?: boolean; // the card for making a new scan: a plus for its picture
 		children?: Snippet;
 	} = $props();
 </script>
 
-<li>
+<li class:plus>
 	<svelte:element this={href ? 'a' : 'div'} class="card" {href}>
 		<div class="thumb">
-			{#if thumb}
+			{#if plus}
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+			{:else if thumb}
 				<img src={thumb} alt="{name} from above" loading="lazy" />
 			{:else}
 				<span>{placeholder}</span>
@@ -44,11 +48,13 @@
 		<div class="text">
 			<h3 {title}>{name}</h3>
 			<p class="when">{when}</p>
-			<p class="facts">{facts}</p>
-			<p class="badges">
-				{#if flag}<span class="badge flag">{flag}</span>{/if}
-				{#each badges as b (b)}<span class="badge">{b}</span>{/each}
-			</p>
+			{#if facts}<p class="facts">{facts}</p>{/if}
+			{#if badges.length || flag}
+				<p class="badges">
+					{#if flag}<span class="badge flag">{flag}</span>{/if}
+					{#each badges as b (b)}<span class="badge">{b}</span>{/each}
+				</p>
+			{/if}
 			{#if problem}<p class="problem">{problem}</p>{/if}
 		</div>
 	</svelte:element>
@@ -69,6 +75,33 @@
 
 		&:has(a.card:hover) {
 			border-color: $button-line;
+		}
+
+		&.plus {
+			background: transparent;
+			border: 1.5px dashed #4a5464;
+
+			.thumb {
+				background: transparent;
+			}
+
+			svg {
+				width: 44px;
+				height: 44px;
+				fill: none;
+				stroke: $muted;
+				stroke-width: 1.5;
+				stroke-linecap: round;
+				transition: stroke 0.15s;
+			}
+
+			&:has(a.card:hover) {
+				border-color: $accent;
+
+				svg {
+					stroke: $accent;
+				}
+			}
 		}
 	}
 

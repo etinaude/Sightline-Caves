@@ -76,3 +76,18 @@ export function disposition(name: string, file: string) {
 	const ascii = full.replace(/[^A-Za-z0-9 ._()-]/g, '_');
 	return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(full)}`;
 }
+
+// A scan's picture for the lists, as WebP (several times smaller than PNG, so a page of scans
+// loads quickly), or PNG in a browser that can't make WebP. With its file name.
+export function toThumb(canvas: HTMLCanvasElement): Promise<{ blob: Blob; name: string }> {
+	return new Promise((resolve, reject) =>
+		canvas.toBlob(
+			(b) => {
+				if (!b) return reject(new Error('Couldn’t make the picture.'));
+				resolve({ blob: b, name: b.type === 'image/webp' ? 'thumb.webp' : 'thumb.png' });
+			},
+			'image/webp',
+			0.82
+		)
+	);
+}

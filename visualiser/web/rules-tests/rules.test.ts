@@ -242,7 +242,8 @@ describe.skipIf(!haveEmulators)('rules', () => {
 			'small.laz',
 			'view.bin.gz',
 			'mesh.bin.gz',
-			'thumb.png'
+			'thumb.png',
+			'thumb.webp'
 		];
 
 		test('the owner writes every allowed name, and reads and lists them', async () => {

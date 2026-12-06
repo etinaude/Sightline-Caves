@@ -2,8 +2,9 @@
 // copies (publish.py: every point as LAZ, and a thinned copy for the viewer), then the browser
 // uploads them to Storage and writes the scan's document last, so a scan is never listed before
 // all its files are there. A failed or cancelled upload can be retried: what was sent is kept.
+// The picture is turned into WebP on the way, which is several times smaller than the PNG made.
 import { api, apiJson, message } from '#lib/api.ts';
-import { disposition } from '#lib/files.ts';
+import { disposition, toThumb } from '#lib/files.ts';
 import { cloud, removeOtherUploads } from '#lib/cloud.svelte.ts';
 import { fbMessage, fileStore, firebase } from '#lib/firebase.ts';
 import type {
@@ -28,6 +29,22 @@ export type StageT = 'idle' | 'preparing' | 'ready' | 'uploading' | 'done' | 'fa
 // Small files first, so most of the work left is the one big file.
 const ORDER: PublishPartT[] = ['thumb', 'view', 'mesh', 'small', 'raw'];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// The prepared PNG picture as WebP, or null to send the PNG as it is (it can't be converted).
+async function webp(png: Blob) {
+	try {
+		const img = await createImageBitmap(png);
+		const canvas = document.createElement('canvas');
+		canvas.width = img.width;
+		canvas.height = img.height;
+		canvas.getContext('2d')!.drawImage(img, 0, 0);
+		img.close();
+		const pic = await toThumb(canvas);
+		return pic.blob.type === 'image/webp' ? pic : null;
+	} catch {
+		return null;
+	}
+}
 
 // The parts of a local scan's details a published scan keeps: only what the pages show, as plain
 // values (Firestore takes no nested lists, such as each merged file's transform).
@@ -145,19 +162,26 @@ class Publisher {
 			}
 			const { folder } = this.#target;
 			const parts = ORDER.filter((p) => m.files[p]);
-			this.total = parts.reduce((n, p) => n + m.files[p]!.size, 0);
+			const sizes = new Map(parts.map((p) => [p, this.#uploaded.get(p)?.size ?? m.files[p]!.size]));
+			const sum = (ps: PublishPartT[]) => ps.reduce((n, p) => n + sizes.get(p)!, 0);
+			this.total = sum(parts);
 			for (const part of parts) {
-				const f = m.files[part]!;
-				const before = parts
-					.slice(0, parts.indexOf(part))
-					.reduce((n, p) => n + m.files[p]!.size, 0);
+				let f = m.files[part]!;
+				const before = sum(parts.slice(0, parts.indexOf(part)));
 				this.sent = before;
 				if (this.#uploaded.has(part)) continue;
 				if (this.#cancelled) throw new Error('Cancelled');
 				this.current = f.name;
-				const blob = await (
+				let blob = await (
 					await api(`library/${this.scanId}/publish/${f.name}?percent=${m.percent}`)
 				).blob();
+				const pic = part === 'thumb' ? await webp(blob) : null;
+				if (pic) {
+					f = { ...f, name: pic.name, size: pic.blob.size, contentType: pic.blob.type };
+					blob = pic.blob;
+					sizes.set(part, f.size);
+					this.total = sum(parts);
+				}
 				const ref = st.ref(storage, `${folder}/${f.name}`);
 				const task = st.uploadBytesResumable(ref, blob, {
 					contentType: f.contentType,

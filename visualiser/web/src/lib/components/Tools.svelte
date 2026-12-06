@@ -1,8 +1,12 @@
 <script lang="ts">
-	// Measuring: the tool's button and the measurements made, with copy and delete.
+	// Measuring and the vertical cross-section: their buttons, the measurements made (copy,
+	// delete), and the section's controls while there is one. Height cuts are the height bar's.
 	import { tip } from '#lib/keys.ts';
 	import { tools, type MeasureT } from '#lib/tools.svelte.ts';
+	import { view } from '#lib/view.svelte.ts';
 	import { formatLength } from '#lib/viewer/coords.ts';
+
+	let section = $derived(view.cuts.section);
 
 	const letter = (i: number) =>
 		String.fromCharCode(65 + (i % 26)) + (i >= 26 ? Math.floor(i / 26) : '');
@@ -22,7 +26,6 @@
 </script>
 
 <section>
-	<h2>Measure</h2>
 	<div class="buttons">
 		<button
 			aria-pressed={tools.tool === 'measure'}
@@ -32,10 +35,57 @@
 		>
 			{tools.tool === 'measure' ? 'Measuring (Esc stops)' : 'Measure'}
 		</button>
-		{#if tools.measures.length}
-			<button onclick={() => tools.clearMeasures()}>Clear all</button>
-		{/if}
+		<button
+			aria-pressed={tools.tool === 'section'}
+			class:on={tools.tool === 'section'}
+			title={tip('section')}
+			onclick={() => tools.use('section')}
+		>
+			{tools.tool === 'section'
+				? 'Click the passage (Esc stops)'
+				: section
+					? 'Place the section again'
+					: 'Cross-section'}
+		</button>
 	</div>
+	{#if section}
+		<div class="section">
+			<div class="buttons">
+				<button onclick={() => view.moveSection(-1)} title={tip('step', 'Move back')}>◀</button>
+				<button onclick={() => view.moveSection(1)} title={tip('step', 'Move on')}>▶</button>
+				<button onclick={() => view.turnSection(15)} title="Turn 15° anticlockwise">↺</button>
+				<button onclick={() => view.turnSection(-15)} title="Turn 15° clockwise">↻</button>
+				<button onclick={() => view.faceSection()} title="Look at it face on">Face on</button>
+			</div>
+			<label class="row">
+				Thickness
+				<span>
+					<input
+						type="number"
+						min="0.05"
+						max="2"
+						step="0.05"
+						value={section.thickness}
+						onchange={(e) => {
+							const v = parseFloat(e.currentTarget.value);
+							if (v >= 0.05 && v <= 2) view.setSectionThickness(v);
+						}}
+					/>
+					m
+				</span>
+			</label>
+			<div class="buttons">
+				<button onclick={() => view.setCuts({ ...view.cuts, section: null })}>
+					Remove the section
+				</button>
+			</div>
+		</div>
+	{/if}
+	{#if tools.measures.length > 1}
+		<div class="buttons">
+			<button onclick={() => tools.clearMeasures()}> Clear the measurements </button>
+		</div>
+	{/if}
 	{#if tools.measures.length}
 		<ol>
 			{#each tools.measures as m, i (m.id)}
@@ -67,14 +117,25 @@
 			{/each}
 		</ol>
 	{/if}
-	<p class="hint">
-		Distances are between points on the map, so they include the rock's roughness. For a passage's
-		width, measure across a cross-section.
-	</p>
 </section>
 
 <style lang="scss">
 	@use 'variables' as *;
+
+	.section {
+		margin-top: 8px;
+		padding: 8px 10px;
+		border: 1px solid $line;
+		border-radius: $radius;
+
+		.buttons {
+			margin-top: 0;
+		}
+
+		.row {
+			margin: 8px 0;
+		}
+	}
 
 	ol {
 		list-style: none;

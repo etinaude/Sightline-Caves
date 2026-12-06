@@ -103,9 +103,7 @@
 	{/each}
 </ol>
 {#if usable >= 2}
-	<p class="hint">
-		The merged map keeps the position and heading of the first file. Drag files to reorder.
-	</p>
+	<p class="hint">Drag to reorder: the map keeps the first file's position.</p>
 {/if}
 
 <style lang="scss">

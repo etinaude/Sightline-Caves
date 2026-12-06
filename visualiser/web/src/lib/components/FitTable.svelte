@@ -50,10 +50,11 @@
 		text-align: right;
 		padding: 3px 4px;
 		border-bottom: 1px solid $line;
+		white-space: nowrap;
 
 		&:first-child {
 			text-align: left;
-			max-width: 130px;
+			max-width: 110px;
 			overflow: hidden;
 			text-overflow: ellipsis;
 			white-space: nowrap;

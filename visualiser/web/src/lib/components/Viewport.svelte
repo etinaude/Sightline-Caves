@@ -1,24 +1,23 @@
 <script lang="ts">
-	// The 3D view and everything over it: measurements and markers, chips for what's cut away,
-	// the point readout, the scale bar, tool hints, and the list of keys. Its keys work on both
-	// the merge page and a saved scan's page.
+	// The 3D view and everything over it: measurements and markers, the height bar, a chip for
+	// the cross-section, the point readout, the scale bar, tool hints, and the list of keys. Its
+	// keys work on every page with a map.
 	import { onMount, type Snippet } from 'svelte';
+	import HeightBar from '#lib/components/HeightBar.svelte';
 	import Overlay from '#lib/components/Overlay.svelte';
 	import { BINDINGS, KEYS, typing, type KeyIdT } from '#lib/keys.ts';
 	import { HINTS, tools } from '#lib/tools.svelte.ts';
 	import { view } from '#lib/view.svelte.ts';
 	import { formatLength } from '#lib/viewer/coords.ts';
-	import { niceLength } from '#lib/viewer/screenshot.ts';
+	import { niceLength } from '#lib/viewer/scale.ts';
 
 	let {
 		inset,
-		title,
 		onerror,
 		ontogglepanel,
 		children
 	}: {
 		inset: number; // CSS px of the window the panel covers, on the left
-		title: string; // what the map is called, for saved images
 		onerror: (title: string, text: string) => void;
 		ontogglepanel: () => void;
 		children?: Snippet; // shown until there's a map
@@ -38,18 +37,6 @@
 	let chips = $derived.by(() => {
 		const c = view.cuts;
 		const out: { text: string; clear: () => void }[] = [];
-		if (c.above !== null) {
-			out.push({
-				text: `Hiding above ${formatLength(c.above)}`,
-				clear: () => view.setCuts({ ...c, above: null })
-			});
-		}
-		if (c.below !== null) {
-			out.push({
-				text: `Hiding below ${formatLength(c.below)}`,
-				clear: () => view.setCuts({ ...c, below: null })
-			});
-		}
 		if (c.section) {
 			out.push({
 				text: `Cross-section, ${formatLength(c.section.thickness)} thick`,
@@ -98,7 +85,9 @@
 	function keydown(e: KeyboardEvent) {
 		if (view.flying || e.ctrlKey || e.metaKey || e.altKey || typing(e)) return;
 		if (e.key === '[' || e.key === ']') {
-			view.moveSection(e.key === ']' ? 1 : -1);
+			const steps = e.key === ']' ? 1 : -1;
+			if (view.cuts.section) view.moveSection(steps);
+			else view.moveSlice(steps);
 			return;
 		}
 		const id = BINDINGS[e.key.toLowerCase()];
@@ -119,7 +108,6 @@
 				marker: () => tools.use('marker'),
 				level: () => tools.use('level'),
 				readout: () => view.setReadout(!view.readout),
-				image: () => tools.saveImage(title),
 				finish: () => tools.finish(),
 				back: () => tools.back()
 			})
@@ -139,6 +127,7 @@
 
 {#if view.header}
 	<Overlay />
+	<HeightBar />
 	<div class="top" style:left="{inset}px">
 		{#each chips as chip (chip.text)}
 			<span class="chip">
@@ -203,6 +192,8 @@
 			<dd>Turn · right-drag or Shift-drag pans · scroll zooms</dd>
 			<dt><kbd>Double-click</kbd></dt>
 			<dd>Orbit around that point</dd>
+			<dt><kbd>Height bar</kbd></dt>
+			<dd>Drag a handle to hide above or below · right-click to cut or slice there</dd>
 		</dl>
 	</div>
 {/if}

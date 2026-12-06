@@ -30,8 +30,9 @@ class View {
 	header = $state.raw<ViewHeaderT | null>(null);
 	frame = $state.raw<Frame | null>(null);
 	heights = $state.raw<[number, number]>([0, 1]); // the height colours' range, above the start
+	extent = $state.raw<[number, number]>([0, 1]); // the lowest and highest point, above the start
 	mode = $state<ColourModeT>('height');
-	pointSize = $state(40);
+	pointSize = 40; // fixed per map, from its point spacing
 	edl = $state(true);
 	showing = $state<ShowT>('walls');
 	hasMesh = $state(false); // walls to show
@@ -122,6 +123,7 @@ class View {
 		if (camera) viewer.setCamera(camera);
 		this.projection = viewer.projection;
 		this.heights = viewer.heights;
+		this.extent = viewer.extent;
 		this.frame = viewer.frame;
 		this.header = header;
 	}
@@ -151,11 +153,6 @@ class View {
 		this.mode = mode;
 		this.viewer?.setMode(mode);
 		this.#rested();
-	}
-
-	setPointSize(slider: number) {
-		this.pointSize = slider;
-		this.viewer?.setPointSize(slider);
 	}
 
 	setEdl(on: boolean) {
@@ -227,6 +224,7 @@ class View {
 		this.viewer?.setLevel(level);
 		this.frame = this.viewer?.frame ?? null;
 		this.heights = this.viewer?.heights ?? this.heights;
+		this.extent = this.viewer?.extent ?? this.extent;
 		this.#rested();
 	}
 
@@ -235,11 +233,23 @@ class View {
 		this.viewer?.setCuts(cuts);
 	}
 
-	// Hide everything more than a metre above the middle of the view: the ceiling.
-	cutCeiling() {
-		const c = this.viewer?.getCamera();
-		if (!c || !this.frame) return;
-		this.setCuts({ ...this.cuts, above: Math.round((this.frame.height(c.target) + 1) * 10) / 10 });
+	// Show only a slab `thickness` thick around height h (the height bar's Slice here).
+	sliceAt(h: number, thickness = 0.5) {
+		const t = thickness / 2;
+		this.setCuts({ ...this.cuts, above: h + t, below: h - t });
+	}
+
+	// Slide the height slice (or the one cut there is) up or down by `steps` of its thickness,
+	// or of 25 cm when only one side is cut.
+	moveSlice(steps: number) {
+		const { above, below } = this.cuts;
+		if (above === null && below === null) return;
+		const d = steps * (above !== null && below !== null ? above - below : 0.25);
+		this.setCuts({
+			...this.cuts,
+			above: above === null ? null : above + d,
+			below: below === null ? null : below + d
+		});
 	}
 
 	placeSection(p: Vec3T, thickness = 0.2) {

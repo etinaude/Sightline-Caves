@@ -12,7 +12,6 @@
 	import Panel from '#lib/components/Panel.svelte';
 	import Progress from '#lib/components/Progress.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
-	import SignIn from '#lib/components/SignIn.svelte';
 	import ViewControls from '#lib/components/ViewControls.svelte';
 	import Viewport from '#lib/components/Viewport.svelte';
 	import { fmtSize } from '#lib/files.ts';
@@ -24,11 +23,11 @@
 
 	const PERCENTS = [1, 2, 3, 5, 10];
 	const PARTS = [
-		{ part: 'small', label: 'Small copy (PLY), to download' },
-		{ part: 'raw', label: 'Every point (LAZ), to download' },
-		{ part: 'view', label: 'Points for the viewer' },
-		{ part: 'mesh', label: 'Walls for the viewer' },
-		{ part: 'thumb', label: 'Picture from above' }
+		{ part: 'small', label: 'Small copy' },
+		{ part: 'raw', label: 'Every point' },
+		{ part: 'view', label: 'Viewer points' },
+		{ part: 'mesh', label: 'Viewer walls' },
+		{ part: 'thumb', label: 'Picture' }
 	] as const;
 
 	let panelHidden = $state(false);
@@ -171,7 +170,6 @@
 
 <Viewport
 	inset={panelWidth}
-	title={form.name || 'scan'}
 	onerror={(title, text) => (error = { title, text })}
 	ontogglepanel={() => (panelHidden = !panelHidden)}
 >
@@ -192,10 +190,6 @@
 	<section class="first">
 		<a class="back" href={detail ? `/local/${detail.id}` : '/'}>‹ {detail?.name ?? 'Back'}</a>
 		<h1>Publish online</h1>
-		<p class="hint">
-			Puts this scan in the online library: a small copy anyone can view here, and every point to
-			download. The scan on this computer isn't changed.
-		</p>
 	</section>
 
 	{#if error}
@@ -205,16 +199,16 @@
 	{#if detail}
 		{#if !account.owner}
 			<section>
-				<h2>Sign in</h2>
-				<SignIn full />
-				{#if account.ready && !account.user}
-					<p class="hint">You can check the copies meanwhile; publishing needs the owner.</p>
-				{/if}
+				<div class="buttons">
+					<button class="primary" disabled={account.busy} onclick={() => account.signIn()}>
+						Sign in to publish
+					</button>
+				</div>
 			</section>
 		{/if}
 
 		<section>
-			<h2>The small copy</h2>
+			<h2>Points shown online</h2>
 			<Segmented
 				label="Share of the points in the small copy"
 				options={PERCENTS.map((p) => ({
@@ -234,13 +228,7 @@
 				/>
 				<div class="buttons"><button onclick={() => publisher.cancelPrepare()}>Cancel</button></div>
 			{:else if m}
-				<p class="hint">
-					{pointsText(m.smallPoints)} of {m.points.toLocaleString()}, evenly spread{m.smallPoints ===
-					m.points
-						? ' (all of them: the scan is small)'
-						: ''}. This is what's shown here and online; more points look finer but take longer to
-					open.
-				</p>
+				<p class="hint">{pointsText(m.smallPoints)} of {m.points.toLocaleString()}</p>
 				{#if previewError}<Alert title="Couldn't show it" text={previewError} small />{/if}
 			{:else if publisher.scanId === id && publisher.stage === 'failed' && !uploading}
 				<Alert title="Couldn't make the copies" text={publisher.error ?? ''} small />
@@ -251,7 +239,6 @@
 		</section>
 
 		<section>
-			<h2>Details</h2>
 			{#if before}
 				<p class="note">
 					Published before as <a href="/scans/{before.id}">{before.name}</a>.
@@ -288,7 +275,7 @@
 					disabled={uploading}></textarea>
 			</label>
 			{#if form.labels.length > 1}
-				<p class="sub">The scans it was merged from (the legend's names)</p>
+				<p class="sub">Merged from</p>
 				{#each form.labels as _, i (i)}
 					<input
 						type="text"
@@ -310,16 +297,10 @@
 				value={form.public ? 'public' : 'hidden'}
 				onselect={(v) => (form.public = v === 'public')}
 			/>
-			<p class="hint">
-				{form.public
-					? 'Anyone can find it, view it and download both copies.'
-					: 'Only you see it until you make it public (on its page, or in the list).'}
-			</p>
 		</section>
 
 		{#if m}
 			<section>
-				<h2>What's uploaded</h2>
 				<table>
 					<tbody>
 						{#each PARTS as p (p.part)}
@@ -327,7 +308,7 @@
 								<tr><td>{p.label}</td><td>{fmtSize(m.files[p.part]!.size)}</td></tr>
 							{/if}
 						{/each}
-						<tr class="total"><td>All together</td><td>{fmtSize(total)}</td></tr>
+						<tr class="total"><td>Upload</td><td>{fmtSize(total)}</td></tr>
 					</tbody>
 				</table>
 			</section>
@@ -339,7 +320,6 @@
 					progress={publisher.total ? publisher.sent / publisher.total : 0}
 					message={`Uploading ${publisher.current || '…'}: ${fmtSize(publisher.sent)} of ${fmtSize(publisher.total)}`}
 				/>
-				<p class="hint">Keep this page open until it's done.</p>
 				<div class="buttons">
 					<button onclick={() => publisher.cancelUpload()}>Cancel</button>
 				</div>
@@ -362,14 +342,11 @@
 								: 'Publish'}
 					</button>
 				</div>
-				{#if !account.owner && account.ready}
-					<p class="hint">Only the owner, signed in, can publish.</p>
-				{/if}
 			{/if}
 		</section>
 
 		{#if view.header}
-			<ViewControls header={view.header} title={form.name || detail.name} />
+			<ViewControls header={view.header} />
 		{/if}
 	{/if}
 </Panel>

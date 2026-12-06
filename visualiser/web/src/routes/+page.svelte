@@ -1,15 +1,14 @@
 <script lang="ts">
-	// Scans, the home page: the online library's published scans. On the website, the public ones;
-	// in the editor, the owner also sees the hidden ones and can hide or edit them, and below them
-	// are the scans on this computer, which the owner can publish. Each opens in the 3D viewer.
+	// Scans, the home page: the online library's published scans, the public ones (the owner, signed
+	// in, also sees the hidden ones and can hide or edit them). In the editor, below them, the scans
+	// on this computer, and a card for making a new one; signed in, the owner edits and publishes
+	// them. Each opens in the 3D viewer.
 	import { onMount, tick } from 'svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import { tokenUrl } from '#lib/api.ts';
 	import { cloud, pointsText } from '#lib/cloud.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
-	import Nav from '#lib/components/Nav.svelte';
 	import ScanCard from '#lib/components/ScanCard.svelte';
-	import SignIn from '#lib/components/SignIn.svelte';
 	import { fmtSize } from '#lib/files.ts';
 	import { configured, NOT_SET_UP } from '#lib/firebase.ts';
 	import { KINDS, KIND_LABEL, library, when, type SortT } from '#lib/library.svelte.ts';
@@ -90,17 +89,9 @@
 
 <main bind:this={main} onscroll={() => (library.scrollTop = main.scrollTop)}>
 	<header>
-		{#if EDITOR}
-			<Nav />
-			<span class="grow"></span>
-			<SignIn />
-		{:else}
-			<h1>Cave scans</h1>
-		{/if}
+		<h1>Cave scans</h1>
+		{#if EMULATORS}<span class="emulators">Emulators: test data</span>{/if}
 	</header>
-	{#if EMULATORS}
-		<p class="emulators">Emulator build: the online library here is local test data.</p>
-	{/if}
 
 	<div class="controls">
 		<input
@@ -118,14 +109,7 @@
 
 	{#if configured}
 		<section class="part">
-			{#if EDITOR}
-				<h2 class="part-title">Online library</h2>
-				<p class="hint">
-					{account.owner
-						? 'Published scans: public ones anyone can see, and the hidden ones only you see.'
-						: 'Published scans, which anyone can see.'}
-				</p>
-			{/if}
+			{#if EDITOR}<h2 class="part-title">Online</h2>{/if}
 			{#if cloud.error}
 				<Alert title="Can't list the online scans" text={cloud.error} />
 			{/if}
@@ -135,8 +119,8 @@
 			{:else if cloud.loaded && !cloud.error && cloud.scans.length === 0}
 				<div class="empty">
 					<p class="big">Nothing published yet</p>
-					{#if account.owner}
-						<p>Publish a scan from <a href="#local">On this computer</a> below.</p>
+					{#if account.owner && EDITOR}
+						<p>Publish one from <a href="#local">On this computer</a>.</p>
 					{/if}
 				</div>
 			{:else if cloud.loaded && onlineShown === 0 && cloud.scans.length}
@@ -194,8 +178,9 @@
 
 	{#if EDITOR}
 		<section class="part" id="local">
-			<h2 class="part-title">On this computer</h2>
-			<p class="path" title="The library folder">{library.root}</p>
+			<h2 class="part-title">
+				On this computer <span class="path" title="The library folder">{library.root}</span>
+			</h2>
 			<div class="kinds" role="group" aria-label="Show">
 				{#each KINDS as k (k.kind)}
 					<button
@@ -208,21 +193,28 @@
 				{/each}
 			</div>
 
+			{#if account.editing}
+				<ul>
+					<ScanCard
+						href="/merge"
+						plus
+						name="New scan"
+						when="Merge sessions or drop scan files"
+						facts=""
+						badges={[]}
+					/>
+				</ul>
+			{/if}
+
 			{#if library.error}
 				<Alert title="Can't list the scans" text={library.error} />
 			{:else if library.loaded && library.scans.length === 0}
 				<div class="empty">
-					<p class="big">No scans in {library.root || 'the library folder'} yet</p>
-					<p>
-						Merge some sessions on the <a href="/merge">Merge page</a> and press Save final scan. Sessions
-						recorded with slam.sh show up here too.
-					</p>
+					<p class="big">No scans here yet</p>
+					<p>Sessions recorded with slam.sh, and scans you save, show up here.</p>
 				</div>
 			{:else if library.loaded && library.shown.length === 0}
-				<div class="empty">
-					<p class="big">Nothing matches</p>
-					<p>Clear the search, or show more kinds of scan above.</p>
-				</div>
+				<div class="empty"><p class="big">Nothing matches</p></div>
 			{/if}
 
 			{#each library.groups as g (g.title)}
@@ -294,8 +286,14 @@
 		position: sticky;
 		top: 0;
 		background: $bg;
-		padding: 12px 0;
+		// Room on the right for the avatar, fixed in the corner over it.
+		padding: 14px 200px 12px 0;
+		min-height: 60px;
 		z-index: 1;
+
+		h1 {
+			font-size: 20px;
+		}
 	}
 
 	.grow {
@@ -303,12 +301,19 @@
 	}
 
 	.emulators {
-		margin: 0 0 10px;
-		padding: 6px 10px;
+		padding: 2px 8px;
 		border: 1px dashed $warn;
 		border-radius: $radius;
 		color: $warn;
-		font-size: 13px;
+		font-size: 12px;
+	}
+
+	.path {
+		font-size: 12.5px;
+		font-weight: 400;
+		color: $muted;
+		margin-left: 8px;
+		font-family: $mono;
 	}
 
 	.controls {
@@ -360,7 +365,7 @@
 	}
 
 	.empty {
-		margin: 40px auto;
+		margin: 28px auto;
 		max-width: 520px;
 		text-align: center;
 		color: $muted;

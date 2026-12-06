@@ -80,14 +80,17 @@ The editor runs on the computer with the scans and opens in the browser:
 ./scripts/map_merge.sh       # the editor at http://localhost:8790 (Ctrl-C stops it)
 ```
 
-- **Merge:** drop the `map.pcd` of several `slam.sh` sessions (or their folders) and press
-  Merge. The maps are lined up by shape; files that aren't of the same place, or don't overlap
-  enough, are refused. The result is `~/cave_maps/merged_<time>/merged.pcd`.
-- **Explore:** orbit or fly through, plan and elevation views, measuring, cuts and
-  cross-sections, markers, levelling, and colouring by where the scans disagree.
-- **Finish:** trim stray points, make walls (a surface mesh), and save a final scan to
-  `~/cave_maps/<name>/`.
-- **Scans:** everything in `~/cave_maps`, opened view-only.
+- **Scans:** everything in `~/cave_maps`. Signed in (the avatar, top right), a scan opens for
+  editing; signed out, it's view-only.
+- **New scan** (the card with a plus): drop the `map.pcd` of several `slam.sh` sessions (or
+  their folders) and press Merge. The maps are lined up by shape; files that aren't of the same
+  place, or don't overlap enough, are refused. The result is
+  `~/cave_maps/merged_<time>/merged.pcd`.
+- **Explore:** orbit or fly through, plan and elevation views, measuring, a slicer-style height
+  bar for cutting away above and below, cross-sections, markers, levelling, and colouring by
+  where the scans disagree.
+- **Edit:** trim stray points, make walls (a surface mesh), level, mark, and save as a scan in
+  `~/cave_maps/<name>/` (editing a saved scan saves a new one beside it).
 - **Publish and manage** (the owner, signed in with Google): upload a scan to the online library
   as a small copy for the viewer plus every point as LAZ. Afterwards you can rename it, hide it,
   replace or delete its files, set its picture, or delete it.
@@ -98,8 +101,8 @@ The first run installs Open3D into `~/livox/venv` (no root) and builds the inter
 ### 🎨 Visualising and Publishing
 
 Browse scans at https://caves.etinaude.dev: the published scans in the same 3D viewer, with
-downloads of the small copy (PLY) and of every point (LAZ). Nobody signs in there; everything is
-changed from the editor.
+downloads of the small copy and of every point (both LAZ). Visitors don't sign in; the owner can,
+to change published scans there too.
 
 The website is a static site on Cloudflare Pages, built from `visualiser/web` on every push to
 `main` (other branches get previews). The scans themselves are on Firebase: their details in

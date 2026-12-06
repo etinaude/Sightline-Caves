@@ -22,7 +22,7 @@
 </script>
 
 <section>
-	<h2>About this scan</h2>
+	<h2>About</h2>
 	{#if merge?.files?.length}
 		<FitTable report={merge} />
 	{/if}
@@ -40,11 +40,7 @@
 				Walls: {walls.triangles.toLocaleString()} triangles, {Math.round(walls.spacing_m * 100)} cm detail
 			</li>
 		{/if}
-		<li>
-			{levelled
-				? 'Saved level: heights are true heights'
-				: "Not levelled: heights are along the map's own z"}
-		</li>
+		<li>{levelled ? 'Levelled' : 'Not levelled'}</li>
 	</ul>
 </section>
 

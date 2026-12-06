@@ -49,15 +49,14 @@ def prepare(tmp_path, xyz, intensity, source, labels=None, walls=None, percent=3
     return out, cloudio.read_cloud(cloud, with_source=True)
 
 
-def read_ply(path):
-    with open(path, 'rb') as f:
-        data = f.read()
-    end = data.index(b'end_header\n') + len(b'end_header\n')
-    head = data[:end].decode('ascii')
-    assert 'format binary_little_endian 1.0' in head
-    fields = [(line.split()[2], 'u1' if line.split()[1] == 'uchar' else '<f4')
-              for line in head.splitlines() if line.startswith('property ')]
-    return np.frombuffer(data[end:], fields)
+def read_small(path):
+    """small.laz, checked to be the small copy's format: (las, xyz)."""
+    import laspy
+    las = laspy.read(path)
+    assert str(las.header.version) == '1.4' and las.header.point_format.id == 6
+    assert np.all(las.header.scales == 0.001)
+    assert list(las.point_format.extra_dimension_names) == []  # no intensity_f
+    return las, np.column_stack([las.x, las.y, las.z])
 
 
 def test_raw_laz_keeps_every_point(tmp_path):
@@ -93,8 +92,10 @@ def test_raw_laz_without_intensity_or_source(tmp_path):
     assert np.all(np.asarray(las.point_source_id) == 0) and np.all(np.asarray(las.intensity) == 0)
     vlr = next(v for v in las.header.vlrs if v.user_id == 'cave-mapping')
     assert json.loads(vlr.record_data) == {'name': 'plain', 'labels': ['plain.ply']}
-    small = read_ply(str(tmp_path / 'out' / 'small.ply'))
-    assert small.dtype.names == ('x', 'y', 'z', 'intensity')  # no source field
+    small, small_xyz = read_small(str(tmp_path / 'out' / 'small.laz'))
+    assert len(small_xyz) == 2000 and np.abs(small_xyz - xyz).max() < 0.0006
+    assert np.all(np.asarray(small.point_source_id) == 0)
+    assert np.all(np.asarray(small.intensity) == 0)
 
 
 @pytest.mark.parametrize('n, percent, target', [
@@ -120,23 +121,37 @@ def test_small_copy_is_real_points_and_the_view_matches(tmp_path, monkeypatch):
     monkeypatch.setattr(publish, 'SMALL_MIN', 3000)  # so 60 000 points are thinned
     xyz, intensity, source = tunnel(60_000)
     out, (xyz, intensity, source) = prepare(tmp_path, xyz, intensity, source, percent=10,
-                                            labels=['a', 'b', 'c'])
-    small = read_ply(os.path.join(out, 'small.ply'))
-    assert small.dtype.names == ('x', 'y', 'z', 'intensity', 'source')
-    assert abs(len(small) - 6000) <= 600
-    rows = np.empty(len(xyz), small.dtype)
-    rows['x'], rows['y'], rows['z'] = xyz.T
-    rows['intensity'], rows['source'] = intensity, source
-    assert np.isin(small, rows).all() and len(np.unique(small)) == len(small)
+                                            labels=['a', 'b', 'c'], name='Big room')
+    small, small_xyz = read_small(os.path.join(out, 'small.laz'))
+    n = len(small_xyz)
+    assert abs(n - 6000) <= 600
+    # Real points, each once, in 1 mm steps, with their rounded intensity and their scan.
+    near, d2 = cloudio.knn(xyz, small_xyz, 1)
+    near = near[:, 0]
+    assert np.sqrt(d2.max()) < 0.0009 and len(np.unique(near)) == n
+    assert np.all(np.diff(near) > 0)  # in the cloud's order
+    assert np.array_equal(np.asarray(small.intensity), np.round(intensity[near]).astype(np.uint16))
+    assert np.array_equal(np.asarray(small.point_source_id), source[near])
+    assert np.all(small.header.offsets <= small_xyz.min(0))
+    vlr = next(v for v in small.header.vlrs if v.user_id == 'cave-mapping' and v.record_id == 1)
+    assert json.loads(vlr.record_data) == {'name': 'Big room', 'labels': ['a', 'b', 'c']}
     view = json.load(open(os.path.join(out, 'view.json')))
-    assert view['total'] == 60_000 and view['shown'] == len(small)
+    assert view['total'] == 60_000 and view['shown'] == n
     assert view['labels'] == ['a', 'b', 'c'] and view['fit'] is not None
     data = gzip.decompress(open(os.path.join(out, 'view.bin.gz'), 'rb').read())
     assert len(data) == view['shown'] * 15  # xyz, intensity, source and fit bytes
     pos = np.frombuffer(data, '<f4', view['shown'] * 3).reshape(-1, 3) + view['centre']
-    assert np.abs(pos - np.column_stack([small['x'], small['y'], small['z']])).max() < 1e-3
-    assert np.array_equal(np.frombuffer(data, np.uint8, len(small), len(small) * 13),
-                          small['source'])
+    assert np.abs(pos - small_xyz).max() < 1e-3
+    assert np.array_equal(np.frombuffer(data, np.uint8, n, n * 13), source[near])
+
+
+def test_small_copy_is_a_third_of_a_ply(tmp_path, monkeypatch):
+    """About 5 bytes a point, where the float PLY it replaced took 17."""
+    monkeypatch.setattr(publish, 'SMALL_MIN', 3000)
+    out = prepare(tmp_path, *tunnel(100_000), percent=10)[0]
+    manifest = json.load(open(os.path.join(out, 'manifest.json')))
+    per_point = manifest['files']['small']['size'] / manifest['smallPoints']
+    assert per_point < 17 / 2, per_point
 
 
 def test_walls_are_decimated_to_the_cap(tmp_path, monkeypatch):
@@ -163,13 +178,14 @@ def test_walls_are_decimated_to_the_cap(tmp_path, monkeypatch):
 def test_manifest_describes_the_files(tmp_path):
     out = prepare(tmp_path, *tunnel(5000), percent=4)[0]
     manifest = json.load(open(os.path.join(out, 'manifest.json')))
-    assert manifest['format'] == 1 and manifest['percent'] == 4
+    assert manifest['format'] == publish.FORMAT == 2 and manifest['percent'] == 4
     assert manifest['points'] == manifest['smallPoints'] == 5000  # below the floor: all of it
     assert manifest['view'] == json.load(open(os.path.join(out, 'view.json')))
     assert manifest['mesh'] is None and manifest['files']['mesh'] is None
-    assert sorted(os.listdir(out)) == ['manifest.json', 'raw.laz', 'small.ply', 'thumb.png',
+    assert sorted(os.listdir(out)) == ['manifest.json', 'raw.laz', 'small.laz', 'thumb.png',
                                        'view.bin.gz', 'view.json']
-    types = {'raw': 'application/vnd.laszip', 'small': 'application/octet-stream',
+    assert manifest['files']['small']['name'] == 'small.laz'
+    types = {'raw': 'application/vnd.laszip', 'small': 'application/vnd.laszip',
              'view': 'application/gzip', 'thumb': 'image/png'}
     for key, ctype in types.items():
         f = manifest['files'][key]
@@ -251,7 +267,7 @@ def test_server_prepares_and_serves_the_copies(site, scans):
     manifest = state['manifest']
     assert manifest['percent'] == 5 and manifest['points'] == manifest['smallPoints'] == 3000
     assert manifest['view']['labels'] == ['a.pcd', 'b.pcd'] and manifest['mesh']['triangles'] == 4
-    types = {'raw.laz': 'application/vnd.laszip', 'small.ply': 'application/octet-stream',
+    types = {'raw.laz': 'application/vnd.laszip', 'small.laz': 'application/vnd.laszip',
              'view.json': 'application/json', 'view.bin.gz': 'application/gzip',
              'mesh.json': 'application/json', 'mesh.bin.gz': 'application/gzip',
              'thumb.png': 'image/png', 'manifest.json': 'application/json'}
@@ -269,6 +285,9 @@ def test_server_prepares_and_serves_the_copies(site, scans):
     assert las.header.point_count == 3000
     vlr = next(v for v in las.header.vlrs if v.user_id == 'cave-mapping')
     assert json.loads(vlr.record_data) == {'name': 'big_room', 'labels': ['a.pcd', 'b.pcd']}
+    small = laspy.read(io.BytesIO(got['small.laz']))
+    assert small.header.point_count == 3000 and np.all(small.header.scales == 0.001)
+    assert api(site, f'{base}/small.ply?percent=5')[0] == 404  # the old format's, not made
     # Asked again, it's ready at once; the copies are outside out_root.
     again = json.loads(api(site, base, 'POST', {'percent': 5})[2])
     assert again['state'] == 'done' and again['manifest'] == manifest
@@ -290,6 +309,35 @@ def test_server_publish_without_walls(site):
     status, _, body = api(site, f'{base}/mesh.json')
     assert status == 404 and json.loads(body)['error'] == 'No walls to publish'
     assert api(site, f'{base}/view.bin.gz?percent=3')[0] == 200
+
+
+def test_old_copies_are_made_again(site):
+    """Copies made by an older publish.py (small.ply, manifest format 1) aren't served as current:
+    the next publish makes them again."""
+    merge = listing(site)['merged_20261201_100000']
+    scan = site.library.get(merge['id'])
+    old = os.path.join(site.publish_cache, f'{scan.key}-p3')  # the folder name before format 2
+    current = site._publish_folder(scan, 3)
+    assert old != current and f'-f{publish.FORMAT}-' in current
+    for folder in (old, current):  # current: as if publish.py's format moved on alone
+        os.makedirs(folder)
+        with open(os.path.join(folder, 'manifest.json'), 'w') as f:
+            json.dump({'format': 1, 'files': {'small': {'name': 'small.ply'}}}, f)
+        with open(os.path.join(folder, 'small.ply'), 'wb') as f:
+            f.write(b'ply\n')
+    base = f'library/{merge["id"]}/publish'
+    assert json.loads(api(site, f'{base}?percent=3')[2]) == {'state': 'none'}
+    assert api(site, f'{base}/small.ply?percent=3')[0] == 404
+    assert api(site, f'{base}/manifest.json?percent=3')[0] == 404
+    assert json.loads(api(site, base, 'POST', {'percent': 3})[2])['state'] in ('queued',
+                                                                              'running')
+    state = wait_published(site, merge['id'], 3)
+    assert state['state'] == 'done' and state['manifest']['format'] == publish.FORMAT
+    assert state['manifest']['files']['small']['name'] == 'small.laz'
+    assert sorted(os.listdir(current)) == ['manifest.json', 'raw.laz', 'small.laz', 'thumb.png',
+                                           'view.bin.gz', 'view.json']
+    assert api(site, f'{base}/small.laz?percent=3')[0] == 200
+    assert os.path.isfile(os.path.join(old, 'small.ply'))  # left for the cache's pruning
 
 
 def test_server_refuses_bad_requests(site):

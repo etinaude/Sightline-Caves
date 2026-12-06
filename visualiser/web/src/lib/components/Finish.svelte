@@ -1,6 +1,6 @@
 <script lang="ts">
-	// Finishing the merged map: trim stray points, make walls, level it, undo, and save the final
-	// scan.
+	// Editing the map (a new merge, or a scan from the library): trim stray points, make walls,
+	// level it, undo, and save it as a scan.
 	import { account } from '#lib/account.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
 	import Progress from '#lib/components/Progress.svelte';
@@ -28,7 +28,9 @@
 	let trim = $derived(stage.kind === 'trim' ? stage.info : null);
 	let walls = $derived(stage.walls.at(-1));
 	let stale = $derived(!walls && stages.slice(0, -1).some((s) => s.walls.length));
-	let undoable = $derived(walls ? 'walls' : stages.length > 1 ? 'trim' : null);
+	// Only this session's steps: not the walls a scan from the library came with.
+	let ownWalls = $derived(stage.walls.length - (stages.length === 1 ? session.carriedWalls : 0));
+	let undoable = $derived(ownWalls > 0 ? 'walls' : stages.length > 1 ? 'trim' : null);
 
 	function trimText(i: TrimInfoT) {
 		const share = i.removed / i.points;
@@ -43,11 +45,19 @@
 </script>
 
 <section>
-	<h2>Finish</h2>
+	<div class="head">
+		<h2>Edit</h2>
+		{#if undoable}
+			<button class="undo" disabled={busy} onclick={() => session.undo()}>
+				↶ {undoable === 'walls' ? 'Undo walls' : 'Undo trim'}
+			</button>
+		{/if}
+	</div>
 	<div class="step">
 		<div class="step-row">
 			<button
 				disabled={busy}
+				title="Removes stray points: dust and mist, ghosts off edges, small floating clumps. They show in red until you save."
 				onclick={() => session.runStep('trim', { strength: session.trimStrength })}
 			>
 				Trim outliers
@@ -58,10 +68,6 @@
 				<option value="strong">Strong</option>
 			</select>
 		</div>
-		<p class="hint">
-			Removes stray points: dust and mist in the air, ghosts trailing off edges, and small clumps
-			floating free of the map. They show in red until you save.
-		</p>
 		{#if trim}
 			<p class="status removed">{trimText(trim)}</p>
 			{#if trim.removed > 0}
@@ -83,6 +89,7 @@
 		<div class="step-row">
 			<button
 				disabled={busy}
+				title="Builds solid surfaces over the points. Gaps the lidar never saw stay open."
 				onclick={() => session.runStep('walls', { detail: session.wallsDetail })}
 			>
 				Make walls
@@ -93,7 +100,6 @@
 				<option value="fine">Fine (3 cm)</option>
 			</select>
 		</div>
-		<p class="hint">Builds solid surfaces over the points. Gaps the lidar never saw stay open.</p>
 		{#if walls}
 			<p class="status">
 				Walls: {walls.triangles.toLocaleString()} triangles, {Math.round(walls.spacing_m * 100)} cm detail.
@@ -118,10 +124,6 @@
 				<button disabled={busy} onclick={() => tools.unlevel()}>Undo levelling</button>
 			{/if}
 		</div>
-		<p class="hint">
-			Click three points on floor you know is level. Heights, cuts and plans then use real up, and
-			the final scan is saved level.
-		</p>
 		{#if view.level}
 			<p class="status">
 				Levelled from three floor points{tools.levelTilt !== null
@@ -131,8 +133,6 @@
 			{#if (tools.levelTilt ?? 0) > 30}
 				<p class="status stale">That's a big turn. Were those three points on the floor?</p>
 			{/if}
-		{:else}
-			<p class="status">Not levelled: up is whichever way the first scan's rig was tilted.</p>
 		{/if}
 	</div>
 
@@ -144,17 +144,14 @@
 	{#if session.finishError}
 		<Alert small title={session.finishError.title} text={session.finishError.text} />
 	{/if}
-	<div class="buttons">
-		<button disabled={busy || !undoable} onclick={() => session.undo()}>
-			{undoable === 'walls' ? 'Undo walls' : undoable === 'trim' ? 'Undo trim' : 'Undo'}
-		</button>
-		{#if stepRunning}
+	{#if stepRunning}
+		<div class="buttons">
 			<button onclick={() => session.cancel(true)}>Cancel</button>
-		{/if}
-	</div>
+		</div>
+	{/if}
 
 	<div class="step save">
-		<label for="final-name">Final scan name</label>
+		<label for="final-name">{session.source ? 'Save as a new scan' : 'Save as'}</label>
 		<div class="step-row">
 			<input
 				id="final-name"
@@ -167,8 +164,13 @@
 					if (e.key === 'Enter') session.saveFinal();
 				}}
 			/>
-			<button class="primary" disabled={busy} onclick={() => session.saveFinal()}>
-				Save final scan
+			<button
+				class="primary"
+				disabled={busy}
+				title={job.out_root ? `Into ${job.out_root}/<name>/, with its walls if made` : undefined}
+				onclick={() => session.saveFinal()}
+			>
+				Save
 			</button>
 		</div>
 		<div class="more">
@@ -182,28 +184,13 @@
 				></textarea>
 			</label>
 		</div>
-		<p class="hint">
-			{#if job.out_root}
-				Saves the map as it is now, with its walls if made, into {job.out_root}/&lt;name&gt;/:
-				points as PCD and PLY, walls as PLY and OBJ, and a report. The Scans page groups scans by
-				cave.
-			{:else}
-				Saves the map as it is now, with its walls if made.
-			{/if}
-		</p>
 		{#if job.saved}
-			<p class="ok">Saved</p>
-			<p class="path">{job.saved.dir}</p>
-			<ul class="path">
-				{#each job.saved.files as f (f)}
-					<li>{f}</li>
-				{/each}
-			</ul>
+			<p class="ok">Saved <span class="path">{job.saved.dir}</span></p>
 			<div class="buttons">
+				<a class="button" href="/local/{scanId(job.saved.dir)}">Open it</a>
 				<button onclick={() => session.reveal('final')}>Open folder</button>
-				<a class="button" href="/local/{scanId(job.saved.dir)}">See it on the Scans page</a>
 				{#if account.owner}
-					<a class="button" href="/publish/{scanId(job.saved.dir)}">Publish it online…</a>
+					<a class="button" href="/publish/{scanId(job.saved.dir)}">Publish…</a>
 				{/if}
 			</div>
 		{/if}
@@ -213,12 +200,27 @@
 <style lang="scss">
 	@use 'variables' as *;
 
+	.head {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+
+		.undo {
+			padding: 2px 8px;
+			font-size: 12.5px;
+			background: none;
+			border-color: transparent;
+			color: $muted;
+
+			&:hover:not(:disabled) {
+				color: $text;
+				background: $button;
+			}
+		}
+	}
+
 	.step {
 		margin-bottom: 14px;
-
-		.hint {
-			margin-top: 5px;
-		}
 
 		&.save {
 			border-top: 1px solid $line;
@@ -299,11 +301,5 @@
 		color: $ok;
 		font-weight: 600;
 		margin: 10px 0 2px;
-	}
-
-	ul {
-		list-style: none;
-		padding: 0;
-		margin: 4px 0 0;
 	}
 </style>

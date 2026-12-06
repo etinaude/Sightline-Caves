@@ -1,25 +1,22 @@
 <script lang="ts">
 	// A published scan in the 3D viewer: its thinned copy, every way of looking at it, and
-	// downloads of both copies (the thinned one, and every point as LAZ). In the editor the owner
-	// can also change it here (ScanEdit). Anyone can open a public scan; a hidden one only the
-	// owner, in the editor.
+	// downloads of both copies (the thinned one, and every point). The owner, signed in, can also
+	// change it here (ScanEdit). Anyone can open a public scan; a hidden one only the owner.
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import { cloud, fetchFile, pointsText } from '#lib/cloud.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
-	import Cuts from '#lib/components/Cuts.svelte';
 	import Markers from '#lib/components/Markers.svelte';
-	import Measure from '#lib/components/Measure.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import Progress from '#lib/components/Progress.svelte';
 	import ScanAbout from '#lib/components/ScanAbout.svelte';
 	import ScanEdit from '#lib/components/ScanEdit.svelte';
+	import Tools from '#lib/components/Tools.svelte';
 	import ViewControls from '#lib/components/ViewControls.svelte';
 	import Viewport from '#lib/components/Viewport.svelte';
 	import { fmtSize } from '#lib/files.ts';
 	import { configured, fbMessage, NOT_SET_UP } from '#lib/firebase.ts';
-	import { EDITOR } from '#lib/mode.ts';
 	import { tools } from '#lib/tools.svelte.ts';
 	import type { AlertT, CloudScanT } from '#lib/types/types.ts';
 	import { view } from '#lib/view.svelte.ts';
@@ -35,6 +32,17 @@
 
 	let id = $derived(page.params.id ?? '');
 	let toGet = $derived(scan ? scan.files.view.size + (scan.files.mesh?.size ?? 0) : 0);
+	// The small copy, and every point when it's there, labelled by their format.
+	let downloads = $derived.by(() => {
+		if (!scan) return [];
+		const type = (name: string) => name.split('.').pop()?.toUpperCase() ?? '';
+		const { small, raw } = scan.files;
+		const out = [
+			{ label: 'Small copy', ...small, points: scan.smallPoints, type: type(small.name) }
+		];
+		if (raw) out.push({ label: 'Every point', ...raw, points: scan.points, type: type(raw.name) });
+		return out;
+	});
 
 	$effect(() => account.start());
 
@@ -107,7 +115,6 @@
 
 <Viewport
 	inset={panelWidth}
-	title={scan?.name ?? 'scan'}
 	onerror={(title, text) => (error = { title, text })}
 	ontogglepanel={() => (panelHidden = !panelHidden)}
 >
@@ -128,17 +135,10 @@
 
 <Panel bind:hidden={panelHidden} bind:width={panelWidth}>
 	<section class="first">
-		<a class="back" href="/">‹ All scans</a>
 		<div class="title">
 			<h1>{scan?.name ?? 'Scan'}</h1>
-			{#if EDITOR}
-				{#if scan && !scan.public}
-					<span class="badge hidden" title="Only you can see it">Hidden</span>
-				{:else if scan && account.owner}
-					<span class="badge" title="Anyone can find and open it">Public</span>
-				{:else}
-					<span class="badge" title="Nothing on this page changes the scan">View only</span>
-				{/if}
+			{#if scan && !scan.public}
+				<span class="badge hidden" title="Only you can see it">Hidden</span>
 			{/if}
 		</div>
 		{#if scan}
@@ -150,12 +150,7 @@
 	</section>
 
 	{#if missing}
-		<Alert
-			title="No such scan"
-			text={EDITOR
-				? "It may have been deleted, or hidden by its owner. If it's yours, sign in to see it."
-				: 'It may have been deleted, or hidden by its owner.'}
-		/>
+		<Alert title="No such scan" text="It may have been deleted, or hidden by its owner." />
 	{/if}
 	{#if error}
 		<Alert title={error.title} text={error.text} />
@@ -174,37 +169,19 @@
 		<section>
 			<h2>Download</h2>
 			<div class="downloads">
-				<a class="button" href={scan.files.small.url} download>
-					<span>Small copy (PLY)</span>
-					<span class="size">{fmtSize(scan.files.small.size)}</span>
-				</a>
-				{#if scan.files.raw}
-					<a class="button" href={scan.files.raw.url} download>
-						<span>Every point ({scan.files.raw.name.split('.').pop()?.toUpperCase()})</span>
-						<span class="size">{fmtSize(scan.files.raw.size)}</span>
+				{#each downloads as d (d.label)}
+					<a class="button" href={d.url} download title="{pointsText(d.points)}, {d.type}">
+						<span>{d.label} <span class="type">{d.type}</span></span>
+						<span class="size">{fmtSize(d.size)}</span>
 					</a>
-				{/if}
+				{/each}
 			</div>
-			<p class="hint">
-				{#if !scan.files.raw}
-					It has {pointsText(scan.smallPoints)}, evenly spread: what's shown here.
-					{#if scan.smallPoints < scan.points}The full scan has {pointsText(scan.points)}.{/if}
-				{:else if scan.smallPoints >= scan.points}
-					The scan is small, so both have all {pointsText(scan.points)}: the full copy is
-					compressed, the small one quicker to open.
-				{:else}
-					The small copy has {pointsText(scan.smallPoints)}, evenly spread: what's shown here.
-					{#if scan.files.raw}The full scan has {pointsText(scan.points)}.{/if}
-				{/if}
-				{#if scan.files.raw?.name.endsWith('.laz')}LAZ opens in CloudCompare, PDAL and QGIS.{/if}
-			</p>
 		</section>
 	{/if}
 
 	{#if view.header && scan}
-		<ViewControls header={view.header} title={scan.name} />
-		<Measure />
-		<Cuts />
+		<ViewControls header={view.header} />
+		<Tools />
 		{#if tools.markers.length}<Markers editable={false} />{/if}
 	{/if}
 
@@ -216,7 +193,7 @@
 			walls={scan.walls}
 			levelled={scan.levelled}
 		/>
-		{#if EDITOR && account.owner}
+		{#if account.owner}
 			<ScanEdit {scan} onchange={changed} />
 		{/if}
 	{/if}
@@ -248,22 +225,11 @@
 		padding-top: 0;
 	}
 
-	.back {
-		color: $muted;
-		text-decoration: none;
-		font-size: 13px;
-
-		&:hover {
-			color: $text;
-		}
-	}
-
 	.title {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
 		gap: 10px;
-		margin-top: 8px;
 
 		h1 {
 			overflow: hidden;
@@ -302,8 +268,14 @@
 			gap: 10px;
 		}
 
-		.size {
+		.size,
+		.type {
 			color: $muted;
+		}
+
+		.type {
+			font-size: 12px;
+			margin-left: 4px;
 		}
 	}
 </style>

@@ -6,15 +6,18 @@ It writes into OUT (only there):
   minimum. The intensity is rounded into the standard field, with an exact float copy in the
   extra-bytes field intensity_f; point_source_id is the scan each point came from (0 if the cloud
   doesn't say). A VLR (user_id cave-mapping, record 1) holds JSON {name, labels}.
-- small.ply: the copy the viewer shows. About P% of the points (3% by default), at least 150 000
-  (or all of them) and at most 2 000 000, thinned evenly: one real point kept per voxel, the voxel
-  size found by bisection. Float32 x y z (map coordinates) and intensity, uchar source.
-- view.json and view.bin.gz: viewdata's format, made from the small copy (all of it, with the
-  fit colours for a merge), gzipped. total is the raw count, shown the small one.
+- small.laz: the small copy, to download. About P% of the points (3% by default), at least
+  150 000 (or all of them) and at most 2 000 000, thinned evenly: one real point kept per voxel,
+  the voxel size found by bisection. LAZ as raw.laz, but in 1 mm steps and with only the rounded
+  intensity (no intensity_f): about 5 bytes a point.
+- view.json and view.bin.gz: what the website's viewer shows: viewdata's format, made from the
+  small copy (all of it, with the fit colours for a merge), gzipped. total is the raw count, shown
+  the small one.
 - mesh.json and mesh.bin.gz, with --walls: the walls, at most 400 000 triangles, viewdata's mesh
   format, gzipped.
 - thumb.png: the picture from above.
-- manifest.json: the counts, view.json, mesh.json and each file's name, size and content type.
+- manifest.json: the format (FORMAT), counts, view.json, mesh.json and each file's name, size and
+  content type.
 """
 
 import argparse
@@ -36,11 +39,13 @@ POOL = 20               # thin from at most this many times the target, picked a
 TOLERANCE = 0.1         # the small copy is within 10% of the target count
 TRIES = 30              # voxel sizes tried at most
 MESH_MAX = 400_000      # triangles in the published walls
-CHUNK = 2_000_000       # points written to raw.laz at a time
+CHUNK = 2_000_000       # points written to a LAZ file at a time
 SCALE = 0.0001          # metres per step in raw.laz
+SMALL_SCALE = 0.001     # metres per step in small.laz
+FORMAT = 2              # the manifest's format: bump when the files change (2: small.laz, was
+                        # small.ply), so the server makes cached copies again
 VLR_USER = 'cave-mapping'
-TYPES = {'.laz': 'application/vnd.laszip', '.ply': 'application/octet-stream',
-         '.gz': 'application/gzip', '.png': 'image/png'}
+TYPES = {'.laz': 'application/vnd.laszip', '.gz': 'application/gzip', '.png': 'image/png'}
 
 
 class PublishError(Exception):
@@ -92,19 +97,25 @@ def thin_to(xyz, target, seed=0, log=_quiet):
     return best if pool is None else pool[best]
 
 
-def write_laz(path, xyz, intensity, source, name, labels, log=_quiet):
-    """Every point as LAZ, written a chunk at a time so a big map needs little more memory."""
+def write_laz(path, xyz, intensity, source, name, labels, scale=SCALE, exact_intensity=True,
+              log=_quiet):
+    """The points as LAZ (LAS 1.4, point format 6) in steps of `scale` metres, written a chunk at
+    a time so a big map needs little more memory. The intensity is rounded into the standard
+    field, and with exact_intensity also kept as float32 in the extra-bytes field intensity_f;
+    point_source_id is the source scan; a VLR holds {name, labels}."""
     try:
         import laspy
     except ImportError as e:
         raise PublishError("laspy isn't installed: scripts/map_merge.sh installs it on its next "
                            "run") from e
     n = len(xyz)
+    what = os.path.basename(path)
     header = laspy.LasHeader(point_format=6, version='1.4')
-    header.scales = np.full(3, SCALE)
+    header.scales = np.full(3, scale)
     header.offsets = np.floor(xyz.min(0))
-    header.add_extra_dim(laspy.ExtraBytesParams(name='intensity_f', type=np.float32,
-                                                description='Exact intensity'))
+    if exact_intensity:
+        header.add_extra_dim(laspy.ExtraBytesParams(name='intensity_f', type=np.float32,
+                                                    description='Exact intensity'))
     header.vlrs.append(laspy.VLR(user_id=VLR_USER, record_id=1, description='Name and labels',
                                  record_data=json.dumps({'name': name, 'labels': labels})
                                  .encode('utf-8')))
@@ -117,32 +128,14 @@ def write_laz(path, xyz, intensity, source, name, labels, log=_quiet):
                 rec = laspy.ScaleAwarePointRecord.zeros(b - a, header=header)
                 rec.x, rec.y, rec.z = xyz[a:b, 0], xyz[a:b, 1], xyz[a:b, 2]
                 rec.intensity = np.clip(np.round(intensity[a:b]), 0, 65535).astype(np.uint16)
-                rec['intensity_f'] = intensity[a:b].astype(np.float32)
+                if exact_intensity:
+                    rec['intensity_f'] = intensity[a:b].astype(np.float32)
                 if source is not None:
                     rec.point_source_id = source[a:b].astype(np.uint16)
                 out.write_points(rec)
-                log(f'Writing raw.laz: {b:,} of {n:,} points', b / n)
+                log(f'Writing {what}: {b:,} of {n:,} points', b / n)
     except laspy.LaspyException as e:
-        raise PublishError(f"Couldn't write raw.laz: {e}") from e
-
-
-def write_small_ply(path, xyz, intensity, source):
-    """Binary little-endian PLY: float32 x y z intensity, and uchar source if there is one."""
-    fields = [('x', '<f4'), ('y', '<f4'), ('z', '<f4'), ('intensity', '<f4')]
-    if source is not None:
-        fields.append(('source', 'u1'))
-    rec = np.empty(len(xyz), fields)
-    rec['x'], rec['y'], rec['z'] = xyz[:, 0], xyz[:, 1], xyz[:, 2]
-    rec['intensity'] = 0 if intensity is None else intensity
-    if source is not None:
-        rec['source'] = source
-    header = ('ply\nformat binary_little_endian 1.0\ncomment published by cave-mapping\n'
-              f'element vertex {len(xyz)}\n'
-              + ''.join(f'property {"uchar" if t == "u1" else "float"} {f}\n' for f, t in fields)
-              + 'end_header\n')
-    with open(path, 'wb') as f:
-        f.write(header.encode('ascii'))
-        f.write(rec.tobytes())
+        raise PublishError(f"Couldn't write {what}: {e}") from e
 
 
 def write_gz(path, data):
@@ -176,7 +169,7 @@ def run_prepare(args, log):
     os.makedirs(out, exist_ok=True)
 
     write_laz(os.path.join(out, 'raw.laz'), xyz, intensity, source, name, labels,
-              lambda m, p=None: log(m, 0.2 + 0.35 * (p or 0)))
+              log=lambda m, p=None: log(m, 0.2 + 0.35 * (p or 0)))
 
     target = target_count(n, args.percent)
     log(f'Thinning to about {target:,} points', 0.55)
@@ -185,7 +178,9 @@ def run_prepare(args, log):
     s_inten = None if intensity is None else intensity[keep]
     s_source = None if source is None else source[keep]
     log(f'Kept {len(keep):,} points', 0.65)
-    write_small_ply(os.path.join(out, 'small.ply'), s_xyz, s_inten, s_source)
+    write_laz(os.path.join(out, 'small.laz'), s_xyz, s_inten, s_source, name, labels,
+              scale=SMALL_SCALE, exact_intensity=False,
+              log=lambda m, p=None: log(m, 0.65 + 0.05 * (p or 0)))
 
     view, data = viewdata.build(s_xyz, s_inten, s_source, labels, max_points=len(s_xyz),
                                 log=lambda m, p=None: log(m, 0.7))
@@ -216,9 +211,9 @@ def run_prepare(args, log):
         return {'name': name, 'size': os.path.getsize(os.path.join(out, name)),
                 'contentType': TYPES[os.path.splitext(name)[1]], **extra}
     manifest = {
-        'format': 1, 'percent': args.percent, 'points': n, 'smallPoints': int(len(keep)),
+        'format': FORMAT, 'percent': args.percent, 'points': n, 'smallPoints': int(len(keep)),
         'view': view, 'mesh': mesh,
-        'files': {'raw': entry('raw.laz', points=n), 'small': entry('small.ply',
+        'files': {'raw': entry('raw.laz', points=n), 'small': entry('small.laz',
                                                                     points=int(len(keep))),
                   'view': entry('view.bin.gz'), 'mesh': entry('mesh.bin.gz') if mesh else None,
                   'thumb': entry('thumb.png')},
@@ -239,7 +234,7 @@ def main(argv=None):
     b.add_argument('--label', action='append', help='source scan names, in order')
     b.add_argument('--percent', type=int, default=3, choices=range(1, 11), metavar='1-10',
                    help='how much of the scan the small copy keeps (default 3)')
-    b.add_argument('--name', help="the scan's name, kept in raw.laz")
+    b.add_argument('--name', help="the scan's name, kept in raw.laz and small.laz")
     b.add_argument('--json', action='store_true', help='progress as JSON lines')
     args = p.parse_args(argv)
 

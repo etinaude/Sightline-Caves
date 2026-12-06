@@ -1,9 +1,12 @@
 # The website: the public scan library
 
 The website lists the published scans and opens each in the 3D viewer, with every way of looking
-at it (colours, plan and elevation, cuts and sections, measuring, markers), and downloads of the
-small copy and of every point. Nobody signs in there and nothing there changes a scan: scans are
-published, edited, hidden and deleted from the editor (`scripts/map_merge.sh`, see
+at it (colours, plan and elevation, the height bar's cuts and slices, sections, measuring,
+markers), and downloads of the small copy and of every point, both LAZ. Visitors don't sign in.
+The owner can, with the avatar in the top right corner, to see the hidden scans and change or
+delete published ones there; anyone else who signs in is signed straight out and sent to
+`/access`, which says signing in is only for editing and whom to email for access. Scans are
+published from the editor (`scripts/map_merge.sh`, see
 [MAP_MERGE.md](MAP_MERGE.md#publishing-and-managing-the-online-library)).
 
 ```
@@ -22,9 +25,10 @@ published, edited, hidden and deleted from the editor (`scripts/map_merge.sh`, s
 ```
 
 It is the website build of the same Svelte app as the editor (`visualiser/web`, `bun run build`
-into `web/build`): the Scans list and a scan's page, without the editor's pages, sign-in or the
-local server. Its JavaScript reads the public scans' details from Firestore and fetches their
-files from Storage itself, so hosting it is just serving files.
+into `web/build`): the Scans list and a scan's page, without the editor's pages or the local
+server. Its JavaScript reads the public scans' details from Firestore and fetches their files
+from Storage itself, so hosting it is just serving files. Sign-in (Firebase Auth) is loaded only
+when the avatar is pressed, or at load when that browser was signed in as the owner last time.
 
 ## Putting it on Cloudflare Pages (once)
 
@@ -38,7 +42,7 @@ repository, and set:
 | Root directory (under *Advanced*) | `visualiser/web` |
 | Build command | `bun install --frozen-lockfile && bun run check && bun run build` |
 | Build output directory | `build` |
-| Variables (for Production and Preview) | `SKIP_DEPENDENCY_INSTALL` = `1`, `BUN_VERSION` = `1.4.5`, and the six `VITE_FIREBASE_*` from `visualiser/web/.env` |
+| Variables (for Production and Preview) | `SKIP_DEPENDENCY_INSTALL` = `1`, `BUN_VERSION` = `1.4.5`, the six `VITE_FIREBASE_*` from `visualiser/web/.env`, and `VITE_CONTACT_EMAIL`: the address `/access` tells people to email |
 
 Then, under the project's **Settings**:
 
@@ -50,8 +54,9 @@ Then, under the project's **Settings**:
 
 From then on every push to `main` that touches the website rebuilds and publishes it, and a push
 to any other branch gets its own preview at `<branch>.<project>.pages.dev`. Previews read the
-real library, which is harmless: the site only reads. If the build fails (a type error, say),
-the site stays as it was.
+real library; signing in works only on the addresses in Auth's authorized domains (step 5
+below), so the owner edits from the real site. If the build fails (a type error, say), the site
+stays as it was.
 
 `SKIP_DEPENDENCY_INSTALL` stops Pages installing the packages its own way, so the build command's
 `bun install` uses the lockfile. If a build says `vite: command not found`, the dev packages
@@ -75,7 +80,7 @@ The website and the editor share one Firebase project, `cave-mapping`.
 1. In the [Firebase console](https://console.firebase.google.com/project/cave-mapping):
    - Storage. It needs the Blaze plan, so set a budget alert.
    - Firestore, in production mode, in the same location as Storage.
-   - Authentication with the Google provider (only the editor signs in).
+   - Authentication with the Google provider (only the owner gets anything by signing in).
 2. `visualiser/web/.env`: the web app's config (Project settings → Your apps), as in
    `web/.env.example`. `visualiser/.env`: `OWNER_EMAIL=`, the owner's Google address. Both are
    kept out of git. The website gets the same six `VITE_FIREBASE_*` values from Cloudflare's
@@ -93,7 +98,9 @@ The website and the editor share one Firebase project, `cave-mapping`.
    - `*.<project>.pages.dev/*` for the previews;
    - `localhost/*` for the editor.
 
-   Auth's *Authorized domains* need only `localhost`.
+   Auth's *Authorized domains* (Firebase console → Authentication → Settings) need `localhost`
+   for the editor, and the site's address and `<project>.pages.dev` for signing in on the website.
+   Without them, the website's avatar says sign-in isn't allowed from that address.
 
 **Moving off Firebase Hosting:** the site used to be on Firebase Hosting, at
 `cave-mapping.web.app`. Once the Cloudflare site works, take the old one down with
@@ -113,8 +120,12 @@ are deployed, so it never appears in the app.
 - The web config in the site's JavaScript isn't a secret: every Firebase site has one. The rules
   are what protect the data, and restricting the API key (step 5) stops other sites from using
   your quota.
-- The editor finds out whether the signed-in user is the owner by trying to read `meta/owner`,
-  which only the owner may read.
+- The editor and the website find out whether the signed-in user is the owner by trying to read
+  `meta/owner`, which only the owner may read. Anyone else is signed out again at once: signing
+  in gives them nothing the rules would allow anyway.
+- Storage takes only the expected file names: `raw.*`, `small.*`, `view.bin.gz`, `mesh.bin.gz`
+  and `thumb.png` or `thumb.webp`. A rules change (as when WebP pictures came in) needs
+  `scripts/map_merge_firebase.sh deploy`.
 
 ## Trying it on the emulators
 
@@ -126,8 +137,10 @@ scripts/map_merge_firebase.sh test                      # the security rules' te
 ```
 
 The emulators run a demo project, `demo-cave-mapping`, that can't reach the real one, and their
-data is gone when they stop. To sign in to the editor as the owner there, run
-`__testSignIn('owner@example.test')` in the browser's console: only emulator builds have it. The
+data is gone when they stop. To sign in as the owner there, run
+`__testSignIn('owner@example.test')` in the browser's console (on the website, once sign-in has
+loaded: press the avatar first); any other address tries the not-the-owner path. Only emulator
+builds have it. The
 next `map_merge.sh` without `MAP_MERGE_EMULATORS` builds the editor for the real library again.
 The emulators need Java 21 and the Firebase CLI (`npm install -g firebase-tools`).
 
@@ -166,7 +179,11 @@ labels in its metadata. Dropping the exact float intensity, or using 1 mm steps,
 `view.bin` goes straight into the GPU's buffers, with no parsing and no decoder to download.
 LAZ is smaller, but the browser would need a 250 kB WebAssembly decoder and several times longer
 to unpack it. PLY and PCD are bigger and have to be parsed. The small copy is also offered as a
-PLY download, because PLY opens in MeshLab, Blender and CloudCompare alike.
+download, as LAZ cut down to 1 mm steps: a third of the size of PLY, and it opens in
+CloudCompare, QGIS and PDAL (scans published before this are PLY, and still offered as that).
+
+**The pictures** in the list are WebP, at most 640 × 400: several times smaller than PNG, which
+matters with a page of them.
 
 **Next steps:**
 

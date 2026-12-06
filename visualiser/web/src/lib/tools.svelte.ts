@@ -2,8 +2,7 @@
 // and placing a cross-section. One at a time; Esc always leaves. Measurements and markers are in
 // map coordinates and remembered per map for this browser tab; markers go into the final scan.
 import { load, save, view } from '#lib/view.svelte.ts';
-import { formatLength, split, upFromPoints, vec, type Vec3T } from '#lib/viewer/coords.ts';
-import { saveImage } from '#lib/viewer/screenshot.ts';
+import { split, upFromPoints, vec, type Vec3T } from '#lib/viewer/coords.ts';
 import type { PickT } from '#lib/viewer/viewer.ts';
 
 export type ToolT = 'none' | 'measure' | 'marker' | 'level' | 'section';
@@ -199,28 +198,6 @@ class Tools {
 	unlevel() {
 		view.setLevel(null);
 		this.levelTilt = null;
-	}
-
-	// ------------------------------------------------------------ images
-
-	// The view as a PNG, with the measurements and markers drawn on it.
-	saveImage(title: string, scale = 1) {
-		if (!view.viewer) return;
-		const name = { '3d': '3D view', plan: 'Plan', elevation: 'Elevation (projected)' }[
-			view.projection
-		];
-		saveImage(
-			view.viewer,
-			{
-				title,
-				what: `${name}, ${view.frame?.levelled ? 'levelled' : 'not levelled'}`,
-				lines: this.measures
-					.filter((m) => m.points.length > 1)
-					.map((m) => ({ points: m.points, label: formatLength(this.lengths(m)?.total ?? 0) })),
-				markers: this.markers.map((m) => ({ p: m.p, name: m.name }))
-			},
-			scale
-		);
 	}
 }
 

@@ -5,8 +5,8 @@
 // The web config comes from web/.env (kept out of git, see .env.example), or on Cloudflare Pages
 // from the project's variables. Without it the online library is simply off.
 //
-// Only the editor signs in (the owner, to publish and manage scans), so only it loads Auth: the
-// website reads the public scans as anyone.
+// Signing in (only the owner can edit) loads Auth when it's first asked for: a visitor who never
+// signs in reads the public scans without it.
 import type { FirebaseApp } from 'firebase/app';
 import type * as AuthSdk from 'firebase/auth';
 import type * as StoreSdk from 'firebase/firestore/lite';
@@ -37,43 +37,43 @@ export const NOT_SET_UP = EDITOR
 	: 'The online library isn’t set up on this website: it was built without the Firebase config.';
 
 export type SignInT = { auth: AuthSdk.Auth; authSdk: typeof AuthSdk };
-export type BaseT = {
-	app: FirebaseApp;
-	db: StoreSdk.Firestore;
-	fs: typeof StoreSdk;
-	signIn: SignInT | null; // the editor's; the website has none
-};
+export type BaseT = { app: FirebaseApp; db: StoreSdk.Firestore; fs: typeof StoreSdk };
 export type StorageT = { storage: StorageSdk.FirebaseStorage; st: typeof StorageSdk };
 
 let base: Promise<BaseT> | undefined;
+let signIn: Promise<SignInT> | undefined;
 let storage: Promise<StorageT> | undefined;
 
-// The scans' documents, and in the editor sign-in: what every page of the library needs. Auth
-// starts before Firestore, so the owner's requests carry their sign-in.
+// The scans' documents: what every page of the library needs.
 export function firebase(): Promise<BaseT> {
 	if (!configured) return Promise.reject(new Error(NOT_SET_UP));
 	base ??= (async () => {
-		const [{ initializeApp }, fs, authSdk] = await Promise.all([
+		const [{ initializeApp }, fs] = await Promise.all([
 			import('firebase/app'),
-			import('firebase/firestore/lite'),
-			EDITOR ? import('firebase/auth') : null
+			import('firebase/firestore/lite')
 		]);
 		const app = initializeApp(CONFIG);
-		let signIn: SignInT | null = null;
-		if (authSdk) {
-			const auth = authSdk.getAuth(app);
-			if (EMULATORS)
-				authSdk.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
-			signIn = { auth, authSdk };
-		}
 		const db = fs.initializeFirestore(app, { ignoreUndefinedProperties: true });
 		// Refusals are expected (is this the owner? a hidden scan?) and handled; don't log them.
 		fs.setLogLevel('error');
 		if (EMULATORS) fs.connectFirestoreEmulator(db, '127.0.0.1', 8080);
-		return { app, db, fs, signIn };
+		return { app, db, fs };
 	})();
 	base.catch(() => (base = undefined)); // a failed load (offline) is tried again next time
 	return base;
+}
+
+// Google sign-in. Firestore picks it up whenever it arrives, so requests made after it carry it.
+export function auth(): Promise<SignInT> {
+	signIn ??= (async () => {
+		const [{ app }, authSdk] = await Promise.all([firebase(), import('firebase/auth')]);
+		const auth = authSdk.getAuth(app);
+		if (EMULATORS)
+			authSdk.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+		return { auth, authSdk };
+	})();
+	signIn.catch(() => (signIn = undefined));
+	return signIn;
 }
 
 // Files: only the owner uploads or deletes; viewers fetch them by their links.
@@ -101,8 +101,9 @@ export function fbMessage(err: unknown): string {
 		'auth/popup-closed-by-user': 'Sign-in was closed before it finished.',
 		'auth/cancelled-popup-request': 'Sign-in was closed before it finished.',
 		'auth/network-request-failed': "Can't reach Google to sign in: are you online?",
-		'auth/unauthorized-domain':
-			'Sign-in only works from http://localhost (not 127.0.0.1): open the editor as map_merge.sh does.'
+		'auth/unauthorized-domain': EDITOR
+			? 'Sign-in only works from http://localhost (not 127.0.0.1): open the editor as map_merge.sh does.'
+			: "Sign-in isn't allowed from this address yet: add it to Firebase Authentication's authorized domains."
 	};
 	const short = code.replace(/^firestore\//, '');
 	if (known[short]) return known[short];

@@ -11,11 +11,14 @@ stage), and save the current stage, with its walls, as the final scan in a named
 
 The Scans page lists the scans saved in out_root and opens them view-only (library.py): nothing
 it asks for writes there. Their view files are made in a cache folder by `viewdata.py build`
-subprocesses, one at a time and at low priority.
+subprocesses, one at a time and at low priority. A scan can also be opened to edit: a job like a
+merge's, whose one stage is the scan as saved (shown from its view files), finished with the same
+tools and saved, like any other, as a new scan in a new folder.
 
 To publish a scan to the online library, `publish.py prepare` makes its two copies (raw.laz with
-every point, and a small copy for the viewer) in a cache folder beside the views, in the same
-queue but first. The page previews them and uploads them to Firebase itself.
+every point, and small.laz, a thinned copy, with the view files the website shows made from it) in
+a cache folder beside the views, named with publish.FORMAT so older copies are made again, in the
+same queue but first. The page previews them and uploads them to Firebase itself.
 
 Only this computer can reach it. API calls need the token embedded in the page, and the Host
 header must be this server's own address, so other web pages can't drive it.
@@ -41,6 +44,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import cloudio
 import library
+import publish
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, 'web', 'build-editor')  # the editor's build (web/, by map_merge.sh)
@@ -58,8 +62,9 @@ STRENGTHS = ('light', 'normal', 'strong')   # as finish.py's, without importing 
 DETAILS = ('coarse', 'normal', 'fine')
 VERBS = {'merge': 'merge', 'trim': 'trim', 'walls': 'make the walls', 'save': 'save',
          'prepare': 'prepare the view', 'publish': 'prepare the copies to publish'}
-PUBLISH_FILES = ('raw.laz', 'small.ply', 'view.json', 'view.bin.gz', 'mesh.json', 'mesh.bin.gz',
-                 'thumb.png', 'manifest.json')
+# small.ply: the small copy before publish.FORMAT 2 (small.laz), left in older caches.
+PUBLISH_FILES = ('raw.laz', 'small.laz', 'small.ply', 'view.json', 'view.bin.gz', 'mesh.json',
+                 'mesh.bin.gz', 'thumb.png', 'manifest.json')
 PUBLISH_LIMIT = 10 << 30  # bytes of publish copies kept, least recently used go first
 
 
@@ -85,9 +90,14 @@ class Job:
         self.result = None      # the merge's 'done' event: out_dir, report, labels, warnings
         self.view = None        # folder holding view.json and view.bin of the current stage
         # The merged map, then each trim of it: {'kind': 'merge' or 'trim', 'points': file,
-        # 'view': folder, 'dir': folder or None, 'info': trim counts, 'walls': [{'dir', 'info'}]}.
+        # 'view': folder, 'dir': folder or None, 'info': trim counts, 'walls': [{'dir', 'info'}
+        # (dir holding mesh.json and mesh.bin, and walls.ply unless 'ply' names the mesh)]}.
         self.stages = []
         self.saved = None       # the latest save's 'done' event: dir, files
+        # Opened from the library (App.edit): {'id', 'name', 'kind'} of the scan, and what its
+        # report says was done before ('trims', 'merged_folder', 'folder'), for the next save's.
+        self.source = None
+        self.prior = {}
         self.proc = None
         self.run = 0
         self.seq = 0
@@ -99,7 +109,7 @@ class Job:
                 'id': self.id, 'state': self.state, 'task': self.task,
                 'progress': self.progress, 'log': self.log[since:], 'log_total': len(self.log),
                 'error': self.error, 'result': self.result, 'view': self.view is not None,
-                'run': self.run, 'saved': self.saved,
+                'run': self.run, 'saved': self.saved, 'source': self.source,
                 'stages': [{'kind': s['kind'], 'info': s['info'],
                             'walls': [w['info'] for w in s['walls']]} for s in self.stages],
                 'files': [{'id': k, 'label': f['label'], 'size': f['size']}
@@ -196,6 +206,7 @@ class App:
             cmd += ['--'] + [f['path'] for f in files]
             job.result = job.view = job.saved = None
             job.stages = []
+            job.source, job.prior = None, {}  # a new merge, not the library scan any more
             first = files[0]['path']
 
             def merged(done):
@@ -317,14 +328,20 @@ class App:
             except (OSError, ValueError, KeyError):
                 points = None
             result = job.result or {}
+            prior = job.prior
             report = {
                 'name': name, 'saved': time.strftime('%Y-%m-%d %H:%M:%S'), 'points': points,
-                'scans': result.get('labels'), 'merged_folder': result.get('out_dir'),
+                'scans': result.get('labels'),
+                'merged_folder': result.get('out_dir') or prior.get('merged_folder'),
                 'merge': result.get('report'),
-                'trims': [s['info'] for s in job.stages if s['kind'] == 'trim'],
+                # A library scan's own trims first, then this job's.
+                'trims': list(prior.get('trims') or [])
+                + [s['info'] for s in job.stages if s['kind'] == 'trim'],
                 'walls': walls['info'] if walls else None,
                 'cave': cave or None, 'notes': notes or None,
             }
+            if prior.get('folder'):
+                report['edited_from'] = prior['folder']  # the library scan, relative to out_root
             report_path = job.next_dir('report') + '.json'
             with open(report_path, 'w') as f:
                 json.dump(report, f)
@@ -338,7 +355,9 @@ class App:
                     json.dump(list(markers), f)
                 args.append(f'--markers={markers_path}')
             if walls:
-                args.append(f"--walls={os.path.join(walls['dir'], 'walls.ply')}")
+                # A library scan's walls are its own <name>_walls.ply; made walls, walls.ply.
+                args.append('--walls=' + (walls.get('ply')
+                                          or os.path.join(walls['dir'], 'walls.ply')))
             cmd = self._finish_cmd('save', *args, '--', stage['points'], dest)
 
             def saved(done):
@@ -362,6 +381,80 @@ class App:
             job.state = 'cancelled'
             job.log.append('Cancelled')
             _kill(job.proc)
+
+    # ------------------------------------------------------------ editing a library scan
+
+    def edit(self, scan):
+        """A job whose one stage is the library scan as it stands, shown from its prepared view
+        files, to trim, make walls, level, mark and save as a new scan like a merge. Writes
+        nothing in out_root (only the save does, in a new folder). (job, a free name to save as)."""
+        if not scan.cloud or scan.kind == 'saving':
+            raise HttpError(409, 'This scan has no point cloud to edit' if not scan.cloud
+                            else "This scan is still being saved; open it when it's done")
+        build = self.builds.get(scan.key)
+        view = self.library.view_file(scan, 'view.json')
+        if view is None:
+            raise HttpError(409, 'Its view is still being prepared; edit it when it opens'
+                            if build and build.state in ('queued', 'running')
+                            else "Its view isn't prepared yet: prepare it, then edit it")
+        folder = os.path.dirname(view)
+        final = scan.kind == 'final'
+        report = scan.report or {}
+        walls = []
+        if final and scan.walls and all(os.path.isfile(os.path.join(folder, n))
+                                        for n in ('mesh.json', 'mesh.bin')):
+            # Its walls as they are: the mesh files the view build made, and its own PLY to save.
+            info = report.get('walls')
+            if not isinstance(info, dict):  # an older report: the counts from the mesh files
+                try:
+                    with open(os.path.join(folder, 'mesh.json'), encoding='utf-8') as f:
+                        mesh = json.load(f)
+                    info = {'vertices': mesh['vertices'], 'triangles': mesh['triangles']}
+                except (OSError, ValueError, KeyError, TypeError):
+                    info = {}
+            walls.append({'dir': folder, 'info': info, 'ply': scan.walls})
+        trims = report.get('trims') if final else None
+        job = self.new_job()
+        with job.lock:
+            job.state, job.task, job.progress, job.view = 'done', 'merge', 1.0, folder
+            job.result = {'out_dir': scan.dir if scan.kind == 'merge' else None,
+                          'report': report.get('merge') if final else (
+                              scan.report if scan.kind == 'merge' else None),
+                          'labels': scan.labels(), 'warnings': []}
+            job.stages = [{'kind': 'merge', 'points': scan.cloud, 'view': folder, 'dir': None,
+                           'info': None, 'walls': walls}]
+            job.source = {'id': scan.id, 'name': scan.name(), 'kind': scan.kind}
+            job.prior = {'trims': list(trims) if isinstance(trims, list) else [],
+                         'merged_folder': report.get('merged_folder') if final else None,
+                         'folder': scan.rel}
+        return job, self.suggest_name(scan)
+
+    def suggest_name(self, scan):
+        """A name to save an edit of scan as, free in out_root: its own name (made fit for NAME)
+        unless it's a final scan, then <name>_2, <name>_3..."""
+        base = re.sub(r'[^A-Za-z0-9_.-]', '_', scan.name())
+        base = re.sub(r'^[^A-Za-z0-9]+', '', base)[:80] or 'scan'
+
+        def free(name):
+            return not os.path.lexists(os.path.join(self.out_root, name))
+        if scan.kind != 'final' and free(base):
+            return base
+        for i in itertools.count(2):
+            suffix = f'_{i}'
+            name = base[:80 - len(suffix)] + suffix
+            if free(name):
+                return name
+
+    def _live_views(self):
+        """The view cache folders jobs show (scans opened to edit), which pruning must keep."""
+        cache = os.path.realpath(self.library.cache)
+        keep = set()
+        for job in list(self.jobs.values()):
+            with job.lock:
+                folders = [s['view'] for s in job.stages]
+            keep.update(os.path.basename(f) for f in folders
+                        if f and os.path.dirname(os.path.realpath(f)) == cache)
+        return keep
 
     # ------------------------------------------------------------ the library's view files
 
@@ -402,10 +495,24 @@ class App:
             self.builder.start()
 
     def _publish_folder(self, scan, percent):
+        """The copies' cache folder: named by the scan's view key, publish.py's format (so copies
+        made by an older publish.py are made again, not served) and the percentage."""
         key = scan.key
         if not key:
             raise HttpError(409, 'This scan has no point cloud to publish')
-        return os.path.join(self.publish_cache, f'{key}-p{percent}')
+        return os.path.join(self.publish_cache, f'{key}-f{publish.FORMAT}-p{percent}')
+
+    @staticmethod
+    def _manifest(folder):
+        """The folder's manifest.json if it's complete and of the current format, else None."""
+        try:
+            with open(os.path.join(folder, 'manifest.json'), encoding='utf-8') as f:
+                manifest = json.load(f)
+        except (OSError, ValueError):
+            return None
+        if not isinstance(manifest, dict) or manifest.get('format') != publish.FORMAT:
+            return None
+        return manifest
 
     def publish(self, scan, percent):
         """Queue making scan's copies to publish (publish.py prepare), ahead of the view builds,
@@ -416,8 +523,10 @@ class App:
             build = self.builds.get(key)
             if build and build.state in ('queued', 'running'):
                 return build
-            if os.path.isfile(os.path.join(folder, 'manifest.json')):
+            if self._manifest(folder) is not None:
                 return None
+            # Anything else there (an older format's copies) is made again.
+            shutil.rmtree(folder, ignore_errors=True)
             labels = [f'--label={label}' for label in scan.labels()] if scan.report else []
             walls = [f'--walls={scan.walls}'] if scan.walls else []
             tmp = f'{folder}.part{os.getpid()}'
@@ -434,11 +543,7 @@ class App:
         build = self.builds.get('publish:' + os.path.basename(folder))
         if build and build.state in ('queued', 'running'):
             return build.status()
-        try:
-            with open(os.path.join(folder, 'manifest.json'), encoding='utf-8') as f:
-                manifest = json.load(f)
-        except (OSError, ValueError):
-            manifest = None
+        manifest = self._manifest(folder)
         if manifest is not None:
             try:
                 os.utime(folder)  # so the cache keeps the copies used most recently
@@ -451,9 +556,13 @@ class App:
         return build.status()
 
     def publish_file(self, scan, percent, name):
-        """One of the files made to publish scan, or None if it hasn't been made."""
-        path = os.path.join(self._publish_folder(scan, percent), name)
-        return path if name in PUBLISH_FILES and os.path.isfile(path) else None
+        """One of the files made to publish scan, or None if it hasn't been made (by this
+        publish.py's format)."""
+        folder = self._publish_folder(scan, percent)
+        path = os.path.join(folder, name)
+        if name not in PUBLISH_FILES or not os.path.isfile(path):
+            return None
+        return path if self._manifest(folder) is not None else None
 
     def cancel_publish(self, scan, percent):
         self.cancel_build('publish:' + os.path.basename(self._publish_folder(scan, percent)))
@@ -482,7 +591,7 @@ class App:
                 if build.task == 'publish':
                     library.prune(self.publish_cache, PUBLISH_LIMIT, keep)
                 else:
-                    self.library.prune(keep)
+                    self.library.prune(keep | self._live_views())
             else:
                 shutil.rmtree(build.tmp, ignore_errors=True)
 
@@ -793,8 +902,8 @@ class Handler(BaseHTTPRequestHandler):
         raise HttpError(404, 'Not found')
 
     def _library(self, rest, query, get):
-        """The Scans page: view-only. Nothing here writes inside out_root; prepare writes only to
-        the view cache."""
+        """The Scans page. Nothing here writes inside out_root: prepare writes only to the view
+        cache, and edit makes a job (in the server's temporary folder) whose save is a new scan."""
         app = self.app
         lib = app.library
         if rest == [] and get:
@@ -826,6 +935,9 @@ class Handler(BaseHTTPRequestHandler):
         if rest == ['cancel'] and self.command == 'POST':
             app.cancel_build(scan.key)
             return self._send(200, {'ok': True})
+        if rest == ['edit'] and self.command == 'POST':
+            job, suggested = app.edit(scan)
+            return self._send(200, {'id': job.id, 'suggested': suggested})
         if len(rest) == 1 and rest[0] in library.VIEW_FILES and get:
             path = lib.view_file(scan, rest[0])
             if path is None:

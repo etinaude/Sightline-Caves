@@ -1,16 +1,15 @@
 <script lang="ts">
-	// Merge: drop scan files, merge them on the server, finish the map and explore it in 3D. The
-	// editor's (served by map_merge.sh); the website has no such page.
+	// A new scan: drop scan files, merge them on the server, finish the map and save it. The
+	// editor's (served by map_merge.sh), reached from the Scans page's New scan card.
 	import { onMount } from 'svelte';
 	import Alert from '#lib/components/Alert.svelte';
-	import Cuts from '#lib/components/Cuts.svelte';
 	import FileList from '#lib/components/FileList.svelte';
 	import Finish from '#lib/components/Finish.svelte';
 	import Markers from '#lib/components/Markers.svelte';
-	import Measure from '#lib/components/Measure.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import Progress from '#lib/components/Progress.svelte';
 	import Result from '#lib/components/Result.svelte';
+	import Tools from '#lib/components/Tools.svelte';
 	import ViewControls from '#lib/components/ViewControls.svelte';
 	import Viewport from '#lib/components/Viewport.svelte';
 	import { filesFromDrop } from '#lib/files.ts';
@@ -24,6 +23,7 @@
 	let title = $derived(session.finalName || 'merged map');
 
 	onMount(() => {
+		session.leaveEdit(); // coming from editing a library scan: that's not this page's
 		session.restore();
 	});
 
@@ -39,7 +39,7 @@
 	}
 </script>
 
-<svelte:head><title>Merge · cave mapping</title></svelte:head>
+<svelte:head><title>New scan · cave mapping</title></svelte:head>
 
 <svelte:window
 	ondragenter={(e) => {
@@ -60,17 +60,12 @@
 
 <Viewport
 	inset={panelWidth}
-	{title}
 	onerror={(t, x) => session.setError(t, x)}
 	ontogglepanel={() => (panelHidden = !panelHidden)}
 >
 	<div class="placeholder" class:full={panelHidden}>
 		<p class="big">
 			{view.unsupported ? "This browser can't show 3D (WebGL)" : 'Drop scan files here'}
-		</p>
-		<p>
-			map.pcd files from slam.sh sessions, or whole session folders.<br />
-			They are lined up by shape and merged into one map you can explore.
 		</p>
 	</div>
 </Viewport>
@@ -81,10 +76,11 @@
 
 <Panel bind:hidden={panelHidden} bind:width={panelWidth}>
 	<section class="first">
+		<h1>New scan</h1>
 		<FileList />
 		<details>
 			<summary>Settings</summary>
-			<label>
+			<label title="How much of each map must overlap the others">
 				Minimum overlap
 				<span>
 					<input
@@ -97,8 +93,7 @@
 					%
 				</span>
 			</label>
-			<p class="hint">How much of each map must overlap the others.</p>
-			<label>
+			<label title="Detail used to line the maps up; auto picks 5–25 cm from the maps">
 				Registration voxel
 				<span>
 					<input
@@ -111,15 +106,13 @@
 					m
 				</span>
 			</label>
-			<p class="hint">Detail used to line the maps up; auto picks 5–25 cm from the maps.</p>
-			<label>
+			<label title="Points closer than this are thinned out; 0 keeps them all">
 				Output point spacing
 				<span>
 					<input type="number" min="0" step="0.005" bind:value={session.settings.resolution} />
 					m
 				</span>
 			</label>
-			<p class="hint">Points closer than this are thinned out; 0 keeps them all.</p>
 		</details>
 		<div class="buttons">
 			<button
@@ -153,9 +146,8 @@
 		<Finish stage={session.stage} />
 	{/if}
 	{#if view.header}
-		<ViewControls header={view.header} {title} />
-		<Measure />
-		<Cuts />
+		<ViewControls header={view.header} />
+		<Tools />
 		<Markers editable />
 	{/if}
 </Panel>
@@ -221,10 +213,6 @@
 			justify-content: space-between;
 			align-items: center;
 			margin-top: 10px;
-		}
-
-		.hint {
-			margin-top: 2px;
 		}
 	}
 </style>

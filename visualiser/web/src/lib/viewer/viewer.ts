@@ -65,6 +65,7 @@ const START = new THREE.Vector3(0.55, 0.6, 0.6).normalize(); // the reset view's
 
 export class Viewer {
 	heights: [number, number] = [0, 1]; // what the colour ramp spans, above the start
+	extent: [number, number] = [0, 1]; // the lowest and highest point, above the start
 	flying = false;
 	projection: ProjectionT = '3d';
 	frame: Frame | null = null;
@@ -372,7 +373,9 @@ export class Viewer {
 		const lo = hs[Math.floor(hs.length * 0.02)] ?? 0;
 		const hi = hs[Math.floor(hs.length * 0.98)] ?? 1;
 		this.u.uRange.value.set(lo, hi);
-		this.heights = [lo + this.frame.centreHeight, hi + this.frame.centreHeight];
+		const ch = this.frame.centreHeight;
+		this.heights = [lo + ch, hi + ch];
+		this.extent = [(hs[0] ?? 0) + ch, (hs[hs.length - 1] ?? 1) + ch];
 		this.dirty = true;
 	}
 

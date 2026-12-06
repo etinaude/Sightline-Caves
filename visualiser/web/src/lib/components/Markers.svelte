@@ -57,13 +57,6 @@
 				</li>
 			{/each}
 		</ul>
-		{#if editable}<p class="hint">They're saved with the final scan.</p>{/if}
-	{:else}
-		<p class="hint">
-			{editable
-				? 'Name spots on the map: a squeeze, a sump, a survey station.'
-				: 'No markers were saved with this scan.'}
-		</p>
 	{/if}
 </section>
 

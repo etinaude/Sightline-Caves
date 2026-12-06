@@ -1,5 +1,5 @@
 """The scan library: the scans in out_root (~/cave_maps), listed for the Scans page and opened
-view-only.
+view-only, or by the server to edit (a job whose save is a new scan, never this one).
 
 Nothing here writes inside out_root. What the viewer needs (view.bin, mesh.bin, a thumbnail) is
 made by `viewdata.py build` into a cache folder outside it (~/.cache/cave-mapping/views), named by

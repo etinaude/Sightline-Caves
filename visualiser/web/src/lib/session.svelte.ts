@@ -1,5 +1,6 @@
 // The dropped files, the merge of them on the server, and the finishing steps since (trim, walls,
-// save). The server runs one task at a time per job; this polls it and loads what it makes.
+// save). The server runs one task at a time per job; this polls it and loads what it makes. A scan
+// from the library can be finished the same way (edit): its job starts from the scan as it is.
 import { replaceState } from '$app/navigation';
 import { api, apiBuffer, apiJson, message, upload } from '#lib/api.ts';
 import { defaultName, extOf, isCloud, newId, type FoundT } from '#lib/files.ts';
@@ -11,6 +12,7 @@ import type {
 	JobT,
 	MeshHeaderT,
 	StageT,
+	ScanDetailT,
 	TaskT,
 	ViewHeaderT
 } from '#lib/types/types.ts';
@@ -54,6 +56,7 @@ class Session {
 	resultShown = $state(false);
 	error = $state.raw<AlertT | null>(null);
 	finishError = $state.raw<AlertT | null>(null);
+	carriedWalls = $state(0); // walls a library scan came with: not a step of this edit to undo
 
 	#uploading = false;
 	#polling = false;
@@ -62,6 +65,11 @@ class Session {
 
 	get busy() {
 		return this.job.state === 'running';
+	}
+
+	// The library scan this job edits, or null for a merge of dropped files.
+	get source() {
+		return this.job.source ?? null;
 	}
 
 	get stage() {
@@ -367,6 +375,37 @@ class Session {
 		if (s.view) await this.#loadStage(s, false);
 		if (s.state === 'failed') this.#showFailure(s);
 		this.#nameIfNeeded();
+	}
+
+	// ------------------------------------------------------------ editing a library scan
+
+	// Finish a scan from the library: trim it, make its walls, level it, mark it, and save the
+	// result as a new scan (the original is never changed). Its page shows it already.
+	async edit(d: ScanDetailT) {
+		const r = await apiJson<{ id: string; suggested: string }>(`library/${d.id}/edit`, {
+			method: 'POST'
+		});
+		const s = await apiJson<JobT>(`jobs/${r.id}`);
+		this.leaveEdit();
+		this.jobId = r.id;
+		this.job = s;
+		this.carriedWalls = s.stages?.[0]?.walls.length ?? 0;
+		this.#logCount = s.log_total ?? 0;
+		this.finalName = r.suggested;
+		this.cave = d.cave ?? '';
+		this.notes = d.notes ?? '';
+	}
+
+	// Back to no job, when an edit is left (for the merge page, or on signing out).
+	leaveEdit() {
+		if (this.jobId && !this.source) return; // a merge: kept for the merge page
+		this.jobId = null;
+		this.job = { state: 'idle' };
+		this.files = [];
+		this.carriedWalls = 0;
+		this.finalName = '';
+		this.resultShown = this.progressShown = false;
+		this.error = this.finishError = null;
 	}
 
 	// ------------------------------------------------------------ finishing

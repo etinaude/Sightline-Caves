@@ -70,6 +70,7 @@ export type JobT = {
 	stages?: StageT[];
 	files?: { id: string; label: string; size: number }[];
 	out_root?: string;
+	source?: { id: string; name: string; kind: ScanKindT } | null; // the library scan it edits
 };
 
 // view.json: the points in view.bin are float32 xyz relative to `centre`, then uint8
