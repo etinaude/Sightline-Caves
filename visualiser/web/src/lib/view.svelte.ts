@@ -2,6 +2,7 @@
 // cursor, and the Viewer that draws it all. The camera and colouring go into the URL, so a
 // reload comes back to the same view.
 import { readHash, writeHash } from '#lib/hash.ts';
+import { EDITOR } from '#lib/mode.ts';
 import type { ColourModeT, MeshHeaderT, ShowT, ViewHeaderT } from '#lib/types/types.ts';
 import { turn, type Frame, type LevelT, type Vec3T } from '#lib/viewer/coords.ts';
 import {
@@ -21,7 +22,11 @@ export type HoverT = PickT & {
 };
 
 const NO_CUTS: CutsT = { above: null, below: null, section: null };
-const MODES: ColourModeT[] = ['height', 'scan', 'intensity', 'fit'];
+// The colourings on offer: the website's are height and intensity; scan and fit, which show how
+// a merge went, are the editor's.
+export const MODES: ColourModeT[] = EDITOR
+	? ['height', 'scan', 'intensity', 'fit']
+	: ['height', 'intensity'];
 const PROJECTIONS: ProjectionT[] = ['3d', 'plan', 'elevation'];
 
 class View {
@@ -100,20 +105,21 @@ class View {
 		if (!keepView) this.pointSize = defaultSlider(header.spacing);
 		const many = header.labels.length > 1;
 		const usable = (m: ColourModeT) =>
+			MODES.includes(m) &&
 			!(m === 'intensity' && !header.intensity) &&
 			!(m === 'scan' && !many) &&
 			!(m === 'fit' && !header.fit);
 		let mode = usable(this.mode) ? this.mode : 'height';
 		// New files: show which points came from which.
 		const labels = header.labels.join('\n');
-		if (many && this.#lastLabels !== labels) mode = 'scan';
+		if (usable('scan') && this.#lastLabels !== labels) mode = 'scan';
 		this.#lastLabels = labels;
 		// A link's camera and colours, the first time this map is shown.
 		let camera: CameraT | null = null;
 		if (!keepView) {
 			const hash = readHash();
 			const m = hash.get('m') as ColourModeT;
-			if (MODES.includes(m) && usable(m)) mode = m;
+			if (usable(m)) mode = m;
 			camera = parseCamera(hash);
 			this.cuts = NO_CUTS;
 			viewer.setCuts(NO_CUTS);

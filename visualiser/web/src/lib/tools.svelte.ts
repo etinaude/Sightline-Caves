@@ -25,9 +25,11 @@ class Tools {
 	levelPoints = $state.raw<Vec3T[]>([]);
 	levelTilt = $state<number | null>(null); // degrees the last levelling turned the map by
 	note = $state(''); // a short message over the view
-	editable = $state(true); // markers and levelling: not on saved scans, which are view-only
+	editable = $state(true); // markers and levelling can be changed: not a saved scan's, nor in View
 
 	#scope = '';
+	#own = true; // the markers are this map's, kept with it (not a saved scan's, read-only)
+	#locked = false; // the View tab of a map being edited: looking only
 	#nextId = 1;
 	#noteTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -39,7 +41,8 @@ class Tools {
 	setScope(scope: string, editable: boolean, markers: MarkerT[] | null = null) {
 		this.use('none');
 		this.#scope = scope;
-		this.editable = editable;
+		this.#own = editable;
+		this.editable = editable && !this.#locked;
 		const saved = load<{ measures: MeasureT[]; markers?: MarkerT[] }>(scope, 'notes');
 		this.measures = saved?.measures ?? [];
 		this.markers = markers ?? saved?.markers ?? [];
@@ -58,7 +61,14 @@ class Tools {
 
 	#store() {
 		const notes = $state.snapshot({ measures: this.measures, markers: this.markers });
-		save(this.#scope, 'notes', this.editable ? notes : { measures: notes.measures });
+		save(this.#scope, 'notes', this.#own ? notes : { measures: notes.measures });
+	}
+
+	// The View tab (on): the markers and levelling stay as they are, whatever the map.
+	lock(on: boolean) {
+		this.#locked = on;
+		this.editable = this.#own && !on;
+		if (!this.editable && (this.tool === 'marker' || this.tool === 'level')) this.use('none');
 	}
 
 	// Switch to a tool, or (the same one again, or 'none') back to just looking.

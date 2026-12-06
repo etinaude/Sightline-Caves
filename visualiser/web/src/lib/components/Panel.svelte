@@ -1,27 +1,57 @@
 <script lang="ts">
-	// The side panel the map pages use: the way home, a button to hide it (H), and the page's
-	// sections.
+	// The side panel the map pages use: the way home, a button to hide it (H), in admin mode the
+	// View / Edit / Publish tabs, and the page's sections.
 	import type { Snippet } from 'svelte';
 	import { tip } from '#lib/keys.ts';
+	import type { TabIdT, TabT } from '#lib/tabs.ts';
 
 	let {
 		hidden = $bindable(false),
 		width = $bindable(0),
+		tabs = [],
+		tab = $bindable('view'),
 		children
-	}: { hidden?: boolean; width?: number; children: Snippet } = $props();
+	}: {
+		hidden?: boolean;
+		width?: number;
+		tabs?: TabT[]; // none: no tab bar (visitors, signed out)
+		tab?: TabIdT;
+		children: Snippet;
+	} = $props();
 </script>
 
 <aside class:hidden bind:clientWidth={width}>
 	<header>
-		<a class="home" href="/" title="All the scans">‹ Cave scans</a>
-		<button
-			class="icon"
-			title={tip('panel', 'Hide this panel')}
-			aria-label="Hide panel"
-			onclick={() => (hidden = true)}
-		>
-			&#x2039;
-		</button>
+		<div class="top">
+			<a class="home" href="/" title="All the scans">‹ Cave scans</a>
+			<button
+				class="icon"
+				title={tip('panel', 'Hide this panel')}
+				aria-label="Hide panel"
+				onclick={() => (hidden = true)}
+			>
+				&#x2039;
+			</button>
+		</div>
+		{#if tabs.length}
+			<nav class="tabs" aria-label="Mode">
+				{#each tabs as t (t.id)}
+					{#if t.href && tab !== t.id && !t.disabled}
+						<a href={t.href} title={t.title}>{t.label}</a>
+					{:else}
+						<button
+							class:on={tab === t.id}
+							aria-current={tab === t.id ? 'page' : undefined}
+							disabled={t.disabled}
+							title={t.title}
+							onclick={() => (tab = t.id)}
+						>
+							{t.label}
+						</button>
+					{/if}
+				{/each}
+			</nav>
+		{/if}
 	</header>
 	{@render children()}
 </aside>
@@ -47,6 +77,7 @@
 		bottom: 0;
 		width: $panel-width;
 		overflow-y: auto;
+		scrollbar-gutter: stable;
 		background: $panel;
 		border-right: 1px solid $line;
 		padding: 0 16px 16px;
@@ -58,15 +89,20 @@
 	}
 
 	header {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
 		position: sticky;
 		top: 0;
 		background: $panel-solid;
+		margin: 0 -16px;
+		padding: 0 16px;
+		z-index: 1;
+	}
+
+	.top {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
 		padding: 12px 0 10px;
 		margin: 0 -2px;
-		z-index: 1;
 	}
 
 	.home {
@@ -79,6 +115,51 @@
 		&:focus-visible {
 			outline: 2px solid $accent;
 			outline-offset: 1px;
+		}
+	}
+
+	.tabs {
+		display: grid;
+		grid-auto-flow: column;
+		grid-auto-columns: 1fr;
+		margin: 0 -16px 4px;
+		border-bottom: 1px solid $line;
+
+		a,
+		button {
+			display: block;
+			text-align: center;
+			font: inherit;
+			font-weight: 600;
+			color: $muted;
+			text-decoration: none;
+			background: none;
+			border: 0;
+			border-bottom: 2px solid transparent;
+			border-radius: 0;
+			margin-bottom: -1px;
+			padding: 9px 0 8px;
+			cursor: pointer;
+
+			&:hover:not(:disabled) {
+				color: $text;
+				background: none;
+			}
+
+			&:disabled {
+				opacity: 0.45;
+				cursor: default;
+			}
+
+			&:focus-visible {
+				outline: 2px solid $accent;
+				outline-offset: -2px;
+			}
+		}
+
+		.on {
+			color: $text;
+			border-bottom-color: $accent;
 		}
 	}
 

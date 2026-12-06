@@ -163,7 +163,7 @@
 											Public
 										</label>
 										<span class="grow"></span>
-										<a href="/scans/{s.id}#edit">Edit</a>
+										<a href="/scans/{s.id}#tab=edit">Edit</a>
 									{/if}
 								{/snippet}
 							</ScanCard>

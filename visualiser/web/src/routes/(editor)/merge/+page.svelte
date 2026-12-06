@@ -1,7 +1,8 @@
 <script lang="ts">
-	// A new scan: drop scan files, merge them on the server, finish the map and save it. The
-	// editor's (served by map_merge.sh), reached from the Scans page's New scan card.
-	import { onMount } from 'svelte';
+	// A new scan: drop scan files, merge them on the server, finish the map and save it (the Edit
+	// tab); look it over (View); publish what was saved (Publish, the Publish page). The editor's
+	// (served by map_merge.sh), reached from the Scans page's New scan card.
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import Alert from '#lib/components/Alert.svelte';
 	import FileList from '#lib/components/FileList.svelte';
 	import Finish from '#lib/components/Finish.svelte';
@@ -13,19 +14,48 @@
 	import ViewControls from '#lib/components/ViewControls.svelte';
 	import Viewport from '#lib/components/Viewport.svelte';
 	import { filesFromDrop } from '#lib/files.ts';
+	import { configured } from '#lib/firebase.ts';
+	import { savedId } from '#lib/library.svelte.ts';
 	import { session } from '#lib/session.svelte.ts';
+	import { NO_PUBLISHING, openedTab, tabFromUrl, type TabIdT, type TabT } from '#lib/tabs.ts';
+	import { tools } from '#lib/tools.svelte.ts';
 	import { view } from '#lib/view.svelte.ts';
 
 	let panelHidden = $state(false);
 	let panelWidth = $state(0);
 	let dragDepth = $state(0); // files are being dragged over the window while above 0
+	let tab = $state<TabIdT>(tabFromUrl('edit', ['view', 'edit']));
 
-	let title = $derived(session.finalName || 'merged map');
+	let saved = $derived(session.job.saved ? savedId(session.job.saved.dir) : null);
+	let tabs = $derived<TabT[]>([
+		{
+			id: 'view',
+			label: 'View',
+			disabled: !view.header,
+			title: view.header ? undefined : 'Merge some scans first'
+		},
+		{ id: 'edit', label: 'Edit' },
+		{
+			id: 'publish',
+			label: 'Publish',
+			href: saved ? `/publish/${saved}` : undefined,
+			disabled: !configured || !saved,
+			title: !configured ? NO_PUBLISHING : saved ? undefined : 'Save the scan first (Edit)'
+		}
+	]);
+	let shownTab = $derived(tab === 'view' && !view.header ? 'edit' : tab);
+
+	$effect(() => {
+		const t = shownTab;
+		untrack(() => openedTab(t, 'edit'));
+	});
 
 	onMount(() => {
 		session.leaveEdit(); // coming from editing a library scan: that's not this page's
+		session.onScreen = true;
 		session.restore();
 	});
+	onDestroy(() => (session.onScreen = false));
 
 	const hasFiles = (e: DragEvent) => [...(e.dataTransfer?.types ?? [])].includes('Files');
 
@@ -74,81 +104,91 @@
 	<div class="drop-overlay"><p>Drop to add</p></div>
 {/if}
 
-<Panel bind:hidden={panelHidden} bind:width={panelWidth}>
+<Panel bind:hidden={panelHidden} bind:width={panelWidth} {tabs} bind:tab>
 	<section class="first">
 		<h1>New scan</h1>
-		<FileList />
-		<details>
-			<summary>Settings</summary>
-			<label title="How much of each map must overlap the others">
-				Minimum overlap
-				<span>
-					<input
-						type="number"
-						min="0"
-						max="100"
-						step="1"
-						bind:value={session.settings.minOverlap}
-					/>
-					%
-				</span>
-			</label>
-			<label title="Detail used to line the maps up; auto picks 5–25 cm from the maps">
-				Registration voxel
-				<span>
-					<input
-						type="number"
-						min="0"
-						step="0.01"
-						placeholder="auto"
-						bind:value={session.settings.voxel}
-					/>
-					m
-				</span>
-			</label>
-			<label title="Points closer than this are thinned out; 0 keeps them all">
-				Output point spacing
-				<span>
-					<input type="number" min="0" step="0.005" bind:value={session.settings.resolution} />
-					m
-				</span>
-			</label>
-		</details>
-		<div class="buttons">
-			<button
-				class="primary"
-				disabled={session.busy || session.pending || session.ready === 0}
-				onclick={() => session.runMerge()}
-			>
-				{session.runLabel}
-			</button>
-			{#if session.busy}
-				<button onclick={() => session.cancel()}>Cancel</button>
-			{/if}
-			<button disabled={session.busy || session.files.length === 0} onclick={() => session.clear()}>
-				Clear
-			</button>
-		</div>
 	</section>
 
-	{#if session.progressShown}
-		<section>
-			<Progress progress={session.mergeBar} log={session.log} />
+	{#if shownTab === 'edit'}
+		<section class="files">
+			<FileList />
+			<details>
+				<summary>Settings</summary>
+				<label title="How much of each map must overlap the others">
+					Minimum overlap
+					<span>
+						<input
+							type="number"
+							min="0"
+							max="100"
+							step="1"
+							bind:value={session.settings.minOverlap}
+						/>
+						%
+					</span>
+				</label>
+				<label title="Detail used to line the maps up; auto picks 5–25 cm from the maps">
+					Registration voxel
+					<span>
+						<input
+							type="number"
+							min="0"
+							step="0.01"
+							placeholder="auto"
+							bind:value={session.settings.voxel}
+						/>
+						m
+					</span>
+				</label>
+				<label title="Points closer than this are thinned out; 0 keeps them all">
+					Output point spacing
+					<span>
+						<input type="number" min="0" step="0.005" bind:value={session.settings.resolution} />
+						m
+					</span>
+				</label>
+			</details>
+			<div class="buttons">
+				<button
+					class="primary"
+					disabled={session.busy || session.pending || session.ready === 0}
+					onclick={() => session.runMerge()}
+				>
+					{session.runLabel}
+				</button>
+				{#if session.busy}
+					<button onclick={() => session.cancel()}>Cancel</button>
+				{/if}
+				<button
+					disabled={session.busy || session.files.length === 0}
+					onclick={() => session.clear()}
+				>
+					Clear
+				</button>
+			</div>
 		</section>
-	{/if}
-	{#if session.error}
-		<Alert title={session.error.title} text={session.error.text} scroll />
-	{/if}
-	{#if session.resultShown && session.job.result}
-		<Result result={session.job.result} />
-	{/if}
-	{#if session.stage}
-		<Finish stage={session.stage} />
-	{/if}
-	{#if view.header}
+
+		{#if session.progressShown}
+			<section>
+				<Progress progress={session.mergeBar} log={session.log} />
+			</section>
+		{/if}
+		{#if session.error}
+			<Alert title={session.error.title} text={session.error.text} scroll />
+		{/if}
+		{#if session.resultShown && session.job.result}
+			<Result result={session.job.result} />
+		{/if}
+		{#if session.stage}
+			<Finish stage={session.stage} />
+		{/if}
+		{#if view.header}
+			<Markers editable />
+		{/if}
+	{:else if view.header}
 		<ViewControls header={view.header} />
 		<Tools />
-		<Markers editable />
+		{#if tools.markers.length}<Markers editable={false} />{/if}
 	{/if}
 </Panel>
 
@@ -197,7 +237,11 @@
 
 	section.first {
 		border-top: 0;
-		padding-top: 0;
+		padding: 0;
+	}
+
+	section.files {
+		border-top: 0;
 	}
 
 	details {

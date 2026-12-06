@@ -57,6 +57,9 @@ class Session {
 	error = $state.raw<AlertT | null>(null);
 	finishError = $state.raw<AlertT | null>(null);
 	carriedWalls = $state(0); // walls a library scan came with: not a step of this edit to undo
+	// A page shows this job's map, so what its steps make is loaded into the view. Off (on the
+	// Publish page, say), a step that ends leaves the view alone; coming back loads it.
+	onScreen = false;
 
 	#uploading = false;
 	#polling = false;
@@ -74,6 +77,12 @@ class Session {
 
 	get stage() {
 		return currentStage(this.job);
+	}
+
+	// Steps of this job's own since it began (trims, walls), saved or not.
+	get changed() {
+		const stages = this.job.stages ?? [];
+		return stages.length > 1 || (stages.at(-1)?.walls.length ?? 0) !== this.carriedWalls;
 	}
 
 	get pending() {
@@ -300,10 +309,11 @@ class Session {
 		if (isMerge(s)) {
 			this.resultShown = true;
 			this.finalName = defaultName();
-			if (s.view) await this.#loadStage(s, false);
+			if (s.view && this.onScreen) await this.#loadStage(s, false);
 		} else if (s.task === 'trim') {
-			await this.#loadStage(s, true);
+			if (this.onScreen) await this.#loadStage(s, true);
 		} else if (s.task === 'walls') {
+			if (!this.onScreen) return;
 			await this.#loadMesh();
 			view.setShow('walls');
 		} else if (s.task === 'save') {
@@ -394,6 +404,24 @@ class Session {
 		this.finalName = r.suggested;
 		this.cave = d.cave ?? '';
 		this.notes = d.notes ?? '';
+	}
+
+	// Back to the edit of this scan in hand (from the Publish page, or the Scans page), with the
+	// map as it now stands. False when there's none, or the server has forgotten it (restarted).
+	async resume(scanId: string): Promise<boolean> {
+		if (!this.jobId || this.source?.id !== scanId) return false;
+		let s: JobT;
+		try {
+			s = await apiJson<JobT>(`jobs/${this.jobId}`);
+		} catch {
+			this.leaveEdit();
+			return false;
+		}
+		this.job = s;
+		this.#logCount = s.log_total ?? 0;
+		if (this.changed) await this.#loadStage(s, true);
+		if (this.busy) this.#poll();
+		return true;
 	}
 
 	// Back to no job, when an edit is left (for the merge page, or on signing out).

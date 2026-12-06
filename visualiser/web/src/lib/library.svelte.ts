@@ -113,6 +113,14 @@ class Library {
 
 export const library = new Library();
 
+// The id of a scan just saved, from its folder: its path in the library folder, base64url
+// (library.py's make_id). Saved scans are always right in it, under an ASCII name.
+export const savedId = (dir: string) =>
+	btoa(dir.split('/').pop() ?? '')
+		.replaceAll('+', '-')
+		.replaceAll('/', '_')
+		.replace(/=+$/, '');
+
 export const KIND_LABEL: Record<ScanKindT, string> = {
 	final: 'Final scan',
 	merge: 'Merge',

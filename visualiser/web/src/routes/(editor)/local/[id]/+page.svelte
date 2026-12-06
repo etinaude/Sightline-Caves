@@ -1,11 +1,11 @@
 <script lang="ts">
 	// One scan on this computer in the 3D viewer: every way of looking at it (colours, cuts,
 	// measuring, plans). The first time, its view files are made on the server (kept in a cache
-	// outside the library folder). Signed in as the owner, it opens for editing: trim, walls,
-	// levelling and markers, saved as a new scan beside it (the scan itself is never changed);
-	// and it can be published to the online library.
+	// outside the library folder). Signed in as the owner, the panel has three tabs: View; Edit
+	// (trim, walls, levelling and markers, saved as a new scan beside it: the scan itself is never
+	// changed); and Publish, the Publish page, to put it in the online library.
 	import { page } from '$app/state';
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { account } from '#lib/account.svelte.ts';
 	import { api, apiBuffer, apiJson, message, tokenUrl } from '#lib/api.ts';
@@ -23,6 +23,7 @@
 	import { configured } from '#lib/firebase.ts';
 	import { KIND_LABEL, when } from '#lib/library.svelte.ts';
 	import { session } from '#lib/session.svelte.ts';
+	import { NO_PUBLISHING, openedTab, tabFromUrl, type TabIdT, type TabT } from '#lib/tabs.ts';
 	import { tools, type MarkerT } from '#lib/tools.svelte.ts';
 	import type { AlertT, BuildT, MeshHeaderT, ScanDetailT, ViewHeaderT } from '#lib/types/types.ts';
 	import { load, view } from '#lib/view.svelte.ts';
@@ -37,6 +38,7 @@
 	let shown = $state<string | null>(null); // the scan whose view is showing
 	let editFor = $state<string | null>(null); // the scan an edit was started for
 	let opening = 0; // which open() is current: another scan may be opened before one finishes
+	let tab = $state<TabIdT>(tabFromUrl('view', ['view', 'edit']));
 
 	let id = $derived(page.params.id ?? '');
 	let preparing = $derived(build?.state === 'queued' || build?.state === 'running');
@@ -55,6 +57,27 @@
 	// Editing: signed in, with the scan showing and its edit started on the server.
 	let canEdit = $derived(account.editing && shown === id && detail?.id === id);
 	let editing = $derived(canEdit && editFor === id && session.source?.id === id);
+	let tabs = $derived<TabT[]>(
+		account.editing
+			? [
+					{ id: 'view', label: 'View' },
+					{
+						id: 'edit',
+						label: 'Edit',
+						disabled: detail ? !detail.viewable : false,
+						title: detail && !detail.viewable ? 'It has no points to edit' : undefined
+					},
+					{
+						id: 'publish',
+						label: 'Publish',
+						href: `/publish/${id}`,
+						disabled: !configured || (detail ? !detail.viewable : false),
+						title: configured ? undefined : NO_PUBLISHING
+					}
+				]
+			: []
+	);
+	let shownTab = $derived(tabs.length ? tab : 'view');
 
 	$effect(() => {
 		const scanId = id;
@@ -66,14 +89,24 @@
 		if (configured && account.ready && !cloud.loaded) cloud.refresh();
 	});
 
-	// Signed in (or signed out) with the scan showing: start editing it (or stop).
 	$effect(() => {
-		const [scanId, can] = [id, canEdit];
+		const t = shownTab;
+		untrack(() => openedTab(t, 'view'));
+	});
+
+	// Signed in with the scan showing: its edit starts when Edit is first opened, or carries on
+	// from the one in hand (back from the Publish page, say). Signed out, it stops.
+	$effect(() => {
+		const [scanId, can, wanted] = [id, canEdit, shownTab === 'edit'];
 		untrack(() => {
-			if (can && editFor !== scanId) startEditing(scanId);
+			const inHand = session.source?.id === scanId;
+			if (can && editFor !== scanId && (wanted || inHand)) startEditing(scanId);
 			else if (!can && editFor) stopEditing();
 		});
 	});
+
+	// The edit is kept for coming back to; only its steps stop loading into the view.
+	onDestroy(() => (session.onScreen = false));
 
 	async function open(scanId: string) {
 		const mine = ++opening;
@@ -127,8 +160,9 @@
 		const d = detail;
 		if (!d) return;
 		try {
-			await session.edit(d);
+			if (!(await session.resume(scanId))) await session.edit(d);
 			if (editFor !== scanId) return;
+			session.onScreen = true;
 			const scope = `edit:${scanId}`;
 			const kept = load<{ markers?: MarkerT[] }>(scope, 'notes')?.markers;
 			tools.setScope(scope, true, kept ? null : markers);
@@ -142,6 +176,7 @@
 
 	function stopEditing() {
 		editFor = null;
+		session.onScreen = false;
 		session.leaveEdit();
 		if (detail) tools.setScope(`scan:${detail.id}`, false, markers);
 	}
@@ -182,7 +217,7 @@
 	</div>
 </Viewport>
 
-<Panel bind:hidden={panelHidden} bind:width={panelWidth}>
+<Panel bind:hidden={panelHidden} bind:width={panelWidth} {tabs} bind:tab>
 	<section class="first">
 		<h1 title={detail?.folder}>{detail?.name ?? 'Scan'}</h1>
 		{#if detail}
@@ -209,21 +244,23 @@
 		<Alert title={error.title} text={error.text} />
 	{/if}
 
-	{#if editing && session.stage}
-		<Finish stage={session.stage} />
-	{/if}
-
-	{#if view.header && detail}
-		<ViewControls header={view.header} />
-		<Tools />
-		{#if editing}
+	{#if shownTab === 'edit'}
+		{#if editing && session.stage}
+			<Finish stage={session.stage} />
 			<Markers editable />
-		{:else if tools.markers.length}
-			<Markers editable={false} />
+		{:else if canEdit && !error}
+			<section><p class="hint">Opening it for editing…</p></section>
 		{/if}
-	{/if}
+	{:else if detail}
+		{#if editing && session.changed}
+			<p class="edited">The view shows your edits: they're not in this scan until saved (Edit).</p>
+		{/if}
+		{#if view.header}
+			<ViewControls header={view.header} />
+			<Tools />
+			{#if tools.markers.length}<Markers editable={false} />{/if}
+		{/if}
 
-	{#if detail}
 		<ScanAbout
 			{merge}
 			points={detail.points}
@@ -233,18 +270,11 @@
 			levelled={detail.levelled}
 		/>
 
-		{#if configured && detail.viewable && (published || account.owner)}
+		{#if configured && published}
 			<section class="online">
-				{#if published}
-					<a href="/scans/{published.id}">
-						Published{published.public ? '' : ' (hidden)'} as {published.name} ›
-					</a>
-				{/if}
-				{#if account.owner}
-					<a class="button" href="/publish/{detail.id}">
-						{published ? 'Publish again…' : 'Publish…'}
-					</a>
-				{/if}
+				<a href="/scans/{published.id}">
+					Published{published.public ? '' : ' (hidden)'} as {published.name} ›
+				</a>
 			</section>
 		{/if}
 
@@ -313,18 +343,19 @@
 		margin: 6px 0 0;
 	}
 
-	.online {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 10px;
+	.online a {
+		display: block;
+		color: $accent;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
 
-		a:not(.button) {
-			color: $accent;
-			overflow: hidden;
-			text-overflow: ellipsis;
-			white-space: nowrap;
-		}
+	.edited {
+		margin: 0 0 12px;
+		font-size: 12.5px;
+		line-height: 1.45;
+		color: $warn;
 	}
 
 	details summary {

@@ -6,6 +6,7 @@
 	import HeightBar from '#lib/components/HeightBar.svelte';
 	import Overlay from '#lib/components/Overlay.svelte';
 	import { BINDINGS, KEYS, typing, type KeyIdT } from '#lib/keys.ts';
+	import { EDITOR } from '#lib/mode.ts';
 	import { HINTS, tools } from '#lib/tools.svelte.ts';
 	import { view } from '#lib/view.svelte.ts';
 	import { formatLength } from '#lib/viewer/coords.ts';
@@ -61,11 +62,13 @@
 				height < 0
 					? `${(-height).toFixed(2)} m below the start`
 					: `${height.toFixed(2)} m above the start`,
-			scan: h.source !== null && labels.length > 1 ? labels[h.source] : null,
+			// Which scan and how well they agree go with the editor's Scan and Fit colours.
+			scan: EDITOR && h.source !== null && labels.length > 1 ? labels[h.source] : null,
 			intensity:
 				h.intensity !== null && view.header?.intensity ? `${Math.round(h.intensity * 100)}%` : null,
-			fit:
-				fit !== null
+			fit: !EDITOR
+				? null
+				: fit !== null
 					? `Scans disagree by ${fit.toFixed(1)} cm`
 					: h.fit === 255 && view.header?.fit
 						? 'Only one scan saw this: not checked'
