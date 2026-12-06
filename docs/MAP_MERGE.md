@@ -254,10 +254,9 @@ keeps working until the scan is deleted.
    `web/.env.example`. `tools/map_merge/.env`: `OWNER_EMAIL=` the owner's Google address. Both
    are kept out of git.
 3. `scripts/map_merge_firebase.sh deploy`: the security rules and the website.
-4. Usually nothing: the download links Firebase hands out already allow any website to fetch
-   them (checked when this was set up). Only if a published scan won't open with a CORS error in
-   the browser's console, run `scripts/map_merge_firebase.sh cors` (needs `gcloud` signed in as
-   the owner).
+4. `scripts/map_merge_firebase.sh cors` (needs `gcloud` signed in as the owner): lets the
+   website fetch the scans' files. Without it a published scan won't open ("Can't download the
+   scan's files"): Storage serves the files without the header browsers need.
 5. Restrict the API key to the site (Google Cloud console → APIs & Services → Credentials →
    *Browser key*: websites `cave-mapping.web.app/*`, `cave-mapping.firebaseapp.com/*`,
    `localhost/*`).
