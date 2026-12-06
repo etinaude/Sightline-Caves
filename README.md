@@ -1,39 +1,52 @@
 # cave-mapping
 
-Design and roadmap: [docs/PLAN.md](docs/PLAN.md). Current stage: **0 — skeleton**.
+This project is an open source, low cost cave mapping toolkit using the Livox Mid-360S and NanoPi M5 with hot swappable batteries for long journeys.
 
-## Setup (Ubuntu 24.04 + ROS 2 Jazzy)
+## Hardware Overview
+
+| Component          | Description              | ~Cost (£) | URL                                                                     |
+| ------------------ | ------------------------ | --------- | ----------------------------------------------------------------------- |
+| Livox Mid-360S     | 3D LiDAR & IMU           | £700      | https://livoxtech.com/mid-360s                                          |
+| NanoPi M5          | 8GB SBC                  | £100      | https://friendlyelec.com/index.php?route=product/product&product_id=309 |
+| SmallRig VT-05     | Action Tripod with Clip  | £20       |                                                                         |
+| SmallRig Dual NP-F | Hot-swap Battery plate   | £20       |                                                                         |
+| NP-F970            | Batteries                | £80       |                                                                         |
+|                    | lens Cover               | £20       | ???                                                                     |
+|                    | 1TB SSD                  | £100      |                                                                         |
+|                    | Water proof buttons      | £10       |                                                                         |
+|                    | esp32 with mini oled     | £10       |                                                                         |
+|                    | cable glands             | £5        |                                                                         |
+| ???                | Waterproof case          | £30       |                                                                         |
+|                    |                          |           |                                                                         |
+|                    | Total Cost (ex-shipping) | ~£1,000   |                                                                         |
+
+### Battery Life and data Estimate
+
+| Component     | Power Draw (w) |
+| ------------- | -------------- |
+| LiDAR         | 5.5            |
+| SBC (idle)    | 1.6            |
+| SBC (logging) | 3.6            |
+
+~6.5h run time per NP-F970 battery with no idling
+
+Livox Mid-360S outputs about 200,000 points per second. So per hour it generates ~720MB of data.
+
+## Software Overview
+
+There are 3 parts to the Software
+
+1. 📸 **Scanning and Mapping**
+2. ✏️ **Merging and Refining**
+3. 🎨 **Visualising and Publishing**
+
+### Install Everything
 
 ```bash
-./scripts/install_deps.sh   # rosdep install for everything in src/ (uses sudo)
-./scripts/build.sh          # colcon build --symlink-install
-source install/setup.zsh     # or install/setup.bash in bash
+./scripts/install.sh # linux only, installs ROS 2 Jazzy, PlatformIO, Bun, and all dependencies
 ```
 
-Always build and test through `scripts/`: they force the system Python. If CMake picks up
-PlatformIO's venv or the conda env instead, the build fails (they lack numpy/catkin_pkg).
-
-## Run
-
-```bash
-ros2 launch cave_mapping_bringup rig.launch.py tilted_lidar_tilt_deg:=45
-```
-
-Open Foxglove Studio → _Open connection_ → `ws://localhost:8765`, and add a 3D panel to see the rig
-model and TF tree. Change `tilted_lidar_tilt_deg` to match the measured mount angle. Measure the
-other sensor offsets and record them in
-[rig_geometry.yaml](src/cave_mapping_description/config/rig_geometry.yaml).
-
-| Launch argument         | Default     | Meaning                                                                                            |
-| ----------------------- | ----------- | -------------------------------------------------------------------------------------------------- |
-| `tilted_lidar_tilt_deg` | `45.0`      | Tilt of the 3D-sweep lidar; positive tips the front of its scan plane down                         |
-| `use_tilted_lidar`      | `true`      | Include the tilted lidar                                                                           |
-| `use_camera`            | `true`      | Include the camera                                                                                 |
-| `use_foxglove`          | `true`      | Run `foxglove_bridge`                                                                              |
-| `foxglove_address`      | `127.0.0.1` | Bridge interface. The bridge has no authentication, so keep it on localhost or the Pi's wired link |
-| `use_sim_time`          | `false`     | Use `/clock` for bag replay                                                                        |
-
-## Livox Mid-360S test
+### 📸 Scanning and Mapping
 
 ```bash
 ./scripts/livox/setup.sh    # once: Livox SDK, ROS 2 driver and Viewer 2 under ~/livox (no root)
@@ -46,12 +59,24 @@ other sensor offsets and record them in
 [docs/LIVOX_MID360S.md](docs/LIVOX_MID360S.md) covers wiring, the one-time firewall rule and
 troubleshooting.
 
-## Merge scans
+Design and roadmap: [docs/PLAN.md](docs/PLAN.md). Current stage: **0 — skeleton**.
+
+<!-- TODO: merge this into one file to run
+
+## Setup (Ubuntu 24.04 + ROS 2 Jazzy)
 
 ```bash
-./scripts/map_merge.sh         # drop several map.pcd files (or session folders) in the browser
-./scripts/map_merge.sh A.pcd B.pcd --view   # or merge in the terminal, then explore the result
+./scripts/install_deps.sh   # rosdep install for everything in src/ (uses sudo)
+./scripts/build.sh          # colcon build --symlink-install
+source install/setup.zsh     # or install/setup.bash in bash
 ```
+
+Always build and test through `scripts/`: they force the system Python. If CMake picks up
+PlatformIO's venv or the conda env instead, the build fails (they lack numpy/catkin_pkg). -->
+
+### ✏️ Merging and Refining
+
+<!-- TODO tidy up this section -->
 
 It lines the maps up by shape, refuses files that aren't of the same place or don't overlap
 enough, writes `~/cave_maps/merged_<time>/merged.pcd`, and opens a 3D explorer: orbit and fly
@@ -64,15 +89,6 @@ them and download a small copy or every point (GitHub deploys the website: pushe
 live, other branches get a preview). The interface is a Svelte app built with
 [Bun](https://bun.sh) on first use. See [docs/MAP_MERGE.md](docs/MAP_MERGE.md).
 
-## Test
+### 🎨 Visualising and Publishing
 
-```bash
-./scripts/test.sh
-./scripts/test_map_merge.sh   # the scan merge
-```
-
-## Packages
-
-- `cave_mapping_msgs` — button, LED, health and photo-pin interfaces
-- `cave_mapping_description` — URDF/TF tree with the tilt as a launch argument
-- `cave_mapping_bringup` — top-level launch
+Browse scans at https://caves.etinaude.dev
