@@ -229,7 +229,7 @@
 		}
 	}
 
-	.more {
+	.step.save .more {
 		display: grid;
 		gap: 6px;
 		margin-top: 8px;
@@ -241,9 +241,13 @@
 			font-size: 12.5px;
 		}
 
+		input,
+		textarea {
+			width: 100%;
+		}
+
 		textarea {
 			resize: vertical;
-			font: inherit;
 		}
 	}
 

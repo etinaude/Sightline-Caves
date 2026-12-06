@@ -60,6 +60,7 @@ export function defaultSlider(spacing: number | undefined) {
 
 const PICK = 15; // device pixels around the cursor searched for a point
 const LOOK = Math.tan(Math.PI / 6); // orthographic points drawn as big as perspective ones
+const GO_NEAR = 6; // metres from a marker or spot the camera comes to
 const START = new THREE.Vector3(0.55, 0.6, 0.6).normalize(); // the reset view's direction
 
 export class Viewer {
@@ -110,7 +111,14 @@ export class Viewer {
 	private speed = 2;
 	private leftInset = 0;
 	private keys = new Set<string>();
-	private targetAnim: { from: THREE.Vector3; to: THREE.Vector3; t: number } | null = null;
+	// Going to a point: the target, and the camera's offset from it, over a moment.
+	private targetAnim: {
+		from: THREE.Vector3;
+		to: THREE.Vector3;
+		offsetFrom: THREE.Vector3;
+		offsetTo: THREE.Vector3;
+		t: number;
+	} | null = null;
 	private down: { x: number; y: number; t: number } | null = null;
 	private pointer: { x: number; y: number } | null = null;
 	private hoverWanted = false;
@@ -639,9 +647,19 @@ export class Viewer {
 	}
 
 	// Orbit around map point p (fly to it).
+	// Go to map point p: look at it, and in 3D come within GO_NEAR of it.
 	lookAt(p: Vec3T) {
 		if (!this.frame || this.flying) return;
-		this.targetAnim = { from: this.orbit.target.clone(), to: this.frame.toWorld(p), t: 0 };
+		const offset = this.orbit.object.position.clone().sub(this.orbit.target);
+		const offsetTo = offset.clone();
+		if (this.projection === '3d' && offset.length() > GO_NEAR) offsetTo.setLength(GO_NEAR);
+		this.targetAnim = {
+			from: this.orbit.target.clone(),
+			to: this.frame.toWorld(p),
+			offsetFrom: offset,
+			offsetTo,
+			t: 0
+		};
 	}
 
 	private lookAlong(dir: THREE.Vector3) {
@@ -852,7 +870,11 @@ export class Viewer {
 			if (this.targetAnim) {
 				const a = this.targetAnim;
 				a.t = Math.min(1, a.t + dt / 0.35);
-				this.orbit.target.lerpVectors(a.from, a.to, 1 - Math.pow(1 - a.t, 3));
+				const e = 1 - Math.pow(1 - a.t, 3);
+				this.orbit.target.lerpVectors(a.from, a.to, e);
+				this.orbit.object.position
+					.copy(this.orbit.target)
+					.add(new THREE.Vector3().lerpVectors(a.offsetFrom, a.offsetTo, e));
 				if (a.t >= 1) this.targetAnim = null;
 				moved = true;
 			}

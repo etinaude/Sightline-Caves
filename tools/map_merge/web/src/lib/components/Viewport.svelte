@@ -78,11 +78,11 @@
 			intensity:
 				h.intensity !== null && view.header?.intensity ? `${Math.round(h.intensity * 100)}%` : null,
 			fit:
-				fit === null
-					? h.fit === 255 && view.header?.fit
-						? 'not checked'
-						: null
-					: `${fit.toFixed(1)} cm`,
+				fit !== null
+					? `Scans disagree by ${fit.toFixed(1)} cm`
+					: h.fit === 255 && view.header?.fit
+						? 'Only one scan saw this: not checked'
+						: null,
 			wall: h.index === null
 		};
 	});
@@ -167,7 +167,7 @@
 			<span>{readout.height}</span>
 			{#if readout.scan}<span>Scan: {readout.scan}</span>{/if}
 			{#if readout.intensity}<span>Intensity {readout.intensity}</span>{/if}
-			{#if readout.fit}<span>Scans disagree by {readout.fit}</span>{/if}
+			{#if readout.fit}<span>{readout.fit}</span>{/if}
 		</div>
 	{/if}
 

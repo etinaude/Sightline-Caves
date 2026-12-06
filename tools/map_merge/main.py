@@ -126,7 +126,7 @@ def run_merge(args):
         log('Preparing the 3D view', 0.98)
         import viewdata
         viewdata.write(args.view_cache, result.xyz, result.intensity, result.source,
-                       [s.label for s in result.scans])
+                       [s.label for s in result.scans], log=lambda m, p=None: log(m, 0.98))
     return result, out_dir, rep
 
 

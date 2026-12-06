@@ -51,6 +51,29 @@ def read_cloud(path, label=None, with_source=False):
     return (xyz, intensity, source) if with_source else (xyz, intensity)
 
 
+def o3d():
+    import open3d
+    open3d.utility.set_verbosity_level(open3d.utility.VerbosityLevel.Error)
+    return open3d
+
+
+def knn(points, queries, k, chunk=500_000):
+    """Indices (int32, (len(queries), k)) and squared distances (float32) of the k nearest of
+    `points` to each query, searched in chunks to bound memory. float32 inside: pass coordinates
+    near the origin (relative to the map's centre) for millimetre precision."""
+    o = o3d()
+    nns = o.core.nns.NearestNeighborSearch(o.core.Tensor(np.asarray(points, np.float32)))
+    nns.knn_index()
+    queries = np.asarray(queries, np.float32)
+    idx = np.empty((len(queries), k), np.int32)
+    d2 = np.empty((len(queries), k), np.float32)
+    for i in range(0, len(queries), chunk):
+        a, b = nns.knn_search(o.core.Tensor(queries[i:i + chunk]), k)
+        idx[i:i + chunk] = a.numpy()
+        d2[i:i + chunk] = b.numpy()
+    return idx, d2
+
+
 def thin(xyz, resolution):
     """Indices that keep one point (the first) per cube of side `resolution`, in input order."""
     if resolution <= 0 or len(xyz) == 0:

@@ -75,20 +75,7 @@ def _cloud(points):
     return o3d.geometry.PointCloud(o3d.utility.Vector3dVector(np.asarray(points, np.float64)))
 
 
-def _knn(points, queries, k, chunk=500_000):
-    """Indices (int32, (len(queries), k)) and squared distances (float32) of the k nearest of
-    `points` to each query, searched in chunks to bound memory."""
-    o3d = _o3d()
-    nns = o3d.core.nns.NearestNeighborSearch(o3d.core.Tensor(np.asarray(points, np.float32)))
-    nns.knn_index()
-    queries = np.asarray(queries, np.float32)
-    idx = np.empty((len(queries), k), np.int32)
-    d2 = np.empty((len(queries), k), np.float32)
-    for i in range(0, len(queries), chunk):
-        a, b = nns.knn_search(o3d.core.Tensor(queries[i:i + chunk]), k)
-        idx[i:i + chunk] = a.numpy()
-        d2[i:i + chunk] = b.numpy()
-    return idx, d2
+_knn = cloudio.knn
 
 
 def _neighbour_counts(points, radius, most):
@@ -445,7 +432,7 @@ def run_trim(args, log):
     cloudio.write_pcd(os.path.join(args.out, 'points.pcd'), xyz[keep], inten[keep], src[keep])
     base = _base_view(args.base_view)
     viewdata.write(args.out, xyz[keep], inten[keep], src[keep], base['labels'],
-                   centre=base['centre'])
+                   centre=base['centre'], log=lambda m, p=None: log(m, 0.9))
     gone = xyz[~keep]
     if len(gone) > MAX_REMOVED_SHOWN:
         gone = gone[np.random.default_rng(0).choice(len(gone), MAX_REMOVED_SHOWN, False)]
