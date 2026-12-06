@@ -1,24 +1,16 @@
 <script lang="ts">
 	// Editing the map (a new merge, or a scan from the library): trim stray points, make walls,
-	// level it, undo, and save it as a scan.
-	import { account } from '#lib/account.svelte.ts';
+	// level it, undo, and save it as a scan (published from the Publish tab).
 	import Alert from '#lib/components/Alert.svelte';
 	import Progress from '#lib/components/Progress.svelte';
 	import { tip } from '#lib/keys.ts';
+	import { savedId } from '#lib/library.svelte.ts';
 	import { isMerge, session } from '#lib/session.svelte.ts';
 	import { tools } from '#lib/tools.svelte.ts';
 	import type { StageT, TrimInfoT } from '#lib/types/types.ts';
 	import { view } from '#lib/view.svelte.ts';
 
 	let { stage }: { stage: StageT } = $props();
-
-	// The Scans page's id for a saved folder: its path in the library folder, base64url
-	// (library.py's make_id). Saved scans are always right in it, under an ASCII name.
-	const scanId = (dir: string) =>
-		btoa(dir.split('/').pop() ?? '')
-			.replaceAll('+', '-')
-			.replaceAll('/', '_')
-			.replace(/=+$/, '');
 
 	let job = $derived(session.job);
 	let stages = $derived(job.stages ?? []);
@@ -46,7 +38,7 @@
 
 <section>
 	<div class="head">
-		<h2>Edit</h2>
+		<h2>Finish the map</h2>
 		{#if undoable}
 			<button class="undo" disabled={busy} onclick={() => session.undo()}>
 				↶ {undoable === 'walls' ? 'Undo walls' : 'Undo trim'}
@@ -187,11 +179,8 @@
 		{#if job.saved}
 			<p class="ok">Saved <span class="path">{job.saved.dir}</span></p>
 			<div class="buttons">
-				<a class="button" href="/local/{scanId(job.saved.dir)}">Open it</a>
+				<a class="button" href="/local/{savedId(job.saved.dir)}">Open it</a>
 				<button onclick={() => session.reveal('final')}>Open folder</button>
-				{#if account.owner}
-					<a class="button" href="/publish/{scanId(job.saved.dir)}">Publish…</a>
-				{/if}
 			</div>
 		{/if}
 	</div>

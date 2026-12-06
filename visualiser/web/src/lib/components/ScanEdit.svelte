@@ -1,7 +1,8 @@
 <script lang="ts">
-	// The owner's changes to a published scan, on the website or in the editor: who sees it, what
-	// it's called (and the scans it was merged from), its files (replace the full copy or the
-	// picture, delete the ones it can do without), and deleting it. Each change is saved to the
+	// The owner's changes to a published scan, on the website or in the editor. Its Edit tab
+	// (part 'edit'): what it's called (and the scans it was merged from), its files (replace the
+	// full copy, delete the ones it can do without) and its picture. Its Publish tab ('publish'):
+	// who sees it, where it came from, and deleting it. Each change is saved to the
 	// online library at once (the security rules let only the owner). Pictures are stored as WebP,
 	// which is several times smaller than PNG, so a long list of scans loads quickly.
 	import { goto } from '$app/navigation';
@@ -16,7 +17,15 @@
 	import type { CloudFileT, CloudScanT } from '#lib/types/types.ts';
 	import { view } from '#lib/view.svelte.ts';
 
-	let { scan, onchange }: { scan: CloudScanT; onchange: (s: CloudScanT) => void } = $props();
+	let {
+		scan,
+		part,
+		onchange
+	}: {
+		scan: CloudScanT;
+		part: 'edit' | 'publish';
+		onchange: (s: CloudScanT) => void;
+	} = $props();
 
 	type PartT = keyof CloudScanT['files'];
 
@@ -51,12 +60,12 @@
 	let busy = $state<string | null>(null); // what's being saved
 	let error = $state<string | null>(null);
 	let saved = $state(false);
-	let upload = $state<{ what: string; progress: number } | null>(null);
+	let upload = $state<{ part: 'raw' | 'thumb'; progress: number } | null>(null);
 	let uploadTask: { cancel(): boolean } | null = null;
 
 	// The scans on this computer, to find the one it was published from (the editor's only).
 	$effect(() => {
-		if (EDITOR && !library.loaded) library.refresh();
+		if (EDITOR && part === 'publish' && !library.loaded) library.refresh();
 	});
 
 	$effect.pre(() => {
@@ -146,7 +155,7 @@
 			contentDisposition: part === 'raw' ? disposition(scan.name, name) : undefined
 		});
 		uploadTask = task;
-		upload = { what: part === 'raw' ? 'the full copy' : 'the picture', progress: 0 };
+		upload = { part, progress: 0 };
 		try {
 			await new Promise<void>((resolve, reject) =>
 				task.on(
@@ -262,123 +271,145 @@
 	}
 </script>
 
-<section id="edit">
-	<h2>Edit</h2>
-	<Segmented
-		label="Who sees it"
-		options={[
-			{ value: 'public', label: 'Public', title: 'Listed for everyone' },
-			{ value: 'hidden', label: 'Hidden', title: 'Only you see it' }
-		]}
-		value={scan.public ? 'public' : 'hidden'}
-		onselect={(v) => setPublic(v === 'public')}
-	/>
-	{#if EDITOR && SITE && scan.public}
-		<p class="hint">
-			<a href="{SITE}/scans/{scan.id}" target="_blank" rel="noopener">Its page on the website ↗</a>
-		</p>
-	{/if}
-
-	<label class="field">
-		Name
-		<input type="text" maxlength="200" bind:value={form.name} />
-	</label>
-	<label class="field">
-		Cave
-		<input type="text" maxlength="200" placeholder="optional" bind:value={form.cave} />
-	</label>
-	<label class="field">
-		Notes
-		<textarea rows="3" maxlength="5000" placeholder="optional" bind:value={form.notes}></textarea>
-	</label>
-	{#if form.labels.length > 1}
-		<p class="sub">Merged from</p>
-		{#each form.labels as _, i (i)}
-			<input
-				type="text"
-				class="label"
-				maxlength="120"
-				aria-label="Name of scan {i + 1}"
-				bind:value={form.labels[i]}
-			/>
-		{/each}
-	{/if}
-	<div class="buttons">
-		<button class="primary" disabled={!dirty || busy !== null} onclick={save}>
-			{busy === 'details' ? 'Saving…' : 'Save changes'}
-		</button>
-		<button disabled={!dirty || busy !== null} onclick={reset}>Undo changes</button>
-		{#if saved && !dirty}<span class="ok">Saved</span>{/if}
-	</div>
-
-	<h3>Files</h3>
-	<ul class="files">
-		{#each FILES as f (f.part)}
-			{@const file = scan.files[f.part]}
-			{#if file}
-				<li>
-					<a href={file.url} target="_blank" rel="noopener">{f.label}</a>
-					<span class="size">{fmtSize(file.size)}</span>
-					{#if f.gone}
-						<button
-							class="del"
-							disabled={busy !== null}
-							aria-label="Delete {f.label}"
-							title={f.gone}
-							onclick={() => removeFile(f.part)}
-						>
-							{busy === `remove-${f.part}` ? 'Deleting…' : 'Delete'}
-						</button>
-					{/if}
-				</li>
-			{/if}
-		{/each}
-	</ul>
-	{#if upload}
-		<Progress progress={upload.progress} message="Uploading {upload.what}…" />
-		<div class="buttons"><button onclick={() => uploadTask?.cancel()}>Cancel</button></div>
-	{:else}
-		<div class="buttons">
-			<label class="button pick" class:disabled={busy !== null}>
-				{scan.files.raw ? 'Replace the full copy…' : 'Add the full copy…'}
+{#if part === 'edit'}
+	<section>
+		<h2>Details</h2>
+		<label class="field">
+			Name
+			<input type="text" maxlength="200" bind:value={form.name} />
+		</label>
+		<label class="field">
+			Cave
+			<input type="text" maxlength="200" placeholder="optional" bind:value={form.cave} />
+		</label>
+		<label class="field">
+			Notes
+			<textarea rows="3" maxlength="5000" placeholder="optional" bind:value={form.notes}></textarea>
+		</label>
+		{#if form.labels.length > 1}
+			<p class="sub">Merged from</p>
+			{#each form.labels as _, i (i)}
 				<input
-					type="file"
-					accept=".laz,.las,.pcd,.ply"
-					disabled={busy !== null}
-					onchange={replaceRaw}
+					type="text"
+					class="label"
+					maxlength="120"
+					aria-label="Name of scan {i + 1}"
+					bind:value={form.labels[i]}
 				/>
-			</label>
-		</div>
-		<p class="sub">Picture</p>
+			{/each}
+		{/if}
 		<div class="buttons">
-			<button
-				disabled={busy !== null || !view.header}
-				title="The 3D view as it is now, cropped to the list's shape"
-				onclick={pictureFromView}
-			>
-				{busy === 'thumb' ? 'Saving…' : 'Use this view'}
+			<button class="primary" disabled={!dirty || busy !== null} onclick={save}>
+				{busy === 'details' ? 'Saving…' : 'Save changes'}
 			</button>
-			<label class="button pick" class:disabled={busy !== null}>
-				Upload a picture…
-				<input type="file" accept="image/*" disabled={busy !== null} onchange={pictureFromFile} />
-			</label>
+			<button disabled={!dirty || busy !== null} onclick={reset}>Undo changes</button>
+			{#if saved && !dirty}<span class="ok">Saved</span>{/if}
 		</div>
-	{/if}
-	{#if source}
-		<p class="sub">From {source.name}, on this computer</p>
-		<div class="buttons">
-			<a class="button" href="/local/{source.id}">Open it</a>
-			<a class="button" href="/publish/{source.id}">Publish again…</a>
-		</div>
-	{/if}
+	</section>
 
-	{#if error}<Alert title="Not saved" text={error} small scroll />{/if}
+	<section>
+		<h2>Picture</h2>
+		{#if upload?.part === 'thumb'}
+			<Progress progress={upload.progress} message="Uploading the picture…" />
+			<div class="buttons"><button onclick={() => uploadTask?.cancel()}>Cancel</button></div>
+		{:else}
+			<div class="buttons">
+				<button
+					disabled={busy !== null || !view.header}
+					title="The 3D view as it is now, cropped to the list's shape"
+					onclick={pictureFromView}
+				>
+					{busy === 'thumb' ? 'Saving…' : 'Use this view'}
+				</button>
+				<label class="button pick" class:disabled={busy !== null}>
+					Upload a picture…
+					<input type="file" accept="image/*" disabled={busy !== null} onchange={pictureFromFile} />
+				</label>
+			</div>
+		{/if}
+	</section>
 
-	<h3>Delete</h3>
-	<button class="danger" disabled={busy !== null} onclick={remove}>
-		{busy === 'delete' ? 'Deleting…' : 'Delete from the online library'}
-	</button>
-</section>
+	<section>
+		<h2>Files</h2>
+		<ul class="files">
+			{#each FILES as f (f.part)}
+				{@const file = scan.files[f.part]}
+				{#if file}
+					<li>
+						<a href={file.url} target="_blank" rel="noopener">{f.label}</a>
+						<span class="size">{fmtSize(file.size)}</span>
+						{#if f.gone}
+							<button
+								class="del"
+								disabled={busy !== null}
+								aria-label="Delete {f.label}"
+								title={f.gone}
+								onclick={() => removeFile(f.part)}
+							>
+								{busy === `remove-${f.part}` ? 'Deleting…' : 'Delete'}
+							</button>
+						{/if}
+					</li>
+				{/if}
+			{/each}
+		</ul>
+		{#if upload?.part === 'raw'}
+			<Progress progress={upload.progress} message="Uploading the full copy…" />
+			<div class="buttons"><button onclick={() => uploadTask?.cancel()}>Cancel</button></div>
+		{:else}
+			<div class="buttons">
+				<label class="button pick" class:disabled={busy !== null}>
+					{scan.files.raw ? 'Replace the full copy…' : 'Add the full copy…'}
+					<input
+						type="file"
+						accept=".laz,.las,.pcd,.ply"
+						disabled={busy !== null}
+						onchange={replaceRaw}
+					/>
+				</label>
+			</div>
+		{/if}
+		{#if error}<Alert title="Not saved" text={error} small scroll />{/if}
+	</section>
+{:else}
+	<section>
+		<h2>Who sees it</h2>
+		<Segmented
+			label="Who sees it"
+			options={[
+				{ value: 'public', label: 'Public', title: 'Listed for everyone' },
+				{ value: 'hidden', label: 'Hidden', title: 'Only you see it' }
+			]}
+			value={scan.public ? 'public' : 'hidden'}
+			onselect={(v) => setPublic(v === 'public')}
+		/>
+		{#if EDITOR && SITE && scan.public}
+			<p class="hint">
+				<a href="{SITE}/scans/{scan.id}" target="_blank" rel="noopener">
+					Its page on the website ↗
+				</a>
+			</p>
+		{/if}
+		{#if source}
+			<p class="sub">Published from {source.name}, on this computer</p>
+			<div class="buttons">
+				<a class="button" href="/local/{source.id}">Open it</a>
+				<a class="button" href="/publish/{source.id}">Publish again…</a>
+			</div>
+		{/if}
+		{#if error}<Alert title="Not saved" text={error} small scroll />{/if}
+	</section>
+
+	<section>
+		<h2>Delete</h2>
+		<p class="hint gap">
+			Takes it and its files out of the online library. Copies on computers aren't touched.
+		</p>
+		<button class="danger" disabled={busy !== null} onclick={remove}>
+			{busy === 'delete' ? 'Deleting…' : 'Delete from the online library'}
+		</button>
+	</section>
+{/if}
 
 <style lang="scss">
 	@use 'variables' as *;
@@ -472,5 +503,9 @@
 	.danger {
 		border-color: $error;
 		color: $error;
+	}
+
+	.gap {
+		margin: 0 0 10px;
 	}
 </style>

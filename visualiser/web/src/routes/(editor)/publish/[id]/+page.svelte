@@ -2,9 +2,10 @@
 	// Publish a scan on this computer to the online library (the owner, signed in). Its two copies
 	// are made here first: every point as LAZ (for downloading), and a thinned copy for the viewer,
 	// shown in 3D so it can be checked. Then the owner names it, says who sees it, and publishes;
-	// nothing is listed online until every file is up.
+	// nothing is listed online until every file is up. It's the scan's Publish tab: View and Edit
+	// go back to its page (an edit in hand carries on there).
 	import { page } from '$app/state';
-	import { untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import { apiJson, message, tokenUrl } from '#lib/api.ts';
 	import { cloud, fetchFile, pointsText } from '#lib/cloud.svelte.ts';
@@ -16,7 +17,10 @@
 	import Viewport from '#lib/components/Viewport.svelte';
 	import { fmtSize } from '#lib/files.ts';
 	import { configured, NOT_SET_UP } from '#lib/firebase.ts';
+	import { savedId } from '#lib/library.svelte.ts';
 	import { publisher, type FormT } from '#lib/publish.svelte.ts';
+	import { session } from '#lib/session.svelte.ts';
+	import { openedTab, type TabT } from '#lib/tabs.ts';
 	import { tools } from '#lib/tools.svelte.ts';
 	import type { AlertT, CloudScanT, ScanDetailT } from '#lib/types/types.ts';
 	import { view } from '#lib/view.svelte.ts';
@@ -47,11 +51,25 @@
 	let preparing = $derived(publisher.scanId === id && publisher.stage === 'preparing');
 	let uploading = $derived(publisher.stage === 'uploading');
 	let done = $derived(publisher.scanId === id && publisher.stage === 'done');
+	let tabs = $derived<TabT[]>([
+		{ id: 'view', label: 'View', href: `/local/${id}` },
+		{ id: 'edit', label: 'Edit', href: `/local/${id}#tab=edit`, disabled: !account.editing },
+		{ id: 'publish', label: 'Publish' }
+	]);
+	// This scan's edit, if one is in hand: saved as a new scan (which is what to publish), or not.
+	let edit = $derived.by(() => {
+		if (session.source?.id !== id) return null;
+		const s = session.job.saved;
+		if (s) return { saved: savedId(s.dir), name: s.dir.split('/').pop() ?? '' };
+		return session.changed ? { saved: null, name: '' } : null;
+	});
 	let canPublish = $derived(
 		account.owner && Boolean(m) && form.name.trim() !== '' && !uploading && !preparing
 	);
 
 	$effect(() => account.start());
+
+	onMount(() => openedTab('publish', 'publish'));
 
 	$effect(() => {
 		if (configured && account.ready && (!cloud.loaded || cloud.asOwner !== account.owner))
@@ -186,11 +204,27 @@
 	</div>
 </Viewport>
 
-<Panel bind:hidden={panelHidden} bind:width={panelWidth}>
+<Panel bind:hidden={panelHidden} bind:width={panelWidth} {tabs} tab="publish">
 	<section class="first">
-		<a class="back" href={detail ? `/local/${detail.id}` : '/'}>‹ {detail?.name ?? 'Back'}</a>
-		<h1>Publish online</h1>
+		<h1 title={detail?.folder}>{detail?.name ?? 'Scan'}</h1>
+		<p class="hint">To the online library: its copies are made here, then uploaded.</p>
 	</section>
+
+	{#if edit}
+		<section>
+			{#if edit.saved}
+				<p class="note">
+					Your edit of it was saved as <a href="/publish/{edit.saved}">{edit.name}</a>: publish that
+					one to put the edit online. This publishes the scan as it was.
+				</p>
+			{:else}
+				<p class="note warn">
+					Your edits aren't saved, so this publishes the scan as it was. To publish them, save them
+					as a new scan (<a href="/local/{id}#tab=edit">Edit</a>) and publish that.
+				</p>
+			{/if}
+		</section>
+	{/if}
 
 	{#if error}
 		<Alert title={error.title} text={error.text} />
@@ -381,14 +415,8 @@
 		}
 	}
 
-	.back {
-		color: $muted;
-		text-decoration: none;
-		font-size: 13px;
-
-		&:hover {
-			color: $text;
-		}
+	.warn {
+		color: $warn;
 	}
 
 	.field {

@@ -1,10 +1,11 @@
 # The website: the public scan library
 
 The website lists the published scans and opens each in the 3D viewer, with every way of looking
-at it (colours, plan and elevation, the height bar's cuts and slices, sections, measuring,
-markers), and downloads of the small copy and of every point, both LAZ. Visitors don't sign in.
-The owner can, with the avatar in the top right corner, to see the hidden scans and change or
-delete published ones there; anyone else who signs in is signed straight out and sent to
+at it (colours by height or intensity, plan and elevation, the height bar's cuts and slices,
+sections, measuring, markers), and downloads of the small copy and of every point, both LAZ.
+Visitors don't sign in. The owner can, with the avatar in the top right corner, to see the
+hidden scans and change or delete published ones there (a scan's page then has View, Edit and
+Publish tabs); anyone else who signs in is signed straight out and sent to
 `/access`, which says signing in is only for editing and whom to email for access. Scans are
 published from the editor (`scripts/map_merge.sh`, see
 [MAP_MERGE.md](MAP_MERGE.md#publishing-and-managing-the-online-library)).

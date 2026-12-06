@@ -1,0 +1,30 @@
+// The map pages' panel tabs in admin mode (signed in to edit): View, Edit and Publish. The one
+// open is kept in the page's URL (#tab=…), so a reload or a link comes back to it. Visitors, and
+// anyone signed out, get only what View shows, without the tabs.
+import { readHash, writeHash } from '#lib/hash.ts';
+import { tools } from '#lib/tools.svelte.ts';
+
+export type TabIdT = 'view' | 'edit' | 'publish';
+export type TabT = {
+	id: TabIdT;
+	label: string;
+	href?: string; // a tab that's another page (the Publish page, and back from it)
+	disabled?: boolean;
+	title?: string;
+};
+
+export const NO_PUBLISHING = 'Publishing needs the online library set up: see docs/WEBSITE.md';
+
+// The tab the URL asks for, when the page has it; else its first.
+export function tabFromUrl(fallback: TabIdT, has: TabIdT[] = ['view', 'edit', 'publish']): TabIdT {
+	const t = readHash().get('tab') as TabIdT | null;
+	return t && has.includes(t) ? t : fallback;
+}
+
+// A tab opened (or the page with its first): kept in the URL; a tool taking clicks stops (its
+// buttons were in the tab left); and outside Edit, markers and levelling stay as they are.
+export function openedTab(tab: TabIdT, fallback: TabIdT) {
+	writeHash({ tab: tab === fallback ? null : tab });
+	tools.use('none');
+	tools.lock(tab !== 'edit');
+}

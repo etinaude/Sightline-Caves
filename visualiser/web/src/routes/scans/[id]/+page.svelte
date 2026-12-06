@@ -1,7 +1,8 @@
 <script lang="ts">
 	// A published scan in the 3D viewer: its thinned copy, every way of looking at it, and
-	// downloads of both copies (the thinned one, and every point). The owner, signed in, can also
-	// change it here (ScanEdit). Anyone can open a public scan; a hidden one only the owner.
+	// downloads of both copies (the thinned one, and every point). The owner, signed in, gets the
+	// View, Edit and Publish tabs, to change it here (ScanEdit); visitors see View's only. Anyone
+	// can open a public scan; a hidden one only the owner.
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
 	import { account } from '#lib/account.svelte.ts';
@@ -17,6 +18,7 @@
 	import Viewport from '#lib/components/Viewport.svelte';
 	import { fmtSize } from '#lib/files.ts';
 	import { configured, fbMessage, NOT_SET_UP } from '#lib/firebase.ts';
+	import { openedTab, tabFromUrl, type TabIdT, type TabT } from '#lib/tabs.ts';
 	import { tools } from '#lib/tools.svelte.ts';
 	import type { AlertT, CloudScanT } from '#lib/types/types.ts';
 	import { view } from '#lib/view.svelte.ts';
@@ -29,8 +31,19 @@
 	let got = $state(0); // bytes of the view downloaded so far
 	let loading = $state(false);
 	let opening = 0; // which open() is current: another scan may be opened before one finishes
+	let tab = $state<TabIdT>(tabFromUrl('view'));
 
 	let id = $derived(page.params.id ?? '');
+	let tabs = $derived<TabT[]>(
+		account.owner
+			? [
+					{ id: 'view', label: 'View' },
+					{ id: 'edit', label: 'Edit' },
+					{ id: 'publish', label: 'Publish' }
+				]
+			: []
+	);
+	let shownTab = $derived(tabs.length ? tab : 'view');
 	let toGet = $derived(scan ? scan.files.view.size + (scan.files.mesh?.size ?? 0) : 0);
 	// The small copy, and every point when it's there, labelled by their format.
 	let downloads = $derived.by(() => {
@@ -45,6 +58,11 @@
 	});
 
 	$effect(() => account.start());
+
+	$effect(() => {
+		const t = shownTab;
+		untrack(() => openedTab(t, 'view'));
+	});
 
 	// Opened once sign-in is known: a hidden scan is there only for the owner.
 	$effect(() => {
@@ -133,7 +151,7 @@
 	</div>
 </Viewport>
 
-<Panel bind:hidden={panelHidden} bind:width={panelWidth}>
+<Panel bind:hidden={panelHidden} bind:width={panelWidth} {tabs} bind:tab>
 	<section class="first">
 		<div class="title">
 			<h1>{scan?.name ?? 'Scan'}</h1>
@@ -165,7 +183,7 @@
 		</section>
 	{/if}
 
-	{#if scan}
+	{#if scan && shownTab === 'view'}
 		<section>
 			<h2>Download</h2>
 			<div class="downloads">
@@ -179,22 +197,30 @@
 		</section>
 	{/if}
 
-	{#if view.header && scan}
-		<ViewControls header={view.header} />
-		<Tools />
-		{#if tools.markers.length}<Markers editable={false} />{/if}
+	{#if shownTab === 'view'}
+		{#if view.header && scan}
+			<ViewControls header={view.header} />
+			<Tools />
+			{#if tools.markers.length}<Markers editable={false} />{/if}
+		{/if}
+		{#if scan}
+			<ScanAbout
+				merge={scan.merge}
+				points={scan.points}
+				trims={scan.trims}
+				walls={scan.walls}
+				levelled={scan.levelled}
+			/>
+		{/if}
 	{/if}
 
-	{#if scan}
-		<ScanAbout
-			merge={scan.merge}
-			points={scan.points}
-			trims={scan.trims}
-			walls={scan.walls}
-			levelled={scan.levelled}
-		/>
-		{#if account.owner}
-			<ScanEdit {scan} onchange={changed} />
+	{#if scan && account.owner}
+		<!-- Kept while another tab is open, so details being typed aren't lost. -->
+		<div hidden={shownTab !== 'edit'}>
+			<ScanEdit {scan} part="edit" onchange={changed} />
+		</div>
+		{#if shownTab === 'publish'}
+			<ScanEdit {scan} part="publish" onchange={changed} />
 		{/if}
 	{/if}
 </Panel>

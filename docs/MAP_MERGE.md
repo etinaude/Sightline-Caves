@@ -56,11 +56,12 @@ because a FAST-LIO map repeats every surface many times. Use 0 to keep every poi
   without perspective and with a scale bar. The axes in the corner turn the view to look along
   an axis when clicked.
 - **Colour by:** height, scan (which file each point came from, to see where they join),
-  intensity, or **Fit**: where the merged scans disagree (below).
+  intensity, or **Fit**: where the merged scans disagree (below). The website offers height and
+  intensity only: scan and fit are about how a merge went, so they're the editor's.
 - **Measure** (M): click points along a line; Enter finishes, Backspace takes back a point. Each
   measurement shows its length, and once the map is levelled its level and vertical parts.
 - **Point info** (I): the coordinates, height, scan, intensity and fit of the point under the
-  cursor. Click the coordinates to copy them.
+  cursor (the website leaves out scan and fit). Click the coordinates to copy them.
 - **The height bar**, down the right of the view like a 3D-printing slicer's layer slider: the
   map from its lowest point to its highest, in the height colours. Hovering shows the height
   there. Drag the top handle down to hide what's above it (the ceiling, for a plan) and the bottom
@@ -93,9 +94,17 @@ about 5 s per million points, as part of the merge and after each trim.
 
 ## Finishing: trim, walls, save
 
-After a merge, or after viewing a single file, the **Edit** section works on the map in steps. So
-does opening a scan from the Scans page while signed in (below). **Undo**, beside the heading,
-takes back the latest step, and nothing is written until you save.
+After a merge, or after viewing a single file, the **Edit** tab's *Finish the map* works on the
+map in steps. So does a scan's Edit tab on the Scans page while signed in (below). **Undo**,
+beside the heading, takes back the latest step, and nothing is written until you save.
+
+**The tabs:** signed in, the panel of a map page has three tabs. **View** has every way of
+looking at the map (colours, tools, the read-only markers, what's known about the scan and its
+files); **Edit** the steps here and the markers to add, rename and delete; **Publish** opens
+the Publish page (below). On the New scan page Edit comes first, View opens once there's a map,
+and Publish once it's saved. The tab open is kept in the address (`#tab=edit`). Outside Edit,
+markers and levelling can't be changed, and a tool taking clicks stops when another tab opens.
+Signed out, and on the website for visitors, there are no tabs: only what View shows.
 
 **Trim outliers** removes stray points. The removed points stay in view in red until you save,
 so you can check them. A tick box hides them. There are three strengths:
@@ -206,9 +215,11 @@ Opening a scan shows it in the same 3D viewer with every way of looking at it: c
 sections, measuring, plan and elevation, and its saved markers. The panel lists its merge's fit
 table, trims and walls, and its files to download. Links to a scan keep working across restarts.
 
-**Editing:** signed in as the owner (the avatar, top right), a scan opens for editing: the same
-**Edit** section as after a merge (trim, walls, level, undo) and markers to add, rename and
-delete. **Save as a new scan** writes the result into the library folder under a new name (the
+**Editing:** signed in as the owner (the avatar, top right), a scan has the tabs above; its
+**Edit** tab has the same steps as after a merge (trim, walls, level, undo) and markers to add,
+rename and delete. The edit starts the first time Edit is opened and carries on while you look
+in View, go to the Publish page, or back to the list (View then says the view shows unsaved
+edits). **Save as a new scan** writes the result into the library folder under a new name (the
 scan's own, with `_2`, `_3`…, suggested), with the earlier trims carried into its report. **The
 scan itself is never changed.** Signed out, scans are view-only, and the server never writes in
 a scan's folder (so a read-only folder or USB drive works). Without an online library
@@ -233,8 +244,10 @@ shows the owner's picture, ringed, with *Editing* beside it. Publishing happens 
 editor; a published scan can be changed here or on the website. The Scans page then also lists
 the hidden scans, flagged, with a Public tick on each.
 
-**Publishing:** **Publish…** on a scan under *On this computer* (or on its page, or after *Save
-final scan*) opens the Publish page. It makes two copies of the scan, in
+**Publishing:** **Publish…** on a scan under *On this computer*, or its page's **Publish** tab,
+opens the Publish page (after saving a new scan, its Publish tab). The page keeps the tabs:
+View and Edit go back to the scan. With an edit of the scan in hand, it says whether that edit
+is saved (as a new scan, which is the one to publish) or not. It makes two copies of the scan, in
 `~/.cache/cave-mapping/publish` (the scan folder isn't touched):
 
 | Copy | What | Format |
@@ -251,12 +264,11 @@ first and the scan is listed only once they are all there; a failed or cancelled
 on where it stopped. Publishing a scan again replaces its online files (or, ticked, publishes a
 separate copy).
 
-**Managing a published scan:** signed in, its page (here or on the website) has, below the
-viewer's tools, an **Edit** section:
+**Managing a published scan:** signed in, its page (here or on the website) has the tabs. View
+is what visitors see. **Edit** has:
 
-- **Public** or **Hidden**, and a link to its page on the website (when `VITE_SITE_URL` is set in
-  `web/.env`).
-- The name, cave, notes and the names of the scans it was merged from: **Save changes**.
+- The name, cave, notes and the names of the scans it was merged from: **Save changes** (what's
+  typed stays while you look at another tab).
 - **Files**, each with its size and a link. *Every point*, *Walls* and the *Picture* can be
   deleted (to save space, or to drop walls that came out badly); the small copy and the viewer's
   points always stay. **Replace the full copy…** (or **Add the full copy…**) uploads another LAZ,
@@ -264,6 +276,11 @@ viewer's tools, an **Edit** section:
 - **Picture:** **Use this view** takes the 3D view as it is now (cropped to the list's 16:10
   cards), and **Upload a picture…** takes any image file. Pictures are stored as WebP, at most
   640 × 400, so a long list loads quickly (publishing turns the picture from above into WebP too).
+
+**Publish** has:
+
+- **Who sees it**: **Public** or **Hidden**, and a link to its page on the website (when
+  `VITE_SITE_URL` is set in `web/.env`).
 - In the editor, the local scan it came from, when it's on this computer: *Open it*, *Publish
   again…*.
 - **Delete from the online library**: the scan and all its files (copies on computers stay).
@@ -325,9 +342,9 @@ bun run format       # Prettier
 |---|---|
 | `src/routes/+page.svelte` | The Scans page: the online library, and in the editor the scans on this computer |
 | `src/routes/scans/[id]/` | A published scan: viewer, downloads, and in the editor the owner's changes |
-| `src/routes/(editor)/` | The editor's own pages (the website answers *No such page* there): `merge/` (New scan), `local/[id]/` (a scan on this computer; editable signed in), `publish/[id]/` |
+| `src/routes/(editor)/` | The editor's own pages (the website answers *No such page* there): `merge/` (New scan), `local/[id]/` (a scan on this computer; editable signed in), `publish/[id]/` (its Publish tab) |
 | `src/routes/access/` | Where someone who signed in but can't edit is sent: how to ask for access |
-| `src/lib/components/` | Their parts: `Panel` and `Viewport` (the map pages), `HeightBar`, view controls, `Tools` (measure, cross-section), markers, file list, `Finish` (the Edit section), `ScanCard`, `ScanAbout`, `ScanEdit`, `Account` (the avatar) |
+| `src/lib/components/` | Their parts: `Panel` (with the View / Edit / Publish tabs, `lib/tabs.ts`) and `Viewport` (the map pages), `HeightBar`, view controls, `Tools` (measure, cross-section), markers, file list, `Finish` (the Edit tab's steps), `ScanCard`, `ScanAbout`, `ScanEdit` (a published scan's Edit and Publish tabs), `Account` (the avatar) |
 | `src/lib/mode.ts` | Which app this build is (editor or website), and whether it uses the emulators |
 | `src/lib/session.svelte.ts` | The New scan page's files, its jobs on the server (or a library scan's, when editing one), and their state |
 | `src/lib/view.svelte.ts` | How the map is shown: colours, projection, levelling, cuts, the camera in the URL |

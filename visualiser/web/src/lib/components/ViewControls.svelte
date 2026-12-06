@@ -1,11 +1,12 @@
 <script lang="ts">
 	// How the map is drawn: 3D, plan or elevation; points or walls; colours and their legend
-	// (the height bar is height's); depth shading, point info, and flying through.
+	// (the height bar is height's); depth shading, point info, and flying through. The website
+	// colours by height or intensity only (MODES).
 	import Segmented from '#lib/components/Segmented.svelte';
 	import { tip } from '#lib/keys.ts';
 	import type { ViewHeaderT } from '#lib/types/types.ts';
 	import { INTENSITY_CSS, NO_FIT_CSS, PALETTE, VIRIDIS_CSS } from '#lib/viewer/colours.ts';
-	import { view } from '#lib/view.svelte.ts';
+	import { MODES, view } from '#lib/view.svelte.ts';
 
 	let { header }: { header: ViewHeaderT } = $props();
 
@@ -16,6 +17,29 @@
 	});
 	let fit = $derived(header.fit ?? null);
 	const cm = (v: number | null) => (v === null ? '—' : `${v.toFixed(1)} cm`);
+	let colours = $derived(
+		[
+			{ value: 'height' as const, label: 'Height' },
+			{
+				value: 'scan' as const,
+				label: 'Scan',
+				disabled: header.labels.length < 2,
+				title: 'Needs two or more scans'
+			},
+			{
+				value: 'intensity' as const,
+				label: 'Intensity',
+				disabled: !header.intensity,
+				title: 'These files have no intensity'
+			},
+			{
+				value: 'fit' as const,
+				label: 'Fit',
+				disabled: !fit,
+				title: 'Where the scans disagree: needs a merge of two or more'
+			}
+		].filter((o) => MODES.includes(o.value))
+	);
 </script>
 
 <section>
@@ -47,27 +71,7 @@
 		label="Colour by"
 		value={view.mode}
 		onselect={(m) => view.setMode(m)}
-		options={[
-			{ value: 'height', label: 'Height' },
-			{
-				value: 'scan',
-				label: 'Scan',
-				disabled: header.labels.length < 2,
-				title: 'Needs two or more scans'
-			},
-			{
-				value: 'intensity',
-				label: 'Intensity',
-				disabled: !header.intensity,
-				title: 'These files have no intensity'
-			},
-			{
-				value: 'fit',
-				label: 'Fit',
-				disabled: !fit,
-				title: 'Where the scans disagree: needs a merge of two or more'
-			}
-		]}
+		options={colours}
 	/>
 	<!-- Height's legend is the height bar, on the right of the view. -->
 	{#if view.mode !== 'height'}
