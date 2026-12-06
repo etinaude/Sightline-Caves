@@ -126,6 +126,13 @@ class View {
 		this.header = header;
 	}
 
+	// New names for the scans a map was merged from: only the legend and readout use them.
+	relabel(labels: string[]) {
+		if (!this.header) return;
+		this.#lastLabels = labels.join('\n');
+		this.header = { ...this.header, labels };
+	}
+
 	setRemoved(buf: ArrayBuffer | null) {
 		this.viewer?.setRemoved(buf);
 	}

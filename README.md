@@ -63,7 +63,9 @@ enough, writes `~/cave_maps/merged_<time>/merged.pcd`, and opens a 3D explorer: 
 through, plan and elevation views, measuring, cuts and cross-sections, markers, levelling, and
 colouring by where the scans disagree. Its Finish tools then trim stray points, build walls (a
 surface mesh), and save the result as a final scan in `~/cave_maps/<name>/`. The Scans page
-lists everything in `~/cave_maps` and opens any of it, view-only. The interface is a Svelte app
+lists everything in `~/cave_maps` and opens any of it, view-only, and the owner can publish
+scans to the online library at https://cave-mapping.web.app (Firebase), where anyone can view
+them and download a small copy or every point. The interface is a Svelte app
 built with [Bun](https://bun.sh) on first use. See [docs/MAP_MERGE.md](docs/MAP_MERGE.md).
 
 ## Test

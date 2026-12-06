@@ -68,3 +68,11 @@ export function defaultName() {
 		`${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
 	);
 }
+
+// The name a download is saved under: the scan's name, ASCII for old browsers, exact for others.
+export function disposition(name: string, file: string) {
+	const ext = file.slice(file.indexOf('.'));
+	const full = `${name}${ext}`;
+	const ascii = full.replace(/[^A-Za-z0-9 ._()-]/g, '_');
+	return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(full)}`;
+}

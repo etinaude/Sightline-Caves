@@ -179,3 +179,56 @@ export type ScanDetailT = ScanT & {
 	level: { up: [number, number, number]; from: 'points' | 'saved' } | null;
 	build: BuildT | null;
 };
+
+// ------------------------------------------------------------ the online library (Firebase)
+
+// What publish.py prepare writes, as the local server describes it (manifest.json).
+export type PublishFileT = {
+	name: string;
+	size: number;
+	contentType: string;
+	points?: number;
+};
+
+export type PublishPartT = 'raw' | 'small' | 'view' | 'mesh' | 'thumb';
+
+export type ManifestT = {
+	format: 1;
+	percent: number;
+	points: number;
+	smallPoints: number;
+	view: ViewHeaderT;
+	mesh: MeshHeaderT | null;
+	files: Record<Exclude<PublishPartT, 'mesh'>, PublishFileT> & { mesh: PublishFileT | null };
+};
+
+export type PublishBuildT = BuildT & { manifest?: ManifestT };
+
+// One uploaded file: where it is in Storage, and the link anyone can fetch it from.
+export type CloudFileT = PublishFileT & { path: string; url: string };
+
+// A published scan: the Firestore document scans/{id} (the rules check its shape).
+export type CloudScanT = {
+	id: string;
+	name: string;
+	cave: string | null;
+	notes: string | null;
+	labels: string[];
+	public: boolean;
+	savedAt: string | null;
+	createdAt: Date | null;
+	updatedAt: Date | null;
+	points: number;
+	smallPoints: number;
+	percent: number;
+	levelled: boolean;
+	walls: WallsInfoT | null;
+	trims: number;
+	markers: SavedMarkerT[];
+	merge: ReportT | null;
+	view: ViewHeaderT;
+	mesh: MeshHeaderT | null;
+	source: { folder: string; kind: ScanKindT; key: string | null } | null;
+	files: Record<Exclude<PublishPartT, 'mesh'>, CloudFileT> & { mesh: CloudFileT | null };
+	format: 1;
+};

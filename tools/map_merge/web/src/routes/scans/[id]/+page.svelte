@@ -1,110 +1,111 @@
 <script lang="ts">
-	// One saved scan in the 3D viewer, view-only: every way of looking at it (colours, cuts,
-	// measuring, plans, images), and nothing that changes it. The first time, its view files are
-	// made on the server (kept in a cache outside the library folder).
-	import { goto } from '$app/navigation';
+	// A published scan in the 3D viewer: its thinned copy, every way of looking at it, and
+	// downloads of both copies (the thinned one, and every point as LAZ). The owner can also change
+	// it here (ScanEdit). Anyone can open a public scan; a hidden one only the owner.
 	import { page } from '$app/state';
-	import { api, apiBuffer, apiJson, message, tokenUrl } from '#lib/api.ts';
+	import { untrack } from 'svelte';
+	import { account } from '#lib/account.svelte.ts';
+	import { cloud, fetchFile, pointsText } from '#lib/cloud.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
 	import Cuts from '#lib/components/Cuts.svelte';
-	import FitTable from '#lib/components/FitTable.svelte';
 	import Markers from '#lib/components/Markers.svelte';
 	import Measure from '#lib/components/Measure.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import Progress from '#lib/components/Progress.svelte';
+	import ScanAbout from '#lib/components/ScanAbout.svelte';
+	import ScanEdit from '#lib/components/ScanEdit.svelte';
 	import ViewControls from '#lib/components/ViewControls.svelte';
 	import Viewport from '#lib/components/Viewport.svelte';
 	import { fmtSize } from '#lib/files.ts';
-	import { KIND_LABEL, when } from '#lib/library.svelte.ts';
+	import { configured, fbMessage, NOT_SET_UP } from '#lib/firebase.ts';
 	import { tools } from '#lib/tools.svelte.ts';
-	import type { AlertT, BuildT, MeshHeaderT, ScanDetailT, ViewHeaderT } from '#lib/types/types.ts';
+	import type { AlertT, CloudScanT } from '#lib/types/types.ts';
 	import { view } from '#lib/view.svelte.ts';
-
-	const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 	let panelHidden = $state(false);
 	let panelWidth = $state(0);
-	let detail = $state.raw<ScanDetailT | null>(null);
-	let build = $state.raw<BuildT | null>(null);
+	let scan = $state.raw<CloudScanT | null>(null);
 	let error = $state.raw<AlertT | null>(null);
+	let missing = $state(false);
+	let got = $state(0); // bytes of the view downloaded so far
+	let loading = $state(false);
 	let opening = 0; // which open() is current: another scan may be opened before one finishes
 
 	let id = $derived(page.params.id ?? '');
-	let preparing = $derived(build?.state === 'queued' || build?.state === 'running');
-	let report = $derived(detail?.report ?? null);
-	let merge = $derived(detail?.kind === 'final' ? (report?.merge ?? null) : report);
-	let removed = $derived((report?.trims ?? []).reduce((n, t) => n + (t.removed ?? 0), 0));
+	let toGet = $derived(scan ? scan.files.view.size + (scan.files.mesh?.size ?? 0) : 0);
 
+	$effect(() => account.start());
+
+	// Opened once sign-in is known: a hidden scan is there only for the owner.
 	$effect(() => {
-		open(id);
+		if (!configured) {
+			error = { title: "Can't open this scan", text: NOT_SET_UP };
+			return;
+		}
+		const [scanId, owner] = [id, account.owner];
+		if (account.ready) untrack(() => open(scanId, owner)); // what open() reads mustn't rerun this
 	});
 
-	async function open(scanId: string) {
+	async function open(scanId: string, owner: boolean) {
 		const mine = ++opening;
 		const current = () => mine === opening;
-		detail = build = error = null;
+		if (scan?.id !== scanId) scan = null;
+		error = null;
+		missing = false;
 		try {
-			const d = await apiJson<ScanDetailT>(`library/${scanId}`);
+			const s = await cloud.get(scanId);
 			if (!current()) return;
-			detail = d;
-			const scope = `scan:${scanId}`;
-			view.setScope(scope, d.level);
+			if (!s) {
+				missing = true;
+				return;
+			}
+			const same = scan?.id === s.id && view.header;
+			scan = s;
+			if (same) return; // signed in or out while looking at it: nothing to load again
+			const scope = `cloud:${scanId}`;
+			view.setScope(scope, s.levelled ? { up: [0, 0, 1], from: 'saved' } : null);
 			tools.setScope(
 				scope,
 				false,
-				d.markers_list.map((m, i) => ({ id: i + 1, name: m.name, note: m.note ?? '', p: m.p }))
+				s.markers.map((m, i) => ({ id: i + 1, name: m.name, note: m.note ?? '', p: m.p }))
 			);
-			if (!d.viewable) return;
-			if (!d.ready) {
-				build = await apiJson<BuildT>(`library/${scanId}/prepare`, { method: 'POST' });
-				while (current() && (build.state === 'queued' || build.state === 'running')) {
-					await sleep(400);
-					if (current()) build = await apiJson<BuildT>(`library/${scanId}/build`);
-				}
-				if (!current()) return;
-				if (build.state !== 'done') {
-					error = { title: "Couldn't prepare this scan", text: build.error ?? '' };
-					return;
-				}
-			}
-			const header = await apiJson<ViewHeaderT>(`library/${scanId}/view.json`);
-			const points = await apiBuffer(`library/${scanId}/view.bin`);
+			loading = true;
+			got = 0;
+			const points = await fetchFile(s.files.view.url, true, (b) => current() && (got = b));
 			if (!current()) return;
-			view.show(header, points, false);
+			view.show({ ...s.view, labels: s.labels }, points, false);
 			view.setRemoved(null);
-			if (d.walls) {
-				const mesh = await apiJson<MeshHeaderT>(`library/${scanId}/mesh.json`);
-				const buf = await apiBuffer(`library/${scanId}/mesh.bin`);
+			if (s.mesh && s.files.mesh) {
+				const base = got;
+				const buf = await fetchFile(s.files.mesh.url, true, (b) => current() && (got = base + b));
 				if (!current()) return;
-				view.setMesh(mesh, buf);
+				view.setMesh(s.mesh, buf);
 				view.setShow('walls');
 			} else {
 				view.clearMesh();
 			}
 		} catch (err) {
-			if (current()) error = { title: "Couldn't open this scan", text: message(err) };
+			if (!current()) return;
+			if ((err as { code?: string }).code === 'permission-denied') missing = true;
+			else error = { title: "Couldn't open this scan", text: fbMessage(err) };
+		} finally {
+			if (current()) loading = false;
 		}
 	}
 
-	async function cancel() {
-		await api(`library/${id}/cancel`, { method: 'POST' }).catch(() => {});
-		goto('/scans');
-	}
-
-	async function reveal() {
-		try {
-			await api(`library/${id}/reveal`, { method: 'POST' });
-		} catch (err) {
-			error = { title: "Couldn't open the folder", text: message(err) };
-		}
+	// The owner changed it: show the change (labels name the scans in the legend).
+	function changed(s: CloudScanT) {
+		const labels = s.labels.join('\n') !== scan?.labels.join('\n');
+		scan = s;
+		if (labels && view.header) view.relabel(s.labels);
 	}
 </script>
 
-<svelte:head><title>{detail?.name ?? 'Scan'} · cave mapping</title></svelte:head>
+<svelte:head><title>{scan?.name ?? 'Scan'} · cave mapping</title></svelte:head>
 
 <Viewport
 	inset={panelWidth}
-	title={detail?.name ?? 'scan'}
+	title={scan?.name ?? 'scan'}
 	onerror={(title, text) => (error = { title, text })}
 	ontogglepanel={() => (panelHidden = !panelHidden)}
 >
@@ -114,10 +115,10 @@
 				? "This browser can't show 3D (WebGL)"
 				: error
 					? error.title
-					: preparing
-						? 'Preparing the view…'
-						: detail && !detail.viewable
-							? (detail.problem ?? 'Nothing to show')
+					: missing
+						? 'No such scan'
+						: loading
+							? 'Downloading the scan…'
 							: 'Opening…'}
 		</p>
 	</div>
@@ -125,89 +126,90 @@
 
 <Panel bind:hidden={panelHidden} bind:width={panelWidth}>
 	<section class="first">
-		<a class="back" href="/scans">‹ All scans</a>
+		<a class="back" href="/">‹ All scans</a>
 		<div class="title">
-			<h1>{detail?.name ?? 'Scan'}</h1>
-			<span class="badge" title="Nothing on this page changes the scan or its files">
-				View only
-			</span>
+			<h1>{scan?.name ?? 'Scan'}</h1>
+			{#if scan && !scan.public}
+				<span class="badge hidden" title="Only you can see it">Hidden</span>
+			{:else if scan && account.owner}
+				<span class="badge" title="Anyone can find and open it">Public</span>
+			{:else}
+				<span class="badge" title="Nothing on this page changes the scan">View only</span>
+			{/if}
 		</div>
-		{#if detail}
+		{#if scan}
 			<p class="hint">
-				{[KIND_LABEL[detail.kind], detail.cave, when(detail)].filter(Boolean).join(' · ')}
+				{[scan.cave, scan.savedAt?.replace('T', ' ').slice(0, 16)].filter(Boolean).join(' · ')}
 			</p>
-			{#if detail.notes}<p class="notes">{detail.notes}</p>{/if}
-			{#if detail.problem}<p class="problem">{detail.problem}</p>{/if}
+			{#if scan.notes}<p class="notes">{scan.notes}</p>{/if}
 		{/if}
 	</section>
 
-	{#if preparing && build}
-		<section>
-			<h2>Preparing the view</h2>
-			<Progress
-				progress={build.progress ?? 0}
-				message={build.state === 'queued'
-					? 'Waiting for another scan to finish…'
-					: (build.log ?? 'Starting…')}
-			/>
-			<p class="hint">Only the first time: it's kept for next time.</p>
-			<div class="buttons"><button onclick={cancel}>Cancel</button></div>
-		</section>
+	{#if missing}
+		<Alert
+			title="No such scan"
+			text="It may have been deleted, or hidden by its owner. If it's yours, sign in to see it."
+		/>
 	{/if}
 	{#if error}
 		<Alert title={error.title} text={error.text} />
 	{/if}
+	{#if loading && scan}
+		<section>
+			<h2>Downloading</h2>
+			<Progress
+				progress={toGet ? Math.min(1, got / toGet) : 0}
+				message={`${fmtSize(got)} of ${fmtSize(toGet)}`}
+			/>
+		</section>
+	{/if}
 
-	{#if view.header && detail}
-		<ViewControls header={view.header} title={detail.name} />
+	{#if scan}
+		<section>
+			<h2>Download</h2>
+			<div class="downloads">
+				<a class="button" href={scan.files.small.url} download>
+					<span>Small copy (PLY)</span>
+					<span class="size">{fmtSize(scan.files.small.size)}</span>
+				</a>
+				{#if scan.files.raw}
+					<a class="button" href={scan.files.raw.url} download>
+						<span>Every point ({scan.files.raw.name.split('.').pop()?.toUpperCase()})</span>
+						<span class="size">{fmtSize(scan.files.raw.size)}</span>
+					</a>
+				{/if}
+			</div>
+			<p class="hint">
+				{#if scan.smallPoints >= scan.points}
+					The scan is small, so both have all {pointsText(scan.points)}: the full copy is
+					compressed, the small one quicker to open.
+				{:else}
+					The small copy has {pointsText(scan.smallPoints)}, evenly spread: what's shown here.
+					{#if scan.files.raw}The full scan has {pointsText(scan.points)}.{/if}
+				{/if}
+				{#if scan.files.raw?.name.endsWith('.laz')}LAZ opens in CloudCompare, PDAL and QGIS.{/if}
+			</p>
+		</section>
+	{/if}
+
+	{#if view.header && scan}
+		<ViewControls header={view.header} title={scan.name} />
 		<Measure />
 		<Cuts />
 		{#if tools.markers.length}<Markers editable={false} />{/if}
 	{/if}
 
-	{#if detail}
-		<section>
-			<h2>About this scan</h2>
-			{#if merge?.files?.length}
-				<FitTable report={merge} />
-			{/if}
-			<ul class="facts">
-				{#if detail.points !== null}<li>{detail.points.toLocaleString()} points</li>{/if}
-				{#if report?.trims?.length}
-					<li>
-						Trimmed {report.trims.length === 1 ? 'once' : `${report.trims.length} times`}:
-						{removed.toLocaleString()} stray points removed
-					</li>
-				{/if}
-				{#if report?.walls}
-					<li>
-						Walls: {report.walls.triangles.toLocaleString()} triangles,
-						{Math.round(report.walls.spacing_m * 100)} cm detail
-					</li>
-				{/if}
-				<li>
-					{detail.levelled
-						? 'Saved level: heights are true heights'
-						: "Not levelled: heights are along the map's own z"}
-				</li>
-			</ul>
-		</section>
-
-		<section>
-			<h2>Files</h2>
-			<ul class="files">
-				{#each detail.files as f (f.name)}
-					<li>
-						<a href={tokenUrl(`library/${detail.id}/file/${encodeURIComponent(f.name)}`)} download>
-							{f.name}
-						</a>
-						<span>{fmtSize(f.size)}</span>
-					</li>
-				{/each}
-			</ul>
-			<p class="path">{detail.path}</p>
-			<div class="buttons"><button onclick={reveal}>Open folder</button></div>
-		</section>
+	{#if scan}
+		<ScanAbout
+			merge={scan.merge}
+			points={scan.points}
+			trims={scan.trims}
+			walls={scan.walls}
+			levelled={scan.levelled}
+		/>
+		{#if account.owner}
+			<ScanEdit {scan} onchange={changed} />
+		{/if}
 	{/if}
 </Panel>
 
@@ -268,6 +270,11 @@
 		border-radius: 10px;
 		border: 1px solid $accent;
 		color: $accent;
+
+		&.hidden {
+			border-color: $warn;
+			color: $warn;
+		}
 	}
 
 	.notes {
@@ -275,41 +282,19 @@
 		white-space: pre-wrap;
 	}
 
-	.problem {
-		color: $warn;
-		margin: 6px 0 0;
-	}
-
-	ul.facts {
-		margin: 8px 0 0;
-		padding-left: 18px;
-		font-size: 13px;
-		line-height: 1.6;
-	}
-
-	ul.files {
-		list-style: none;
-		padding: 0;
-		margin: 0 0 8px;
-
-		li {
-			display: flex;
-			justify-content: space-between;
-			gap: 8px;
-			padding: 2px 0;
-			font-size: 13px;
-		}
+	.downloads {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
 
 		a {
-			color: $accent;
-			overflow: hidden;
-			text-overflow: ellipsis;
-			white-space: nowrap;
+			display: flex;
+			justify-content: space-between;
+			gap: 10px;
 		}
 
-		span {
+		.size {
 			color: $muted;
-			flex: none;
 		}
 	}
 </style>

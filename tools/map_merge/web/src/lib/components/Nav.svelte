@@ -1,13 +1,13 @@
 <script lang="ts">
-	// The two pages: merging scans, and the scans saved before (view-only).
+	// The two parts: the scans (online, and on this computer), and merging new ones.
 	import { page } from '$app/state';
 
-	let scans = $derived(page.url.pathname.startsWith('/scans'));
+	let merge = $derived(page.url.pathname.startsWith('/merge'));
 </script>
 
 <nav aria-label="Pages">
-	<a href="/" class:on={!scans} aria-current={scans ? undefined : 'page'}>Merge</a>
-	<a href="/scans" class:on={scans} aria-current={scans ? 'page' : undefined}>Scans</a>
+	<a href="/" class:on={!merge} aria-current={merge ? undefined : 'page'}>Scans</a>
+	<a href="/merge" class:on={merge} aria-current={merge ? 'page' : undefined}>Merge</a>
 </nav>
 
 <style lang="scss">

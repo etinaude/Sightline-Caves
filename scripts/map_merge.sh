@@ -29,7 +29,9 @@ fi
 # Build the interface into web/build if it's missing or its sources changed since.
 build_web() {
   local web="$tool/web" bun want log
-  want=$(cd "$web" && find src package.json bun.lock vite.config.ts tsconfig.json -type f -print0 \
+  # (.env: the online library's Firebase config, kept out of git; see web/.env.example.)
+  want=$(cd "$web" && { find src package.json bun.lock vite.config.ts tsconfig.json -type f -print0
+                        find . -maxdepth 1 -name '.env*' -type f -print0; } \
          | sort -z | xargs -0 sha1sum | sha1sum | cut -d' ' -f1)
   if [ -f "$web/build/index.html" ] && [ "$(cat "$web/build/.sources" 2>/dev/null)" = "$want" ]; then
     return 0

@@ -1,8 +1,9 @@
 <script lang="ts">
-	// The side panel both map pages use: the page tabs, a button to hide it (H), and the page's
-	// sections.
+	// The side panel the map pages use: the page tabs, sign-in, a button to hide it (H), and the
+	// page's sections.
 	import type { Snippet } from 'svelte';
 	import Nav from '#lib/components/Nav.svelte';
+	import SignIn from '#lib/components/SignIn.svelte';
 	import { tip } from '#lib/keys.ts';
 
 	let {
@@ -15,6 +16,7 @@
 <aside class:hidden bind:clientWidth={width}>
 	<header>
 		<Nav />
+		<SignIn compact />
 		<button
 			class="icon"
 			title={tip('panel', 'Hide this panel')}

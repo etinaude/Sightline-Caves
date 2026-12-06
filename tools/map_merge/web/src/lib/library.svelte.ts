@@ -95,14 +95,15 @@ class Library {
 	// slowly otherwise (a scan saved from the Merge page then shows up).
 	watch() {
 		this.#watching = true;
-		const tick = async () => {
+		// The first look even in a background tab (opened there, the list would stay empty).
+		const tick = async (first = false) => {
 			if (!this.#watching) return;
-			if (!document.hidden) await this.refresh();
+			if (first || !document.hidden) await this.refresh();
 			if (!this.#watching) return;
 			const busy = this.scans.some((s) => s.building === 'queued' || s.building === 'running');
 			this.#timer = setTimeout(tick, busy ? 2000 : 10000);
 		};
-		tick();
+		tick(true);
 		return () => {
 			this.#watching = false;
 			clearTimeout(this.#timer);

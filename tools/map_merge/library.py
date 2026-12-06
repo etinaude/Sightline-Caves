@@ -4,7 +4,8 @@ view-only.
 Nothing here writes inside out_root. What the viewer needs (view.bin, mesh.bin, a thumbnail) is
 made by `viewdata.py build` into a cache folder outside it (~/.cache/cave-mapping/views), named by
 a hash of the files it was made from, so a changed file gets a new view and a read-only scan
-folder (a USB drive) works.
+folder (a USB drive) works. The copies made to publish a scan (publish.py) go beside it, in
+~/.cache/cave-mapping/publish.
 
 Each scan gets an opaque id from its path relative to out_root. The server resolves only ids from
 its own listing, and only paths whose realpath stays inside out_root: the browser never names a
@@ -93,6 +94,13 @@ class Scan:
             return None
         return hashlib.sha1('\0'.join(parts).encode()).hexdigest()[:24]
 
+    def name(self):
+        r = self.report or {}
+        name = os.path.basename(self.path)
+        if self.kind == 'cloud':
+            name = os.path.splitext(name)[0]
+        return str(r.get('name') or name)
+
     def labels(self):
         """The source scans' names, in the order of the cloud's `source` field."""
         r = self.report or {}
@@ -137,11 +145,8 @@ class Scan:
             if view.get('min') and view.get('max'):
                 extent = [round(b - a, 1) for a, b in zip(view['min'], view['max'])]
         labels = self.labels()
-        name = os.path.basename(self.path)
-        if self.kind == 'cloud':
-            name = os.path.splitext(name)[0]
         return {
-            'id': self.id, 'kind': self.kind, 'folder': self.rel, 'name': str(r.get('name') or name),
+            'id': self.id, 'kind': self.kind, 'folder': self.rel, 'name': self.name(),
             'cave': str(r.get('cave') or '').strip() or None,
             'notes': str(r.get('notes') or '').strip() or None,
             'saved': r.get('saved') or r.get('created'), 'modified': modified,
@@ -307,19 +312,25 @@ class Library:
 
     def prune(self, keep=()):
         """Remove the least recently opened view caches past CACHE_LIMIT."""
-        try:
-            entries = [e for e in os.scandir(self.cache) if e.is_dir()]
-        except OSError:
-            return
-        sized = []
-        for e in entries:
-            size = sum(f.stat().st_size for f in os.scandir(e.path) if f.is_file())
-            sized.append((e.stat().st_mtime, size, e))
-        total = sum(s for _, s, _ in sized)
-        for _, size, e in sorted(sized, key=lambda x: x[0]):
-            if total <= CACHE_LIMIT:
-                break
-            if e.name in keep or '.part' in e.name:
-                continue
-            shutil.rmtree(e.path, ignore_errors=True)
-            total -= size
+        prune(self.cache, CACHE_LIMIT, keep)
+
+
+def prune(cache, limit, keep=()):
+    """Remove the least recently used folders in cache (by their modified time) past limit
+    bytes, except those named in keep and builds in progress."""
+    try:
+        entries = [e for e in os.scandir(cache) if e.is_dir()]
+    except OSError:
+        return
+    sized = []
+    for e in entries:
+        size = sum(f.stat().st_size for f in os.scandir(e.path) if f.is_file())
+        sized.append((e.stat().st_mtime, size, e))
+    total = sum(s for _, s, _ in sized)
+    for _, size, e in sorted(sized, key=lambda x: x[0]):
+        if total <= limit:
+            break
+        if e.name in keep or '.part' in e.name:
+            continue
+        shutil.rmtree(e.path, ignore_errors=True)
+        total -= size

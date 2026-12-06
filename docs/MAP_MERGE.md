@@ -190,8 +190,8 @@ All tested on 2026-12-05:
 
 ## The Scans page
 
-**Scans** (at the top of the panel) lists everything in `~/cave_maps` (the `-o` folder, if given),
-grouped by cave, with a picture from above, the date, points, size and extent. It tells the
+**Scans**, the page the interface opens on, shows the [online library](#the-online-library) first,
+then **On this computer**: everything in `~/cave_maps` (the `-o` folder, if given), grouped by cave, with a picture from above, the date, points, size and extent. It tells the
 kinds apart by what's in each folder, not by name: final scans (from Save), merges
 (`merged.pcd`), sessions (`map.pcd`, from `slam.sh`), and loose cloud files in other folders.
 Final scans show by default when there are any; the buttons show the others. Search looks at
@@ -211,6 +211,77 @@ in `~/.cache/cave-mapping/views` (5 GB at most, least recently opened go first).
 seconds for a typical scan, at low priority and one at a time, waiting while a merge runs.
 Changing a scan's files makes them again.
 
+## The online library
+
+The published scans are online at https://cave-mapping.web.app, on Firebase: the same Svelte
+app, with the scans' files in Cloud Storage and their details in Firestore. Anyone can browse and
+view the public ones there; merging, trimming, saving and publishing still happen on the computer
+with the scans, through `map_merge.sh`.
+
+**Publishing** (the owner only, signed in with Google): **Publish…** on a scan under *On this
+computer* (or on its page, or after *Save final scan*) opens the Publish page. It makes two copies
+of the scan, in `~/.cache/cave-mapping/publish` (the scan folder isn't touched):
+
+| Copy | What | Format |
+|---|---|---|
+| Every point | All of the scan's points, for downloading (rarely) | LAZ (compressed LAS, about a third of the PCD's size; positions to 0.1 mm; exact intensity as an extra field; which source scan each point came from as `point_source_id`) |
+| Small copy | 1–10% of the points (3% by default, at least 150,000 and at most 2 million), evenly spread: one real point per few centimetres | What the viewer loads (`view.bin.gz`), and a PLY to download |
+
+The page shows the small copy in 3D, so the percentage can be chosen by eye, with the size of
+everything to upload. Then name it, set the cave, notes and the names of the scans it was merged
+from, choose **Public** or **Hidden** (public by default), and **Publish**. The files go up
+first and the scan is listed only once they are all there; a failed or cancelled upload carries
+on where it stopped. Publishing a scan again replaces its online files (or, ticked, publishes a
+separate copy).
+
+**On a published scan's page** everyone gets the 3D view with all its tools, the scan's notes,
+markers and fit table, and two downloads, each with its size: the **small copy** (PLY) and
+**every point** (LAZ, which CloudCompare, PDAL and QGIS open). The owner also gets an **Owner**
+section: Public/Hidden, the name, cave, notes and source-scan names, the files (and **Replace
+the full copy…** with another LAZ, LAS, PCD or PLY), the local scan it came from (*Publish
+again…*), and **Delete**. In the list the owner sees the hidden scans too, flagged, with a
+Public tick on each.
+
+Hidden scans aren't listed or opened for anyone else, but a download link someone already has
+keeps working until the scan is deleted.
+
+**Setting it up** (once):
+
+1. In the [Firebase console](https://console.firebase.google.com/project/cave-mapping): Storage
+   (it needs the Blaze plan; set a budget alert), Firestore (production mode, in the same
+   location as Storage) and Authentication with the Google provider.
+2. `tools/map_merge/web/.env`: the web app's config (Project settings → Your apps), as in
+   `web/.env.example`. `tools/map_merge/.env`: `OWNER_EMAIL=` the owner's Google address. Both
+   are kept out of git.
+3. `scripts/map_merge_firebase.sh deploy`: the security rules and the website.
+4. `scripts/map_merge_firebase.sh cors`: lets the website fetch the scans' files (needs `gcloud`
+   signed in as the owner).
+5. Restrict the API key to the site (Google Cloud console → APIs & Services → Credentials →
+   *Browser key*: websites `cave-mapping.web.app/*`, `cave-mapping.firebaseapp.com/*`,
+   `localhost/*`).
+
+`deploy` stops if Firestore has no database yet (deploying the rules would otherwise create one in
+the US, and its location can't be changed). Deploying from GitHub instead (Firebase's GitHub
+integration, `firebase init hosting:github`): run it in `tools/map_merge` (where `firebase.json`
+is), build with `cd web && bun install && bun run build`, and give the action the six
+`VITE_FIREBASE_*` values from `web/.env` as repository secrets, written into `web/.env` before
+the build. The rules still deploy from here.
+
+The interface must be opened at `http://localhost:…` (as `map_merge.sh` does) for Google sign-in:
+Firebase doesn't allow `127.0.0.1`. Without `web/.env` everything else works; the online library
+is just off.
+
+**Security.** The rules (templates in `tools/map_merge/firebase/`, the owner's address filled in
+when deploying) let anyone read public scans' details, and only the owner (by verified Google
+address) write anything or read hidden ones. Files are read through the download links in the
+details, so Storage itself is closed to everyone but the owner. The web config in the site's
+JavaScript isn't a secret (every Firebase site has one); the rules are what protect the data.
+
+**Trying it without the real project:** `scripts/map_merge_firebase.sh emulators` runs the
+Firebase emulators (a demo project that can't touch the real one) with an emulator build of the
+app, the website on http://localhost:5050; `map_merge.sh` serves the same build until it next
+rebuilds. `scripts/map_merge_firebase.sh test` checks the security rules.
+
 ## Limits and tips
 
 - **Overlap.** Give the sessions a few metres of passage in common, ideally 5 m or more: start a
@@ -223,8 +294,8 @@ Changing a scan's files makes them again.
   boulders, a pillar) helps.
 - **Speed.** Three 30 m passage pieces take about 15 s. Each file is fitted against the growing
   map, so many large files take minutes; the log shows progress.
-- **Only this computer** can open the interface: it listens on 127.0.0.1, and the page carries a
-  per-run token.
+- **Only this computer** can open the interface: it listens on 127.0.0.1 (opened as
+  `localhost`), and the page carries a per-run token.
 
 ## The interface
 
@@ -252,18 +323,26 @@ bun run format       # Prettier
 
 | Where | What |
 |---|---|
-| `src/routes/+page.svelte` | The Merge page: the side panel and the 3D view |
-| `src/routes/scans/` | The Scans page (`+page.svelte`) and one scan (`[id]/+page.svelte`) |
-| `src/lib/components/` | Their parts: `Panel` and `Viewport` (both map pages), view controls, measure, cuts, markers, file list, Finish |
+| `src/routes/+page.svelte` | The Scans page: the online library and the scans on this computer |
+| `src/routes/scans/[id]/` | A published scan: viewer, downloads, the owner's changes |
+| `src/routes/local/[id]/` | A scan on this computer, view-only |
+| `src/routes/publish/[id]/` | Publishing a scan on this computer |
+| `src/routes/merge/` | The Merge page: the side panel and the 3D view |
+| `src/lib/components/` | Their parts: `Panel` and `Viewport` (the map pages), view controls, measure, cuts, markers, file list, Finish, `ScanCard`, `ScanAbout`, `ScanEdit`, `SignIn` |
 | `src/lib/session.svelte.ts` | The Merge page's files, its jobs on the server, and their state |
 | `src/lib/view.svelte.ts` | How the map is shown: colours, projection, levelling, cuts, the camera in the URL |
 | `src/lib/tools.svelte.ts` | The tools that take clicks: measure, markers, level, cross-section |
-| `src/lib/library.svelte.ts` | The Scans list: search, filters, sort |
+| `src/lib/library.svelte.ts` | The scans on this computer: search, filters, sort |
+| `src/lib/cloud.svelte.ts` | The online library: listing, changing and deleting published scans |
+| `src/lib/publish.svelte.ts` | Publishing: making the copies, uploading them, writing the scan's details |
+| `src/lib/account.svelte.ts`, `firebase.ts` | Google sign-in and whether it's the owner; Firebase, loaded when first needed |
 | `src/lib/keys.ts` | The keyboard shortcuts (one table for the keys, the ? list and the tooltips) |
 | `src/lib/viewer/` | The three.js viewer: shaders, picking, plan/elevation, eye-dome lighting, axes, images |
 | `src/lib/api.ts` | Calls to `server.py` |
 
-On the server, `library.py` lists the scans and `viewdata.py build` makes their view files.
+On the server, `library.py` lists the scans, `viewdata.py build` makes their view files, and
+`publish.py prepare` makes the copies to publish. The Firebase setup (hosting, rules, emulators)
+is `tools/map_merge/firebase.json` and `tools/map_merge/firebase/`.
 
 ## Tests
 
@@ -274,5 +353,7 @@ scripts/test_map_merge.sh    # ~7 minutes
 `test_merge.py` covers merging; `test_finish.py` covers trimming, walls, saving (levelled, with
 markers), and the interface's finishing steps through its HTTP API; `test_web.py` covers how the
 built interface is served; `test_library.py` covers the Scans page's listing, its view files and
-thumbnails, the fit colouring, and that nothing writes in a read-only library folder. `bun run
-test` in `web/` runs the viewer's unit tests.
+thumbnails, the fit colouring, and that nothing writes in a read-only library folder;
+`test_publish.py` covers the copies made to publish (LAZ round trip, the small copy's size and
+spread) and their HTTP API. `bun run test` in `web/` runs the viewer's unit tests, and
+`scripts/map_merge_firebase.sh test` the security rules (on the emulators).

@@ -7,6 +7,10 @@ export function getToken(): string {
 	return token;
 }
 
+// Served by map_merge.sh (which puts its token in the page), rather than by the website: only
+// then are there scans on this computer, merging and publishing.
+export const isLocal = () => !['', '__TOKEN__'].includes(getToken());
+
 export const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 type OptionsT = { method?: string; json?: unknown };

@@ -1,0 +1,337 @@
+// The Firestore and Storage rules (tools/map_merge/firebase/*.rules), tested on the emulators.
+//
+// Run them with scripts/map_merge_firebase.sh test (or bun run test:rules): it renders the rules
+// for owner@example.test and starts the emulators around this file. Without the emulators these
+// tests are skipped.
+import {
+	assertFails,
+	assertSucceeds,
+	initializeTestEnvironment,
+	type RulesTestContext,
+	type RulesTestEnvironment
+} from '@firebase/rules-unit-testing';
+import {
+	afterAll,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	setDefaultTimeout,
+	test
+} from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { initializeApp, deleteApp } from 'firebase/app';
+import {
+	connectAuthEmulator,
+	getAuth,
+	GoogleAuthProvider,
+	signInWithCredential
+} from 'firebase/auth';
+import {
+	connectFirestoreEmulator,
+	doc,
+	getFirestore,
+	setDoc,
+	setLogLevel,
+	terminate
+} from 'firebase/firestore';
+
+const PROJECT = 'demo-cave-mapping';
+const BUCKET = `gs://${PROJECT}.appspot.com`; // the emulator's default bucket, as the app uses
+const OWNER = 'owner@example.test';
+const haveEmulators = Boolean(
+	process.env.FIREBASE_EMULATOR_HUB || process.env.FIRESTORE_EMULATOR_HOST
+);
+
+setDefaultTimeout(30_000);
+setLogLevel('error'); // not a warning for every write the rules refuse, as they should
+
+function rules(name: string): string {
+	const text = readFileSync(new URL(`../../firebase/.generated/${name}`, import.meta.url), 'utf8');
+	if (!text.includes(`'${OWNER}'`)) {
+		throw new Error(`${name} isn't rendered for ${OWNER}: run scripts/map_merge_firebase.sh test`);
+	}
+	return text;
+}
+
+// A scan document as the app writes it.
+function scan(over: Record<string, unknown> = {}): Record<string, unknown> {
+	return {
+		name: 'Bench test',
+		cave: 'Bench',
+		notes: null,
+		labels: ['session_a', 'session_b'],
+		public: true,
+		savedAt: '2026-12-06 10:12:33',
+		createdAt: new Date(),
+		updatedAt: new Date(),
+		points: 4_123_456,
+		smallPoints: 150_000,
+		percent: 3,
+		levelled: true,
+		walls: { triangles: 1000 },
+		trims: 2,
+		markers: [{ name: 'Sump', note: '', p: [1, 2, 3] }],
+		merge: { files: [{ label: 'session_a', index: 0, points_used: 10, fit: 0.01 }] },
+		view: { shown: 150_000, labels: ['session_a', 'session_b'] },
+		mesh: null,
+		source: { folder: '/x', kind: 'final', key: 'k' },
+		files: { raw: { path: 'scans/x/u/raw.laz', size: 1 } },
+		format: 1,
+		...over
+	};
+}
+
+function without(key: string): Record<string, unknown> {
+	const d = scan();
+	delete d[key];
+	return d;
+}
+
+describe.skipIf(!haveEmulators)('rules', () => {
+	let env: RulesTestEnvironment;
+	let owner: RulesTestContext;
+	let stranger: RulesTestContext; // signed in, but not the owner
+	let unverified: RulesTestContext; // the owner's email, not verified
+	let anon: RulesTestContext;
+
+	beforeAll(async () => {
+		env = await initializeTestEnvironment({
+			projectId: PROJECT,
+			firestore: { rules: rules('firestore.rules') },
+			storage: { rules: rules('storage.rules') }
+		});
+		owner = env.authenticatedContext('owner', { email: OWNER, email_verified: true });
+		stranger = env.authenticatedContext('stranger', {
+			email: 'someone@example.test',
+			email_verified: true
+		});
+		unverified = env.authenticatedContext('unverified', { email: OWNER, email_verified: false });
+		anon = env.unauthenticatedContext();
+	});
+
+	afterAll(async () => {
+		await env?.cleanup();
+	});
+
+	describe('Firestore scans', () => {
+		const db = (c: RulesTestContext) => c.firestore();
+
+		beforeEach(async () => {
+			await env.clearFirestore();
+			await env.withSecurityRulesDisabled(async (c) => {
+				await db(c)
+					.doc('scans/pub')
+					.set(scan({ name: 'Public one' }));
+				await db(c)
+					.doc('scans/hid')
+					.set(scan({ name: 'Hidden one', public: false }));
+			});
+		});
+
+		test('the owner creates, updates and deletes', async () => {
+			const ref = db(owner).doc('scans/new');
+			await assertSucceeds(ref.set(scan()));
+			await assertSucceeds(ref.update({ name: 'Renamed', public: false, updatedAt: new Date() }));
+			await assertSucceeds(ref.delete());
+			await assertSucceeds(db(owner).doc('scans/pub').update({ public: false, notes: 'Wet' }));
+		});
+
+		test('the owner creates a document with only the required fields', async () => {
+			await assertSucceeds(
+				db(owner).doc('scans/min').set({ name: 'x', public: true, files: {}, view: {}, format: 1 })
+			);
+		});
+
+		test('a signed-in non-owner writes nothing', async () => {
+			await assertFails(db(stranger).doc('scans/new').set(scan()));
+			await assertFails(db(stranger).doc('scans/pub').update({ name: 'Mine now' }));
+			await assertFails(db(stranger).doc('scans/pub').delete());
+		});
+
+		test("the owner's email without email_verified writes nothing", async () => {
+			await assertFails(db(unverified).doc('scans/new').set(scan()));
+			await assertFails(db(unverified).doc('scans/pub').delete());
+		});
+
+		test('anonymous writes nothing', async () => {
+			await assertFails(db(anon).doc('scans/new').set(scan()));
+			await assertFails(db(anon).doc('scans/pub').delete());
+		});
+
+		test('anonymous gets a public scan but not a hidden one', async () => {
+			await assertSucceeds(db(anon).doc('scans/pub').get());
+			await assertFails(db(anon).doc('scans/hid').get());
+			await assertFails(db(stranger).doc('scans/hid').get());
+			await assertFails(db(unverified).doc('scans/hid').get());
+		});
+
+		test('anonymous lists only with where(public == true)', async () => {
+			const got = await assertSucceeds(
+				db(anon).collection('scans').where('public', '==', true).get()
+			);
+			expect(got.docs.map((d) => d.id)).toEqual(['pub']);
+			await assertFails(db(anon).collection('scans').get());
+			await assertFails(db(anon).collection('scans').where('public', '==', false).get());
+		});
+
+		test('the owner lists everything', async () => {
+			const got = await assertSucceeds(db(owner).collection('scans').get());
+			expect(got.docs.map((d) => d.id).sort()).toEqual(['hid', 'pub']);
+		});
+
+		const invalid: [string, Record<string, unknown>][] = [
+			['an extra key', scan({ extra: 1 })],
+			['a missing name', without('name')],
+			['a missing files', without('files')],
+			['an empty name', scan({ name: '' })],
+			['a 201-character name', scan({ name: 'x'.repeat(201) })],
+			['a non-bool public', scan({ public: 'yes' })],
+			['format 2', scan({ format: 2 })],
+			['a 201-character cave', scan({ cave: 'x'.repeat(201) })],
+			['5001 characters of notes', scan({ notes: 'x'.repeat(5001) })],
+			['257 labels', scan({ labels: Array(257).fill('l') })],
+			['2001 markers', scan({ markers: Array(2001).fill({ name: 'm', note: '', p: [0, 0, 0] }) })],
+			['files that is a string', scan({ files: 'raw.laz' })],
+			['points that is a float', scan({ points: 1.5 })],
+			['walls that is a string', scan({ walls: 'yes' })]
+		];
+		for (const [what, data] of invalid) {
+			test(`the owner can't write a document with ${what}`, async () => {
+				await assertFails(db(owner).doc('scans/bad').set(data));
+			});
+		}
+
+		test("the owner can't update a document into an invalid one", async () => {
+			await assertFails(db(owner).doc('scans/pub').update({ format: 2 }));
+			await assertFails(db(owner).doc('scans/pub').update({ extra: true }));
+		});
+	});
+
+	describe('Firestore meta/owner and the rest', () => {
+		const db = (c: RulesTestContext) => c.firestore();
+
+		test('meta/owner is readable by the owner only', async () => {
+			await assertSucceeds(db(owner).doc('meta/owner').get()); // not there yet: still allowed
+			await assertSucceeds(db(owner).doc('meta/owner').set({ since: new Date() }));
+			await assertSucceeds(db(owner).doc('meta/owner').get());
+			await assertFails(db(stranger).doc('meta/owner').get());
+			await assertFails(db(unverified).doc('meta/owner').get());
+			await assertFails(db(anon).doc('meta/owner').get());
+			await assertFails(db(stranger).doc('meta/owner').set({ x: 1 }));
+		});
+
+		test('everything else is denied, even to the owner', async () => {
+			await assertFails(db(owner).doc('meta/other').get());
+			await assertFails(db(owner).doc('users/x').set({ a: 1 }));
+			await assertFails(db(anon).doc('users/x').get());
+			await assertFails(db(owner).doc('scans/pub/sub/x').set({ a: 1 }));
+		});
+	});
+
+	describe('Storage', () => {
+		const ref = (c: RulesTestContext, path: string) => c.storage(BUCKET).ref(path);
+		const bytes = () => new Uint8Array([1, 2, 3, 4]);
+		const allowed = [
+			'raw.laz',
+			'raw.las',
+			'raw.pcd',
+			'raw.ply',
+			'small.ply',
+			'small.pcd',
+			'small.laz',
+			'view.bin.gz',
+			'mesh.bin.gz',
+			'thumb.png'
+		];
+
+		test('the owner writes every allowed name, and reads and lists them', async () => {
+			for (const name of allowed) {
+				await assertSucceeds(ref(owner, `scans/s1/u1/${name}`).put(bytes()));
+			}
+			await assertSucceeds(ref(owner, 'scans/s1/u1/raw.laz').getMetadata());
+			await assertSucceeds(ref(owner, 'scans/s1/u1/raw.laz').getDownloadURL());
+			const files = await assertSucceeds(ref(owner, 'scans/s1/u1').listAll());
+			expect(files.items.map((i) => i.name).sort()).toEqual([...allowed].sort());
+			const folders = await assertSucceeds(ref(owner, 'scans/s1').listAll());
+			expect(folders.prefixes.map((p) => p.name)).toEqual(['u1']);
+		});
+
+		test('a non-owner writes nothing, and nobody else reads or lists', async () => {
+			await assertSucceeds(ref(owner, 'scans/s2/u1/raw.laz').put(bytes()));
+			await assertFails(ref(stranger, 'scans/s2/u1/raw.laz').put(bytes()));
+			await assertFails(ref(stranger, 'scans/s2/u2/thumb.png').put(bytes()));
+			await assertFails(ref(unverified, 'scans/s2/u2/thumb.png').put(bytes()));
+			await assertFails(ref(anon, 'scans/s2/u2/thumb.png').put(bytes()));
+			await assertFails(ref(anon, 'scans/s2/u1/raw.laz').getMetadata());
+			await assertFails(ref(anon, 'scans/s2/u1/raw.laz').getDownloadURL());
+			await assertFails(ref(stranger, 'scans/s2/u1/raw.laz').getMetadata());
+			await assertFails(ref(anon, 'scans/s2/u1').listAll());
+			await assertFails(ref(stranger, 'scans/s2').listAll());
+		});
+
+		test("anyone fetches a file through the owner's download-token URL", async () => {
+			await assertSucceeds(ref(owner, 'scans/s5/u1/thumb.png').put(bytes()));
+			const url = await ref(owner, 'scans/s5/u1/thumb.png').getDownloadURL();
+			const res = await fetch(url);
+			expect(res.status).toBe(200);
+			expect([...new Uint8Array(await res.arrayBuffer())]).toEqual([...bytes()]);
+			const tokenless = await fetch(url.replace(/&token=[^&]*/, ''));
+			expect(tokenless.status).toBe(403);
+		});
+
+		test('bad file names and paths outside scans/{id}/{upload}/ are denied', async () => {
+			for (const path of [
+				'scans/s3/u1/raw.zip',
+				'scans/s3/u1/index.html',
+				'scans/s3/u1/thumb.png.exe',
+				'scans/s3/u1/RAW.LAZ',
+				'scans/s3/u1/xraw.laz',
+				'scans/s3/raw.laz',
+				'scans/s3/u1/deeper/raw.laz',
+				'other/s3/u1/raw.laz',
+				'raw.laz'
+			]) {
+				await assertFails(ref(owner, path).put(bytes()));
+			}
+		});
+
+		test('the owner deletes; others cannot', async () => {
+			await assertSucceeds(ref(owner, 'scans/s4/u1/view.bin.gz').put(bytes()));
+			await assertFails(ref(stranger, 'scans/s4/u1/view.bin.gz').delete());
+			await assertFails(ref(anon, 'scans/s4/u1/view.bin.gz').delete());
+			await assertSucceeds(ref(owner, 'scans/s4/u1/view.bin.gz').delete());
+		});
+	});
+
+	// The app's emulator sign-in: a Google credential whose "ID token" is plain JSON, which only the
+	// auth emulator accepts. It must give a token the rules take for the owner.
+	describe('auth emulator', () => {
+		test('a JSON Google credential signs in as a verified owner the rules accept', async () => {
+			const authHost = process.env.FIREBASE_AUTH_EMULATOR_HOST;
+			const fsHost = process.env.FIRESTORE_EMULATOR_HOST;
+			if (!authHost || !fsHost) throw new Error('the auth and Firestore emulators must be running');
+			const app = initializeApp({ projectId: PROJECT, apiKey: 'demo-key' }, 'credential-test');
+			try {
+				const auth = getAuth(app);
+				connectAuthEmulator(auth, `http://${authHost}`, { disableWarnings: true });
+				const cred = GoogleAuthProvider.credential(
+					JSON.stringify({ sub: 'owner-e2e', email: OWNER, email_verified: true })
+				);
+				const { user } = await signInWithCredential(auth, cred);
+				expect(user.email).toBe(OWNER);
+				expect(user.emailVerified).toBe(true);
+				const claims = (await user.getIdTokenResult()).claims;
+				expect(claims.email_verified).toBe(true);
+				const db = getFirestore(app);
+				const colon = fsHost.lastIndexOf(':');
+				connectFirestoreEmulator(db, fsHost.slice(0, colon), Number(fsHost.slice(colon + 1)));
+				await assertSucceeds(setDoc(doc(db, 'meta/owner'), { checked: true }));
+				await assertSucceeds(setDoc(doc(db, 'scans/e2e'), scan()));
+				await terminate(db);
+			} finally {
+				await deleteApp(app);
+			}
+		});
+	});
+});

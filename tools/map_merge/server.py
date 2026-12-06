@@ -1,7 +1,7 @@
-"""The drop-files interface: a small web server on 127.0.0.1 that takes the dropped scan files, runs
-each merge as a `main.py --json` subprocess (so it can be cancelled, and a crash can't take the
-server down), and serves the result to the 3D explorer: the Svelte app in web/, built into web/build
-by map_merge.sh (with Bun).
+"""The drop-files interface: a small web server on 127.0.0.1 (opened as localhost, the name
+Firebase sign-in allows) that takes the dropped scan files, runs each merge as a `main.py --json`
+subprocess (so it can be cancelled, and a crash can't take the server down), and serves the result
+to the 3D explorer: the Svelte app in web/, built into web/build by map_merge.sh (with Bun).
 
 After a merge, the Finish tools work on it in steps, each a `finish.py --json` subprocess: trim
 stray points (a new stage of the map, which Undo drops), make walls (a mesh on the current
@@ -10,6 +10,10 @@ stage), and save the current stage, with its walls, as the final scan in a named
 The Scans page lists the scans saved in out_root and opens them view-only (library.py): nothing
 it asks for writes there. Their view files are made in a cache folder by `viewdata.py build`
 subprocesses, one at a time and at low priority.
+
+To publish a scan to the online library, `publish.py prepare` makes its two copies (raw.laz with
+every point, and a small copy for the viewer) in a cache folder beside the views, in the same
+queue but first. The page previews them and uploads them to Firebase itself.
 
 Only this computer can reach it. API calls need the token embedded in the page, and the Host
 header must be this server's own address, so other web pages can't drive it.
@@ -41,7 +45,7 @@ WEB = os.path.join(HERE, 'web', 'build')  # the built interface (web/, built by 
 MIME = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
         '.css': 'text/css; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
         '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png',
-        '.woff2': 'font/woff2'}
+        '.woff2': 'font/woff2', '.laz': 'application/vnd.laszip', '.gz': 'application/gzip'}
 NOT_BUILT = ("The interface isn't built. Start it with scripts/map_merge.sh, which builds it (with "
              "Bun) the first time.")
 DOWNLOADS = {'merged.pcd': 'application/octet-stream', 'merged.ply': 'application/octet-stream',
@@ -51,7 +55,10 @@ NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$')
 STRENGTHS = ('light', 'normal', 'strong')   # as finish.py's, without importing numpy here
 DETAILS = ('coarse', 'normal', 'fine')
 VERBS = {'merge': 'merge', 'trim': 'trim', 'walls': 'make the walls', 'save': 'save',
-         'prepare': 'prepare the view'}
+         'prepare': 'prepare the view', 'publish': 'prepare the copies to publish'}
+PUBLISH_FILES = ('raw.laz', 'small.ply', 'view.json', 'view.bin.gz', 'mesh.json', 'mesh.bin.gz',
+                 'thumb.png', 'manifest.json')
+PUBLISH_LIMIT = 10 << 30  # bytes of publish copies kept, least recently used go first
 
 
 class HttpError(Exception):
@@ -108,14 +115,16 @@ class Job:
 
 
 class Build:
-    """Making one library scan's view files (viewdata.py build) in the cache. Queued: one runs at
-    a time, a scan someone is waiting for before the background ones."""
+    """Making one library scan's view files (viewdata.py build) or its copies to publish
+    (publish.py prepare) in the cache. Queued: one runs at a time, a scan someone is waiting for
+    before the background ones."""
 
-    def __init__(self, key, cmd, tmp, folder, priority):
+    def __init__(self, key, cmd, tmp, folder, priority, task='prepare', made='view.json'):
         self.key, self.cmd, self.tmp, self.folder = key, cmd, tmp, folder
         self.priority = priority  # 0: someone opened the scan; 1: a thumbnail for the list
         self.state = 'queued'     # then running, done, failed or cancelled
-        self.task = 'prepare'
+        self.task = task          # prepare or publish
+        self.made = made          # the file that's there once the folder is complete
         self.log = []
         self.progress = 0.0
         self.error = None
@@ -138,7 +147,8 @@ class App:
         self.lock = threading.Lock()
         self.port = None
         self.library = library.Library(self.out_root, cache)
-        self.builds = {}          # cache key -> Build
+        self.publish_cache = os.path.join(os.path.dirname(self.library.cache), 'publish')
+        self.builds = {}          # cache key (or publish:<folder name>) -> Build
         self.build_queue = queue.PriorityQueue()
         self.build_seq = itertools.count()
         self.builder = None
@@ -378,12 +388,73 @@ class App:
             cmd = [sys.executable, os.path.join(HERE, 'viewdata.py'), 'build', '--json',
                    *walls, *labels, '--', scan.cloud, tmp]
             build = Build(key, cmd, tmp, folder, priority)
-            self.builds[key] = build
-            self.build_queue.put((priority, next(self.build_seq), build))
-            if self.builder is None:
-                self.builder = threading.Thread(target=self._builder, daemon=True)
-                self.builder.start()
+            self._queue(build)
         return build
+
+    def _queue(self, build):
+        """The caller holds self.lock."""
+        self.builds[build.key] = build
+        self.build_queue.put((build.priority, next(self.build_seq), build))
+        if self.builder is None:
+            self.builder = threading.Thread(target=self._builder, daemon=True)
+            self.builder.start()
+
+    def _publish_folder(self, scan, percent):
+        key = scan.key
+        if not key:
+            raise HttpError(409, 'This scan has no point cloud to publish')
+        return os.path.join(self.publish_cache, f'{key}-p{percent}')
+
+    def publish(self, scan, percent):
+        """Queue making scan's copies to publish (publish.py prepare), ahead of the view builds,
+        or join the one already queued. None when they're made already."""
+        folder = self._publish_folder(scan, percent)
+        key = 'publish:' + os.path.basename(folder)
+        with self.lock:
+            build = self.builds.get(key)
+            if build and build.state in ('queued', 'running'):
+                return build
+            if os.path.isfile(os.path.join(folder, 'manifest.json')):
+                return None
+            labels = [f'--label={label}' for label in scan.labels()] if scan.report else []
+            walls = [f'--walls={scan.walls}'] if scan.walls else []
+            tmp = f'{folder}.part{os.getpid()}'
+            cmd = [sys.executable, os.path.join(HERE, 'publish.py'), 'prepare', '--json',
+                   f'--percent={percent}', f'--name={scan.name()}', *walls, *labels, '--',
+                   scan.cloud, tmp]
+            build = Build(key, cmd, tmp, folder, 0, 'publish', 'manifest.json')
+            self._queue(build)
+        return build
+
+    def publish_state(self, scan, percent):
+        """The preparation's status, with the manifest once it's made, or {'state': 'none'}."""
+        folder = self._publish_folder(scan, percent)
+        build = self.builds.get('publish:' + os.path.basename(folder))
+        if build and build.state in ('queued', 'running'):
+            return build.status()
+        try:
+            with open(os.path.join(folder, 'manifest.json'), encoding='utf-8') as f:
+                manifest = json.load(f)
+        except (OSError, ValueError):
+            manifest = None
+        if manifest is not None:
+            try:
+                os.utime(folder)  # so the cache keeps the copies used most recently
+            except OSError:
+                pass
+            return {'state': 'done', 'progress': 1.0, 'error': None,
+                    'log': build.status()['log'] if build else None, 'manifest': manifest}
+        if build is None or build.state == 'done':  # done, then pruned
+            return {'state': 'none'}
+        return build.status()
+
+    def publish_file(self, scan, percent, name):
+        """One of the files made to publish scan, or None if it hasn't been made."""
+        path = os.path.join(self._publish_folder(scan, percent), name)
+        return path if name in PUBLISH_FILES and os.path.isfile(path) else None
+
+    def cancel_publish(self, scan, percent):
+        self.cancel_build('publish:' + os.path.basename(self._publish_folder(scan, percent)))
 
     def _builder(self):
         while True:
@@ -402,10 +473,14 @@ class App:
                 build.state = 'running'
                 nice = ['nice', '-n', '10'] if shutil.which('nice') else []
                 build.proc = _spawn(nice + build.cmd)
-            self._follow(build, build.proc, 'prepare', lambda done: _place(build.tmp,
-                                                                           build.folder))
+            self._follow(build, build.proc, build.task,
+                         lambda done: _place(build.tmp, build.folder, build.made))
             if build.state == 'done':
-                self.library.prune(keep={build.key})
+                keep = {os.path.basename(build.folder)}
+                if build.task == 'publish':
+                    library.prune(self.publish_cache, PUBLISH_LIMIT, keep)
+                else:
+                    self.library.prune(keep)
             else:
                 shutil.rmtree(build.tmp, ignore_errors=True)
 
@@ -429,12 +504,12 @@ class App:
             shutil.rmtree(d, ignore_errors=True)
 
 
-def _place(tmp, folder):
+def _place(tmp, folder, made='view.json'):
     """Move a finished build into place (another server may have made the same one)."""
     try:
         os.rename(tmp, folder)
     except OSError:
-        if not os.path.isfile(os.path.join(folder, 'view.json')):
+        if not os.path.isfile(os.path.join(folder, made)):
             raise
 
 
@@ -486,6 +561,16 @@ def _markers(value):
             raise HttpError(400, 'Bad markers')
         out.append({'name': name, 'note': note, 'p': p})
     return out
+
+
+def _percent(value, text=False):
+    """How much of the scan the small copy keeps: a whole number from 1 to 10 (the page sends a
+    JSON number, the query string text)."""
+    if text and isinstance(value, str) and value.isdigit():
+        value = int(value)
+    if type(value) is not int or not 1 <= value <= 10:
+        raise HttpError(400, 'Percent must be a whole number from 1 to 10')
+    return value
 
 
 def _text(value, most):
@@ -756,11 +841,37 @@ class Handler(BaseHTTPRequestHandler):
             name = rest[1].replace('"', '')
             return self._send_file(path, 'application/octet-stream',
                                    [('Content-Disposition', f'attachment; filename="{name}"')])
+        if rest[:1] == ['publish']:
+            return self._publish(scan, rest[1:], query, get)
         if rest == ['reveal'] and self.command == 'POST':
             subprocess.Popen(['xdg-open', scan.dir], stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              start_new_session=True)
             return self._send(200, {'ok': True})
+        raise HttpError(404, 'Not found')
+
+    def _publish(self, scan, rest, query, get):
+        """Making a scan's copies for the online library, in the publish cache (not out_root)."""
+        app = self.app
+        if rest == [] and self.command == 'POST':
+            percent = _percent(self._json_body().get('percent', 3))
+            build = app.publish(scan, percent)
+            return self._send(200, build.status() if build else app.publish_state(scan, percent))
+        percent = _percent(query.get('percent', ['3'])[0], text=True)
+        if rest == [] and get:
+            return self._send(200, app.publish_state(scan, percent))
+        if rest == ['cancel'] and self.command == 'POST':
+            app.cancel_publish(scan, percent)
+            return self._send(200, {'ok': True})
+        if len(rest) == 1 and get:
+            if rest[0] not in PUBLISH_FILES:
+                raise HttpError(404, 'No such file to publish')
+            path = app.publish_file(scan, percent, rest[0])
+            if path is None:
+                raise HttpError(404, 'No walls to publish' if rest[0].startswith('mesh.')
+                                else 'Not prepared yet')
+            return self._send_file(path, MIME.get(os.path.splitext(path)[1],
+                                                  'application/octet-stream'))
         raise HttpError(404, 'Not found')
 
     def _json_body(self):
@@ -840,7 +951,9 @@ def make_server(out_root, port, cache=None):
 def serve(out_root, port, open_browser, preload=None):
     """Run the interface until Ctrl-C. preload: a finished merge to show (main.py --view)."""
     httpd, app = make_server(out_root, port)
-    url = f'http://127.0.0.1:{app.port}/'
+    # localhost, not 127.0.0.1: Firebase's Google sign-in allows only localhost by default. The
+    # server still listens on 127.0.0.1 only, and accepts either name.
+    url = f'http://localhost:{app.port}/'
     if preload:
         job = app.new_job()
         job.state, job.task, job.progress, job.view = 'done', 'merge', 1.0, preload['view']
@@ -848,7 +961,7 @@ def serve(out_root, port, open_browser, preload=None):
         job.stages = [{'kind': 'merge', 'points': preload['points'], 'view': preload['view'],
                        'dir': None, 'info': None, 'walls': []}]
         app.extra_dirs.append(preload['view'])
-        url += f'#job={job.id}'
+        url += f'merge#job={job.id}'
     print(f'\nScan merge interface: {url}\nPress Ctrl-C here to stop it.', flush=True)
     if open_browser:
         threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()

@@ -1,6 +1,7 @@
 <script lang="ts">
 	// Finishing the merged map: trim stray points, make walls, level it, undo, and save the final
 	// scan.
+	import { account } from '#lib/account.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
 	import Progress from '#lib/components/Progress.svelte';
 	import { tip } from '#lib/keys.ts';
@@ -200,7 +201,10 @@
 			</ul>
 			<div class="buttons">
 				<button onclick={() => session.reveal('final')}>Open folder</button>
-				<a class="button" href="/scans/{scanId(job.saved.dir)}">See it on the Scans page</a>
+				<a class="button" href="/local/{scanId(job.saved.dir)}">See it on the Scans page</a>
+				{#if account.owner}
+					<a class="button" href="/publish/{scanId(job.saved.dir)}">Publish it online…</a>
+				{/if}
 			</div>
 		{/if}
 	</div>

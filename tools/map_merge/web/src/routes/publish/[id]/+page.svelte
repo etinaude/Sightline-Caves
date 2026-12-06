@@ -1,0 +1,495 @@
+<script lang="ts">
+	// Publish a scan on this computer to the online library (the owner, signed in). Its two copies
+	// are made here first: every point as LAZ (for downloading), and a thinned copy for the viewer,
+	// shown in 3D so it can be checked. Then the owner names it, says who sees it, and publishes;
+	// nothing is listed online until every file is up.
+	import { page } from '$app/state';
+	import { untrack } from 'svelte';
+	import { account } from '#lib/account.svelte.ts';
+	import { apiJson, isLocal, message, tokenUrl } from '#lib/api.ts';
+	import { cloud, fetchFile, pointsText } from '#lib/cloud.svelte.ts';
+	import Alert from '#lib/components/Alert.svelte';
+	import Panel from '#lib/components/Panel.svelte';
+	import Progress from '#lib/components/Progress.svelte';
+	import Segmented from '#lib/components/Segmented.svelte';
+	import SignIn from '#lib/components/SignIn.svelte';
+	import ViewControls from '#lib/components/ViewControls.svelte';
+	import Viewport from '#lib/components/Viewport.svelte';
+	import { fmtSize } from '#lib/files.ts';
+	import { configured, NOT_SET_UP } from '#lib/firebase.ts';
+	import { publisher, type FormT } from '#lib/publish.svelte.ts';
+	import { tools } from '#lib/tools.svelte.ts';
+	import type { AlertT, CloudScanT, ScanDetailT } from '#lib/types/types.ts';
+	import { view } from '#lib/view.svelte.ts';
+
+	const PERCENTS = [1, 2, 3, 5, 10];
+	const PARTS = [
+		{ part: 'small', label: 'Small copy (PLY), to download' },
+		{ part: 'raw', label: 'Every point (LAZ), to download' },
+		{ part: 'view', label: 'Points for the viewer' },
+		{ part: 'mesh', label: 'Walls for the viewer' },
+		{ part: 'thumb', label: 'Picture from above' }
+	] as const;
+
+	let panelHidden = $state(false);
+	let panelWidth = $state(0);
+	let detail = $state.raw<ScanDetailT | null>(null);
+	let error = $state.raw<AlertT | null>(null);
+	let previewError = $state<string | null>(null);
+	let form = $state<FormT>({ name: '', cave: '', notes: '', labels: [], public: true });
+	let separate = $state(false); // publish as a new scan even though it was published before
+	let shownFor = ''; // the manifest the preview is of
+
+	let id = $derived(page.params.id ?? '');
+	let m = $derived(publisher.scanId === id ? publisher.manifest : null);
+	let before = $derived(detail ? cloud.fromSource(detail.folder) : undefined);
+	let existing = $derived<CloudScanT | null>(separate ? null : (before ?? null));
+	let total = $derived(m ? PARTS.reduce((n, p) => n + (m.files[p.part]?.size ?? 0), 0) : 0);
+	let preparing = $derived(publisher.scanId === id && publisher.stage === 'preparing');
+	let uploading = $derived(publisher.stage === 'uploading');
+	let done = $derived(publisher.scanId === id && publisher.stage === 'done');
+	let canPublish = $derived(
+		account.owner && Boolean(m) && form.name.trim() !== '' && !uploading && !preparing
+	);
+
+	$effect(() => account.start());
+
+	$effect(() => {
+		if (configured && account.ready && (!cloud.loaded || cloud.asOwner !== account.owner))
+			cloud.refresh();
+	});
+
+	$effect(() => {
+		const scanId = id;
+		untrack(() => open(scanId));
+	});
+
+	async function open(scanId: string) {
+		detail = null;
+		error = null;
+		if (!isLocal()) {
+			error = {
+				title: 'Publishing is done from the computer with the scans',
+				text: 'Run scripts/map_merge.sh there, and publish from its Scans page.'
+			};
+			return;
+		}
+		if (!configured) {
+			error = { title: "Can't publish", text: NOT_SET_UP };
+			return;
+		}
+		try {
+			const d = await apiJson<ScanDetailT>(`library/${scanId}`);
+			if (scanId !== id) return;
+			if (!d.viewable) {
+				error = { title: "This scan can't be published", text: d.problem ?? 'It has no points.' };
+				return;
+			}
+			detail = d;
+			fill(d, cloud.fromSource(d.folder) ?? null);
+			const scope = `publish:${scanId}`;
+			view.setScope(scope, d.level);
+			tools.setScope(
+				scope,
+				false,
+				d.markers_list.map((mk, i) => ({ id: i + 1, name: mk.name, note: mk.note ?? '', p: mk.p }))
+			);
+			const percent = publisher.scanId === scanId ? publisher.percent : (before?.percent ?? 3);
+			if (publisher.scanId !== scanId || publisher.stage === 'idle' || publisher.stage === 'failed')
+				publisher.prepare(scanId, PERCENTS.includes(percent) ? percent : 3);
+		} catch (err) {
+			error = { title: "Couldn't open this scan", text: message(err) };
+		}
+	}
+
+	// The form starts from what was published before (it may have been edited online since), or
+	// from the scan's own report.
+	function fill(d: ScanDetailT, published: CloudScanT | null) {
+		form = {
+			name: published?.name ?? d.name,
+			cave: published?.cave ?? d.cave ?? '',
+			notes: published?.notes ?? d.notes ?? '',
+			labels: [...(published?.labels.length === d.labels.length ? published.labels : d.labels)],
+			public: published?.public ?? true
+		};
+	}
+
+	// Fill again once the online list arrives, unless something was typed already.
+	let filledFrom: string | null = null;
+	$effect(() => {
+		if (!detail || !before || filledFrom === before.id) return;
+		filledFrom = before.id;
+		if (form.name === detail.name) fill(detail, before);
+	});
+
+	// Show the thinned copy as it will be seen online.
+	$effect(() => {
+		const manifest = m;
+		if (!manifest || !detail) return;
+		const key = `${id}:${manifest.percent}:${manifest.smallPoints}`;
+		if (key === shownFor) return;
+		shownFor = key;
+		preview(id, manifest.percent);
+	});
+
+	async function preview(scanId: string, percent: number) {
+		const manifest = m;
+		if (!manifest) return;
+		previewError = null;
+		try {
+			const at = (f: string) => tokenUrl(`library/${scanId}/publish/${f}?percent=${percent}`);
+			const points = await fetchFile(at('view.bin.gz'), true);
+			if (scanId !== id) return;
+			view.show({ ...manifest.view, labels: form.labels }, points, view.header !== null);
+			view.setRemoved(null);
+			if (manifest.mesh) {
+				view.setMesh(manifest.mesh, await fetchFile(at('mesh.bin.gz'), true));
+				view.setShow('walls');
+			} else view.clearMesh();
+		} catch (err) {
+			previewError = message(err);
+		}
+	}
+
+	// Renaming the merged scans shows in the legend straight away.
+	$effect(() => {
+		const labels = form.labels.map((l, i) => l.trim() || detail?.labels[i] || '');
+		untrack(() => {
+			if (view.header && labels.length === view.header.labels.length) view.relabel(labels);
+		});
+	});
+
+	function choosePercent(p: number) {
+		if (p === publisher.percent && publisher.stage !== 'failed') return;
+		publisher.prepare(id, p);
+	}
+
+	function publish() {
+		if (!detail) return;
+		publisher.publish(
+			detail,
+			{ ...form, labels: form.labels.map((l, i) => l.trim() || detail!.labels[i]) },
+			existing
+		);
+	}
+</script>
+
+<svelte:head><title>Publish {detail?.name ?? ''} · cave mapping</title></svelte:head>
+
+<Viewport
+	inset={panelWidth}
+	title={form.name || 'scan'}
+	onerror={(title, text) => (error = { title, text })}
+	ontogglepanel={() => (panelHidden = !panelHidden)}
+>
+	<div class="placeholder" class:full={panelHidden}>
+		<p class="big">
+			{view.unsupported
+				? "This browser can't show 3D (WebGL)"
+				: error
+					? error.title
+					: preparing
+						? 'Making the copies…'
+						: 'Opening…'}
+		</p>
+	</div>
+</Viewport>
+
+<Panel bind:hidden={panelHidden} bind:width={panelWidth}>
+	<section class="first">
+		<a class="back" href={detail ? `/local/${detail.id}` : '/'}>‹ {detail?.name ?? 'Back'}</a>
+		<h1>Publish online</h1>
+		<p class="hint">
+			Puts this scan in the online library: a small copy anyone can view here, and every point to
+			download. The scan on this computer isn't changed.
+		</p>
+	</section>
+
+	{#if error}
+		<Alert title={error.title} text={error.text} />
+	{/if}
+
+	{#if detail}
+		{#if !account.owner}
+			<section>
+				<h2>Sign in</h2>
+				<SignIn full />
+				{#if account.ready && !account.user}
+					<p class="hint">You can check the copies meanwhile; publishing needs the owner.</p>
+				{/if}
+			</section>
+		{/if}
+
+		<section>
+			<h2>The small copy</h2>
+			<Segmented
+				label="Share of the points in the small copy"
+				options={PERCENTS.map((p) => ({
+					value: String(p),
+					label: `${p}%`,
+					disabled: preparing || uploading
+				}))}
+				value={String(publisher.scanId === id ? publisher.percent : 3)}
+				onselect={(v) => choosePercent(Number(v))}
+			/>
+			{#if preparing}
+				<Progress
+					progress={publisher.build?.progress ?? 0}
+					message={publisher.build?.state === 'queued'
+						? 'Waiting for another scan to finish…'
+						: (publisher.build?.log ?? 'Starting…')}
+				/>
+				<div class="buttons"><button onclick={() => publisher.cancelPrepare()}>Cancel</button></div>
+			{:else if m}
+				<p class="hint">
+					{pointsText(m.smallPoints)} of {m.points.toLocaleString()}, evenly spread{m.smallPoints ===
+					m.points
+						? ' (all of them: the scan is small)'
+						: ''}. This is what's shown here and online; more points look finer but take longer to
+					open.
+				</p>
+				{#if previewError}<Alert title="Couldn't show it" text={previewError} small />{/if}
+			{:else if publisher.scanId === id && publisher.stage === 'failed' && !uploading}
+				<Alert title="Couldn't make the copies" text={publisher.error ?? ''} small />
+				<div class="buttons">
+					<button onclick={() => publisher.prepare(id, publisher.percent)}>Try again</button>
+				</div>
+			{/if}
+		</section>
+
+		<section>
+			<h2>Details</h2>
+			{#if before}
+				<p class="note">
+					Published before as <a href="/scans/{before.id}">{before.name}</a>.
+					{separate
+						? 'This publishes a second, separate scan.'
+						: 'Publishing again replaces its files and these details.'}
+				</p>
+				<label class="check">
+					<input type="checkbox" bind:checked={separate} disabled={uploading} />
+					Publish as a separate new scan instead
+				</label>
+			{/if}
+			<label class="field">
+				Name
+				<input type="text" maxlength="200" bind:value={form.name} disabled={uploading} />
+			</label>
+			<label class="field">
+				Cave
+				<input
+					type="text"
+					maxlength="200"
+					placeholder="optional"
+					bind:value={form.cave}
+					disabled={uploading}
+				/>
+			</label>
+			<label class="field">
+				Notes
+				<textarea
+					rows="3"
+					maxlength="5000"
+					placeholder="optional"
+					bind:value={form.notes}
+					disabled={uploading}></textarea>
+			</label>
+			{#if form.labels.length > 1}
+				<p class="sub">The scans it was merged from (the legend's names)</p>
+				{#each form.labels as _, i (i)}
+					<input
+						type="text"
+						class="label"
+						maxlength="120"
+						aria-label="Name of scan {i + 1}"
+						bind:value={form.labels[i]}
+						disabled={uploading}
+					/>
+				{/each}
+			{/if}
+			<p class="sub">Who sees it</p>
+			<Segmented
+				label="Who sees it"
+				options={[
+					{ value: 'public', label: 'Public', title: 'Listed for everyone', disabled: uploading },
+					{ value: 'hidden', label: 'Hidden', title: 'Only you see it', disabled: uploading }
+				]}
+				value={form.public ? 'public' : 'hidden'}
+				onselect={(v) => (form.public = v === 'public')}
+			/>
+			<p class="hint">
+				{form.public
+					? 'Anyone can find it, view it and download both copies.'
+					: 'Only you see it until you make it public (on its page, or in the list).'}
+			</p>
+		</section>
+
+		{#if m}
+			<section>
+				<h2>What's uploaded</h2>
+				<table>
+					<tbody>
+						{#each PARTS as p (p.part)}
+							{#if m.files[p.part]}
+								<tr><td>{p.label}</td><td>{fmtSize(m.files[p.part]!.size)}</td></tr>
+							{/if}
+						{/each}
+						<tr class="total"><td>All together</td><td>{fmtSize(total)}</td></tr>
+					</tbody>
+				</table>
+			</section>
+		{/if}
+
+		<section>
+			{#if uploading}
+				<Progress
+					progress={publisher.total ? publisher.sent / publisher.total : 0}
+					message={`Uploading ${publisher.current || '…'}: ${fmtSize(publisher.sent)} of ${fmtSize(publisher.total)}`}
+				/>
+				<p class="hint">Keep this page open until it's done.</p>
+				<div class="buttons">
+					<button onclick={() => publisher.cancelUpload()}>Cancel</button>
+				</div>
+			{:else if done && publisher.published}
+				<p class="ok">Published</p>
+				<div class="buttons">
+					<a class="button" href="/scans/{publisher.published}">Open it online</a>
+					<a class="button" href="/">All scans</a>
+				</div>
+			{:else}
+				{#if publisher.stage === 'failed' && publisher.error && m}
+					<Alert title="Not published" text={publisher.error} small />
+				{/if}
+				<div class="buttons">
+					<button class="primary" disabled={!canPublish} onclick={publish}>
+						{publisher.stage === 'failed' && m
+							? 'Publish again'
+							: existing
+								? 'Publish, replacing the old copy'
+								: 'Publish'}
+					</button>
+				</div>
+				{#if !account.owner && account.ready}
+					<p class="hint">Only the owner, signed in, can publish.</p>
+				{/if}
+			{/if}
+		</section>
+
+		{#if view.header}
+			<ViewControls header={view.header} title={form.name || detail.name} />
+		{/if}
+	{/if}
+</Panel>
+
+<style lang="scss">
+	@use 'variables' as *;
+
+	.placeholder {
+		position: fixed;
+		inset: 0 0 0 $panel-width;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		color: $muted;
+		pointer-events: none;
+
+		&.full {
+			left: 0;
+		}
+
+		.big {
+			font-size: 22px;
+		}
+	}
+
+	section.first {
+		border-top: 0;
+		padding-top: 0;
+
+		h1 {
+			margin-top: 8px;
+		}
+	}
+
+	.back {
+		color: $muted;
+		text-decoration: none;
+		font-size: 13px;
+
+		&:hover {
+			color: $text;
+		}
+	}
+
+	.field {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		margin-top: 10px;
+		font-size: 13px;
+		color: $muted;
+
+		input,
+		textarea {
+			color: $text;
+		}
+	}
+
+	.check {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		margin-top: 6px;
+		font-size: 13px;
+	}
+
+	.sub {
+		margin: 12px 0 4px;
+		font-size: 13px;
+		color: $muted;
+	}
+
+	input.label {
+		display: block;
+		width: 100%;
+		margin-top: 4px;
+	}
+
+	.note {
+		margin: 0;
+		font-size: 13px;
+		line-height: 1.45;
+
+		a {
+			color: $accent;
+		}
+	}
+
+	table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 13px;
+
+		td {
+			padding: 3px 0;
+		}
+
+		td:last-child {
+			text-align: right;
+			color: $muted;
+			white-space: nowrap;
+		}
+
+		.total td {
+			border-top: 1px solid $line;
+			font-weight: 600;
+			color: $text;
+		}
+	}
+
+	.ok {
+		color: $ok;
+		font-weight: 600;
+		margin: 0;
+	}
+</style>

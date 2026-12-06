@@ -1,2 +1,5 @@
 # Installed into ~/livox/venv by scripts/map_merge.sh on first run.
 open3d-cpu==0.20.0
+# Publishing (publish.py): LAZ files. Wheels, no compiler needed.
+laspy==2.7.0
+lazrs==0.9.0
