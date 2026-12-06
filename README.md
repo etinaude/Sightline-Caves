@@ -65,8 +65,9 @@ colouring by where the scans disagree. Its Finish tools then trim stray points, 
 surface mesh), and save the result as a final scan in `~/cave_maps/<name>/`. The Scans page
 lists everything in `~/cave_maps` and opens any of it, view-only, and the owner can publish
 scans to the online library at https://cave-mapping.web.app (Firebase), where anyone can view
-them and download a small copy or every point. The interface is a Svelte app
-built with [Bun](https://bun.sh) on first use. See [docs/MAP_MERGE.md](docs/MAP_MERGE.md).
+them and download a small copy or every point (GitHub deploys the website: pushes to `main` go
+live, other branches get a preview). The interface is a Svelte app built with
+[Bun](https://bun.sh) on first use. See [docs/MAP_MERGE.md](docs/MAP_MERGE.md).
 
 ## Test
 

@@ -262,11 +262,39 @@ keeps working until the scan is deleted.
    `localhost/*`).
 
 `deploy` stops if Firestore has no database yet (deploying the rules would otherwise create one in
-the US, and its location can't be changed). Deploying from GitHub instead (Firebase's GitHub
-integration, `firebase init hosting:github`): run it in `tools/map_merge` (where `firebase.json`
-is), build with `cd web && bun install && bun run build`, and give the action the six
-`VITE_FIREBASE_*` values from `web/.env` as repository secrets, written into `web/.env` before
-the build. The rules still deploy from here.
+the US, and its location can't be changed).
+
+**Deploying from GitHub.** `.github/workflows/website.yml` checks and builds the website on every
+push that changes it. A push to `main` deploys it live; a push to any other branch deploys a
+preview of that branch, at its own `cave-mapping--<branch>-….web.app` address (linked in the run's
+summary), which lasts 7 days from the branch's last push. Previews use the real library, and
+signing in works there: Firebase adds each preview's address to Auth's allowed domains. If the API
+key is restricted to websites (step 5), previews work only once their addresses are allowed too.
+The rules never deploy from GitHub: they carry the owner's address, which stays off it. Deploy
+them from here with `scripts/map_merge_firebase.sh deploy rules`. Setting it up (once):
+
+1. Make the deploy key. Firebase's command for this also rewrites `firebase.json` and adds
+   workflow files, so run it in an empty folder outside the repo:
+
+   ```bash
+   cd "$(mktemp -d)"
+   echo '{"hosting":{"public":"public"}}' > firebase.json
+   echo '{"projects":{"default":"cave-mapping"}}' > .firebaserc
+   firebase init hosting:github
+   ```
+
+   It signs in to GitHub and asks for the repository (this one, as `owner/name`). Answer **No**
+   to the build script and **No** to deploying on merge. It creates a service account that can
+   deploy the website, and stores its key in the repository as the secret
+   `FIREBASE_SERVICE_ACCOUNT_CAVE_MAPPING`. Then delete the folder.
+2. Add six repository secrets (GitHub → the repository's Settings → Secrets and variables →
+   Actions), one for each line of `tools/map_merge/web/.env`: `VITE_FIREBASE_API_KEY`,
+   `…_AUTH_DOMAIN`, `…_PROJECT_ID`, `…_STORAGE_BUCKET`, `…_MESSAGING_SENDER_ID`, `…_APP_ID`. With
+   the GitHub CLI: `gh secret set -f tools/map_merge/web/.env`.
+
+Until the deploy key is there, the workflow only builds and checks. Once the key is there, a
+missing config secret fails the run rather than deploying a site whose online library is off.
+Firebase *App Hosting* isn't used: it serves Node apps, and this site is static files.
 
 The interface must be opened at `http://localhost:…` (as `map_merge.sh` does) for Google sign-in:
 Firebase doesn't allow `127.0.0.1`. Without `web/.env` everything else works; the online library
