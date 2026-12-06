@@ -43,6 +43,8 @@ class Session {
 	trimStrength = $state('normal');
 	wallsDetail = $state('normal');
 	finalName = $state('');
+	cave = $state(''); // kept between saves: the next scan is often of the same cave
+	notes = $state('');
 
 	log = $state(''); // the merge's
 	mergeBar = $state(0);
@@ -412,6 +414,8 @@ class Session {
 		this.runStep('save', {
 			name,
 			level: view.level,
+			cave: this.cave.trim(),
+			notes: this.notes.trim(),
 			markers: tools.markers.map((m) => ({ name: m.name, note: m.note, p: m.p }))
 		});
 	}

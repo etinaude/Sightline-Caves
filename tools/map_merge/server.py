@@ -7,13 +7,19 @@ After a merge, the Finish tools work on it in steps, each a `finish.py --json` s
 stray points (a new stage of the map, which Undo drops), make walls (a mesh on the current
 stage), and save the current stage, with its walls, as the final scan in a named folder.
 
+The Scans page lists the scans saved in out_root and opens them view-only (library.py): nothing
+it asks for writes there. Their view files are made in a cache folder by `viewdata.py build`
+subprocesses, one at a time and at low priority.
+
 Only this computer can reach it. API calls need the token embedded in the page, and the Host
 header must be this server's own address, so other web pages can't drive it.
 """
 
+import itertools
 import json
 import math
 import os
+import queue
 import re
 import secrets
 import shutil
@@ -28,6 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import cloudio
+import library
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, 'web', 'build')  # the built interface (web/, built by map_merge.sh)
@@ -43,7 +50,8 @@ ID = re.compile(r'^[A-Za-z0-9_-]{1,40}$')
 NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$')
 STRENGTHS = ('light', 'normal', 'strong')   # as finish.py's, without importing numpy here
 DETAILS = ('coarse', 'normal', 'fine')
-VERBS = {'merge': 'merge', 'trim': 'trim', 'walls': 'make the walls', 'save': 'save'}
+VERBS = {'merge': 'merge', 'trim': 'trim', 'walls': 'make the walls', 'save': 'save',
+         'prepare': 'prepare the view'}
 
 
 class HttpError(Exception):
@@ -99,8 +107,29 @@ class Job:
         return self.stages[-1]
 
 
+class Build:
+    """Making one library scan's view files (viewdata.py build) in the cache. Queued: one runs at
+    a time, a scan someone is waiting for before the background ones."""
+
+    def __init__(self, key, cmd, tmp, folder, priority):
+        self.key, self.cmd, self.tmp, self.folder = key, cmd, tmp, folder
+        self.priority = priority  # 0: someone opened the scan; 1: a thumbnail for the list
+        self.state = 'queued'     # then running, done, failed or cancelled
+        self.task = 'prepare'
+        self.log = []
+        self.progress = 0.0
+        self.error = None
+        self.proc = None
+        self.lock = threading.Lock()
+
+    def status(self):
+        with self.lock:
+            return {'state': self.state, 'progress': self.progress, 'error': self.error,
+                    'log': self.log[-1] if self.log else None}
+
+
 class App:
-    def __init__(self, out_root):
+    def __init__(self, out_root, cache=None):
         self.out_root = os.path.expanduser(out_root or '~/cave_maps')
         self.token = secrets.token_urlsafe(24)
         self.tmp = tempfile.mkdtemp(prefix='map_merge_')
@@ -108,6 +137,11 @@ class App:
         self.jobs = {}
         self.lock = threading.Lock()
         self.port = None
+        self.library = library.Library(self.out_root, cache)
+        self.builds = {}          # cache key -> Build
+        self.build_queue = queue.PriorityQueue()
+        self.build_seq = itertools.count()
+        self.builder = None
 
     def new_job(self):
         job = Job(self.tmp)
@@ -168,9 +202,7 @@ class App:
         The caller holds job.lock."""
         job.task = task
         job.state, job.log, job.progress, job.error = 'running', [], 0.0, None
-        job.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    stdin=subprocess.DEVNULL, text=True, bufsize=1,
-                                    start_new_session=True)
+        job.proc = _spawn(cmd)
         threading.Thread(target=self._follow, args=(job, job.proc, task, on_done),
                          daemon=True).start()
 
@@ -256,7 +288,7 @@ class App:
             else:
                 raise HttpError(409, 'Nothing to undo')
 
-    def save(self, job, name, level=None, markers=()):
+    def save(self, job, name, level=None, markers=(), cave='', notes=''):
         if not NAME.match(name or ''):
             raise HttpError(400, 'Name the scan with letters, digits, - _ or . (starting with a '
                                  'letter or digit)')
@@ -279,6 +311,7 @@ class App:
                 'merge': result.get('report'),
                 'trims': [s['info'] for s in job.stages if s['kind'] == 'trim'],
                 'walls': walls['info'] if walls else None,
+                'cave': cave or None, 'notes': notes or None,
             }
             report_path = job.next_dir('report') + '.json'
             with open(report_path, 'w') as f:
@@ -298,6 +331,11 @@ class App:
 
             def saved(done):
                 job.saved = done
+                # Its thumbnail and view files, so it opens at once from the Scans page.
+                scan = next((s for s in self.library.refresh() if s.path == done.get('dir')),
+                            None)
+                if scan:
+                    self.prepare(scan, background=True)
             self._launch(job, 'save', cmd, saved)
 
     @staticmethod
@@ -313,13 +351,99 @@ class App:
             job.log.append('Cancelled')
             _kill(job.proc)
 
+    # ------------------------------------------------------------ the library's view files
+
+    def prepare(self, scan, background=False):
+        """Queue making scan's view files, or join the build already queued. None when they're
+        made already (or, in the background, when the scan is too big to do unasked)."""
+        key = scan.key
+        if not key:
+            raise HttpError(409, 'This scan has no point cloud to show')
+        folder = os.path.join(self.library.cache, key)
+        priority = 1 if background else 0
+        with self.lock:
+            build = self.builds.get(key)
+            if build and build.state in ('queued', 'running'):
+                if priority < build.priority:
+                    build.priority = priority
+                    self.build_queue.put((priority, next(self.build_seq), build))
+                return build
+            if os.path.isfile(os.path.join(folder, 'view.json')):
+                return None
+            if background and (build or os.path.getsize(scan.cloud) > library.BACKGROUND_MAX):
+                return build  # a failed one isn't tried again unasked
+            labels = [f'--label={label}' for label in scan.labels()] if scan.report else []
+            walls = [f'--walls={scan.walls}'] if scan.walls else []
+            tmp = f'{folder}.part{os.getpid()}'
+            cmd = [sys.executable, os.path.join(HERE, 'viewdata.py'), 'build', '--json',
+                   *walls, *labels, '--', scan.cloud, tmp]
+            build = Build(key, cmd, tmp, folder, priority)
+            self.builds[key] = build
+            self.build_queue.put((priority, next(self.build_seq), build))
+            if self.builder is None:
+                self.builder = threading.Thread(target=self._builder, daemon=True)
+                self.builder.start()
+        return build
+
+    def _builder(self):
+        while True:
+            priority, _, build = self.build_queue.get()
+            if build.state != 'queued' or priority != build.priority:
+                continue  # cancelled, or queued again sooner
+            if priority and any(j.state == 'running' for j in list(self.jobs.values())):
+                # Thumbnails wait while a merge or finishing step needs the computer.
+                time.sleep(2)
+                self.build_queue.put((priority, next(self.build_seq), build))
+                continue
+            shutil.rmtree(build.tmp, ignore_errors=True)  # left by a crash
+            with build.lock:
+                if build.state != 'queued':
+                    continue
+                build.state = 'running'
+                nice = ['nice', '-n', '10'] if shutil.which('nice') else []
+                build.proc = _spawn(nice + build.cmd)
+            self._follow(build, build.proc, 'prepare', lambda done: _place(build.tmp,
+                                                                           build.folder))
+            if build.state == 'done':
+                self.library.prune(keep={build.key})
+            else:
+                shutil.rmtree(build.tmp, ignore_errors=True)
+
+    def cancel_build(self, key):
+        with self.lock:
+            build = self.builds.get(key)
+        if build is None:
+            return
+        with build.lock:
+            if build.state == 'running':
+                _kill(build.proc)
+            if build.state in ('queued', 'running'):
+                build.state, build.error = 'cancelled', None
+
     def close(self):
-        for job in self.jobs.values():
+        for job in [*self.jobs.values(), *self.builds.values()]:
             if job.proc and job.proc.poll() is None:
                 _kill(job.proc)
         shutil.rmtree(self.tmp, ignore_errors=True)
         for d in self.extra_dirs:
             shutil.rmtree(d, ignore_errors=True)
+
+
+def _place(tmp, folder):
+    """Move a finished build into place (another server may have made the same one)."""
+    try:
+        os.rename(tmp, folder)
+    except OSError:
+        if not os.path.isfile(os.path.join(folder, 'view.json')):
+            raise
+
+
+def _spawn(cmd):
+    """A step's subprocess: JSON events on stdout, in its own process group so it can be
+    cancelled with everything it started."""
+    return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            stdin=subprocess.DEVNULL, text=True, bufsize=1,
+                            start_new_session=True)
 
 
 def _kill(proc):
@@ -362,6 +486,11 @@ def _markers(value):
             raise HttpError(400, 'Bad markers')
         out.append({'name': name, 'note': note, 'p': p})
     return out
+
+
+def _text(value, most):
+    """A free-text field from the page: a string, trimmed and capped."""
+    return value.strip()[:most] if isinstance(value, str) else ''
 
 
 def _safe_name(label):
@@ -478,6 +607,8 @@ class Handler(BaseHTTPRequestHandler):
 
         if api == ['jobs'] and self.command == 'POST':
             return self._send(200, {'id': app.new_job().id})
+        if api and api[0] == 'library':
+            return self._library(api[1:], query, get)
         if len(api) < 2 or api[0] != 'jobs':
             raise HttpError(404, 'Not found')
         job = app.job(api[1])
@@ -528,7 +659,8 @@ class Handler(BaseHTTPRequestHandler):
             body = self._json_body()
             name = body.get('name')
             app.save(job, name if isinstance(name, str) else '', _level(body.get('level')),
-                     _markers(body.get('markers')))
+                     _markers(body.get('markers')), _text(body.get('cave'), 80),
+                     _text(body.get('notes'), 2000))
             return self._send(200, {'ok': True})
         if rest in (['view.json'], ['view.bin']) and get:
             with job.lock:
@@ -568,6 +700,64 @@ class Handler(BaseHTTPRequestHandler):
             if not out_dir or not os.path.isdir(out_dir):
                 raise HttpError(404, 'No output folder')
             subprocess.Popen(['xdg-open', out_dir], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+            return self._send(200, {'ok': True})
+        raise HttpError(404, 'Not found')
+
+    def _library(self, rest, query, get):
+        """The Scans page: view-only. Nothing here writes inside out_root; prepare writes only to
+        the view cache."""
+        app = self.app
+        lib = app.library
+        if rest == [] and get:
+            scans = []
+            for scan in lib.refresh():
+                s = scan.summary(lib.cache)
+                if s['viewable'] and not s['ready']:
+                    build = app.prepare(scan, background=True)
+                    s['building'] = build.state if build else None
+                scans.append(s)
+            return self._send(200, {'root': app.out_root, 'scans': scans})
+        scan = lib.get(rest[0]) if rest else None
+        if scan is None:
+            raise HttpError(404, 'No such scan: it may have been moved or deleted')
+        rest = rest[1:]
+        if rest == [] and get:
+            build = app.builds.get(scan.key)
+            return self._send(200, {**scan.details(lib.cache),
+                                    'build': build.status() if build else None})
+        if rest == ['prepare'] and self.command == 'POST':
+            build = app.prepare(scan)
+            return self._send(200, build.status() if build else {'state': 'done'})
+        if rest == ['build'] and get:
+            build = app.builds.get(scan.key)
+            if build is None:
+                ready = lib.view_file(scan, 'view.json') is not None
+                return self._send(200, {'state': 'done' if ready else 'none'})
+            return self._send(200, build.status())
+        if rest == ['cancel'] and self.command == 'POST':
+            app.cancel_build(scan.key)
+            return self._send(200, {'ok': True})
+        if len(rest) == 1 and rest[0] in library.VIEW_FILES and get:
+            path = lib.view_file(scan, rest[0])
+            if path is None:
+                raise HttpError(404, 'Not prepared yet' if rest[0] != 'mesh.json'
+                                else 'No walls')
+            ctype = MIME.get(os.path.splitext(path)[1], 'application/octet-stream')
+            # A thumbnail asked for by its cache key never changes.
+            same = query.get('k', [''])[0] == scan.key
+            return self._send_file(path, ctype, cache='max-age=31536000, immutable'
+                                   if same and rest[0] == 'thumb.png' else 'no-store')
+        if len(rest) == 2 and rest[0] == 'file' and get:
+            path = lib.scan_file(scan, rest[1])
+            if path is None:
+                raise HttpError(404, 'No such file in this scan')
+            name = rest[1].replace('"', '')
+            return self._send_file(path, 'application/octet-stream',
+                                   [('Content-Disposition', f'attachment; filename="{name}"')])
+        if rest == ['reveal'] and self.command == 'POST':
+            subprocess.Popen(['xdg-open', scan.dir], stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              start_new_session=True)
             return self._send(200, {'ok': True})
@@ -629,9 +819,9 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, {'ok': True})
 
 
-def make_server(out_root, port):
+def make_server(out_root, port, cache=None):
     """The HTTP server and its App, on port (or any free port if that one is busy)."""
-    app = App(out_root)
+    app = App(out_root, cache)
     handler = type('BoundHandler', (Handler,), {'app': app})
     httpd = None
     for p in (port, 0):

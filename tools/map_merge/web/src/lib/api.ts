@@ -45,9 +45,12 @@ export const apiJson = async <T>(path: string, options?: OptionsT): Promise<T> =
 export const apiBuffer = async (path: string): Promise<ArrayBuffer> =>
 	(await api(path)).arrayBuffer();
 
-// A link the browser can follow by itself, so the token goes in the query.
+// A link the browser can follow by itself (a download, an image), so the token goes in the query.
+export const tokenUrl = (path: string) =>
+	`/api/${path}${path.includes('?') ? '&' : '?'}t=${encodeURIComponent(getToken())}`;
+
 export const downloadUrl = (jobId: string, name: string) =>
-	`/api/jobs/${jobId}/download/${name}?t=${encodeURIComponent(getToken())}`;
+	tokenUrl(`jobs/${jobId}/download/${name}`);
 
 // PUT a file with progress: XMLHttpRequest, because fetch can't report upload progress.
 export function upload(path: string, file: File, label: string, onProgress: (f: number) => void) {

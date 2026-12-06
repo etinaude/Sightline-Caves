@@ -38,6 +38,19 @@
 			{ value: 'elevation', label: 'Elevation', title: tip('elevation') }
 		]}
 	/>
+	{#if view.hasMesh}
+		<div class="gap"></div>
+		<Segmented
+			label="Show"
+			value={view.showing}
+			onselect={(v) => view.setShow(v)}
+			options={[
+				{ value: 'points', label: 'Points' },
+				{ value: 'walls', label: 'Walls' },
+				{ value: 'both', label: 'Both' }
+			]}
+		/>
+	{/if}
 	<div class="gap"></div>
 	<Segmented
 		label="Colour by"

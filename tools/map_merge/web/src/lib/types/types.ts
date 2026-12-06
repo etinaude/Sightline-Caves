@@ -122,3 +122,60 @@ export type AlertT = {
 
 export type ColourModeT = 'height' | 'scan' | 'intensity' | 'fit';
 export type ShowT = 'points' | 'walls' | 'both';
+
+// ------------------------------------------------------------ the Scans page (library.py)
+
+export type ScanKindT = 'final' | 'merge' | 'session' | 'cloud' | 'saving';
+export type BuildStateT = 'none' | 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+
+// A scan in the list: cheap facts, from report.json and the cloud's header.
+export type ScanT = {
+	id: string;
+	kind: ScanKindT;
+	folder: string; // relative to the library's folder
+	name: string;
+	cave: string | null;
+	notes: string | null;
+	saved: string | null; // local time as written, no time zone
+	modified: number | null; // seconds since 1970
+	points: number | null;
+	size: number; // bytes
+	scans: number | null; // source scans merged into it
+	walls: boolean;
+	levelled: boolean;
+	markers: number;
+	trims: number;
+	fit: { overlap: number; rms_m: number } | null; // the merge's weakest fit
+	problem: string | null;
+	viewable: boolean;
+	ready: boolean; // its view files and thumbnail are made
+	key: string | null; // of those files: changes when the scan does
+	extent: [number, number, number] | null; // metres, once ready
+	building?: BuildStateT | null;
+};
+
+export type BuildT = {
+	state: BuildStateT;
+	progress?: number;
+	error?: string | null;
+	log?: string | null;
+};
+
+export type SavedMarkerT = { name: string; note?: string; p: [number, number, number] };
+
+// A final scan's report.json: its merge's report, and what was done to it after.
+export type ScanReportT = ReportT & {
+	merge?: ReportT | null;
+	trims?: TrimInfoT[];
+	walls?: WallsInfoT | null;
+};
+
+export type ScanDetailT = ScanT & {
+	path: string;
+	report: ScanReportT | null;
+	labels: string[];
+	markers_list: SavedMarkerT[];
+	files: { name: string; size: number }[];
+	level: { up: [number, number, number]; from: 'points' | 'saved' } | null;
+	build: BuildT | null;
+};

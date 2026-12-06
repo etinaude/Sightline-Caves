@@ -34,6 +34,7 @@ class View {
 	pointSize = $state(40);
 	edl = $state(true);
 	showing = $state<ShowT>('walls');
+	hasMesh = $state(false); // walls to show
 	showRemoved = $state(true);
 	flying = $state(false);
 	projection = $state<ProjectionT>('3d');
@@ -77,6 +78,7 @@ class View {
 		this.viewer?.dispose();
 		this.viewer = null;
 		this.header = this.frame = this.hover = null;
+		this.hasMesh = false;
 		this.#lastLabels = '';
 	}
 
@@ -130,10 +132,12 @@ class View {
 
 	setMesh(header: MeshHeaderT, buf: ArrayBuffer) {
 		this.viewer?.setMesh(header, buf);
+		this.hasMesh = true;
 	}
 
 	clearMesh() {
 		this.viewer?.clearMesh();
+		this.hasMesh = false;
 	}
 
 	setMode(mode: ColourModeT) {

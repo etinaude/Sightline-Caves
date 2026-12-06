@@ -3,7 +3,6 @@
 	// scan.
 	import Alert from '#lib/components/Alert.svelte';
 	import Progress from '#lib/components/Progress.svelte';
-	import Segmented from '#lib/components/Segmented.svelte';
 	import { tip } from '#lib/keys.ts';
 	import { isMerge, session } from '#lib/session.svelte.ts';
 	import { tools } from '#lib/tools.svelte.ts';
@@ -11,6 +10,14 @@
 	import { view } from '#lib/view.svelte.ts';
 
 	let { stage }: { stage: StageT } = $props();
+
+	// The Scans page's id for a saved folder: its path in the library folder, base64url
+	// (library.py's make_id). Saved scans are always right in it, under an ASCII name.
+	const scanId = (dir: string) =>
+		btoa(dir.split('/').pop() ?? '')
+			.replaceAll('+', '-')
+			.replaceAll('/', '_')
+			.replace(/=+$/, '');
 
 	let job = $derived(session.job);
 	let stages = $derived(job.stages ?? []);
@@ -90,18 +97,6 @@
 			<p class="status">
 				Walls: {walls.triangles.toLocaleString()} triangles, {Math.round(walls.spacing_m * 100)} cm detail.
 			</p>
-			<div class="show">
-				<Segmented
-					label="Show"
-					value={view.showing}
-					onselect={(v) => view.setShow(v)}
-					options={[
-						{ value: 'points', label: 'Points' },
-						{ value: 'walls', label: 'Walls' },
-						{ value: 'both', label: 'Both' }
-					]}
-				/>
-			</div>
 		{:else if stale}
 			<p class="status stale">The walls were made before this trim; make them again to match.</p>
 		{/if}
@@ -175,10 +170,22 @@
 				Save final scan
 			</button>
 		</div>
+		<div class="more">
+			<label>
+				Cave
+				<input type="text" maxlength="80" placeholder="optional" bind:value={session.cave} />
+			</label>
+			<label>
+				Notes
+				<textarea rows="2" maxlength="2000" placeholder="optional" bind:value={session.notes}
+				></textarea>
+			</label>
+		</div>
 		<p class="hint">
 			{#if job.out_root}
 				Saves the map as it is now, with its walls if made, into {job.out_root}/&lt;name&gt;/:
-				points as PCD and PLY, walls as PLY and OBJ, and a report.
+				points as PCD and PLY, walls as PLY and OBJ, and a report. The Scans page groups scans by
+				cave.
 			{:else}
 				Saves the map as it is now, with its walls if made.
 			{/if}
@@ -193,6 +200,7 @@
 			</ul>
 			<div class="buttons">
 				<button onclick={() => session.reveal('final')}>Open folder</button>
+				<a class="button" href="/scans/{scanId(job.saved.dir)}">See it on the Scans page</a>
 			</div>
 		{/if}
 	</div>
@@ -218,6 +226,24 @@
 				color: $muted;
 				margin-bottom: 6px;
 			}
+		}
+	}
+
+	.more {
+		display: grid;
+		gap: 6px;
+		margin-top: 8px;
+
+		label {
+			display: grid;
+			gap: 3px;
+			margin: 0;
+			font-size: 12.5px;
+		}
+
+		textarea {
+			resize: vertical;
+			font: inherit;
 		}
 	}
 
@@ -255,10 +281,6 @@
 		&.stale {
 			color: $warn;
 		}
-	}
-
-	.show {
-		margin-top: 8px;
 	}
 
 	.progress {
