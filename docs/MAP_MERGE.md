@@ -49,13 +49,44 @@ because a FAST-LIO map repeats every surface many times. Use 0 to keep every poi
   to orbit around it.
 - **Fly through** (F): mouse to look, W A S D to move, E / Q to go up and down, Shift to go
   faster, scroll to change speed, Esc to stop.
-- **Colour by:** height, scan (which file each point came from, to see where they join) or
-  intensity.
-- Point size, depth shading (outlines that show the shape), and R to reset the view. H hides the
-  panel.
+- **3D, Plan (P) and Elevation (E):** plan looks straight down and elevation from the side, both
+  without perspective and with a scale bar. The axes in the corner turn the view to look along
+  an axis when clicked.
+- **Colour by:** height, scan (which file each point came from, to see where they join),
+  intensity, or **Fit**: where the merged scans disagree (below).
+- **Measure** (M): click points along a line; Enter finishes, Backspace takes back a point. Each
+  measurement shows its length, and once the map is levelled its level and vertical parts.
+- **Point info** (I): the coordinates, height, scan, intensity and fit of the point under the
+  cursor. Click the coordinates to copy them.
+- **Cut away:** hide everything above or below a height, *Remove the ceiling* (everything more
+  than a metre above the middle of the view), or a **cross-section** (X): a slice across the
+  passage where you click, which `[` and `]` slide along, that can be turned and thickened, and
+  *Face on* looks at it as an elevation. Chips over the view say what's hidden, and × brings it
+  back.
+- **Markers** (K): named spots (a squeeze, a sump, a survey station). Click one in the list to go
+  there. They're saved with the final scan.
+- **Level** (L, or *Level the map* in Finish): click three points on floor you know is level.
+  Heights, cuts, plans and elevations then use real up, and the final scan is saved level. A
+  scan's own z is the lidar's up when its session started, so it's only roughly vertical.
+- **Save image** (S): a PNG of the view, with the measurements, markers and (in plan and
+  elevation) a scale bar; *Image ×2* at twice the screen's resolution.
+- **Copy link:** the camera, view and colours are kept in the page's address, so a reload or the
+  link comes back to the same view (while `map_merge.sh` runs). Measurements, markers and the
+  levelling are kept for the browser tab.
+- Point size, depth shading (outlines that show the shape), R to reset the view, H to hide the
+  panel, and ? for the list of keys.
 
 The explorer shows up to 4 million points; bigger maps are thinned for display only. The
 explorer's files are part of the tool, so it works without internet.
+
+**Fit** colours each point by how far it lies from the *other* scans' surfaces, in centimetres
+on a colour-blind-safe scale (the slider sets the top, 1-10 cm). It's measured along the other
+surface's normal, so the 2 cm point spacing doesn't add its own centimetre, and only where another
+scan has a point within 25 cm facing the same way. **Grey means not checked** (only one scan saw
+it), not fine. Under about 2 cm is lidar noise (the bench maps fit at 1.0-1.7 cm RMS). The table
+gives each scan's median and 95th percentile, and *Show the worst spot* goes to the 1 m spot that
+disagrees most. Drift inside one session isn't measured: only scans against each other. It takes
+about 5 s per million points, as part of the merge and after each trim.
 
 ## Finishing: trim, walls, save
 
@@ -103,7 +134,12 @@ coarser, up to 800k points, rather than slower.
 | `<name>.ply` | The same, coloured by height |
 | `<name>_walls.ply` | The walls, if made: binary PLY with normals and height colours |
 | `<name>_walls.obj` | The same walls as OBJ, which most 3D programs open (Blender, MeshLab, CloudCompare) |
-| `report.json` | The scans it came from, the merge report, each trim's counts and the walls' settings |
+| `markers.json`, `markers.csv` | The markers, if any: name, x y z (in the saved scan's frame), note |
+| `report.json` | The scans it came from, the merge report, each trim's counts, the walls' settings, the levelling, the markers, and the cave and notes if given |
+
+When the map was levelled, the saved files are turned (about the map's origin, the first file's
+start) so that up is +z; `report.json` keeps the rotation. **Cave** and **Notes** are optional;
+the Scans page groups scans by cave. *See it on the Scans page* opens the saved scan there.
 
 The steps also run from a terminal: `tools/map_merge/finish.py trim|walls|save --help`, using
 `~/livox/venv/bin/python`.
@@ -152,6 +188,29 @@ All tested on 2026-12-05:
 - **Real data:** four separate FAST-LIO maps of the bench-test desk merged in 4 s. Agreement was
   91–99% and RMS 1.0–1.7 cm, with the lidar moved about 0.6 m and 12° between sessions.
 
+## The Scans page
+
+**Scans** (at the top of the panel) lists everything in `~/cave_maps` (the `-o` folder, if given),
+grouped by cave, with a picture from above, the date, points, size and extent. It tells the
+kinds apart by what's in each folder, not by name: final scans (from Save), merges
+(`merged.pcd`), sessions (`map.pcd`, from `slam.sh`), and loose cloud files in other folders.
+Final scans show by default when there are any; the buttons show the others. Search looks at
+names, caves, notes and folders. A folder of folders (one per cave, say) is looked into one level
+down.
+
+Opening a scan shows it in the same 3D viewer with every way of looking at it: colours, cuts and
+sections, measuring, plan and elevation, images, and its saved markers (read-only). The panel
+lists its merge's fit table, trims and walls, and its files to download. **It is view-only:**
+there is no merging, trimming, saving, levelling or marker editing, and the server refuses to
+write in the scan folders anyway (it works on a read-only folder or USB drive). Links to a scan
+keep working across restarts.
+
+The viewer's files for a scan (the points as the browser loads them, its walls, and the picture)
+are made once, the first time it's opened or in the background while the list is shown, and kept
+in `~/.cache/cave-mapping/views` (5 GB at most, least recently opened go first). That takes a few
+seconds for a typical scan, at low priority and one at a time, waiting while a merge runs.
+Changing a scan's files makes them again.
+
 ## Limits and tips
 
 - **Overlap.** Give the sessions a few metres of passage in common, ideally 5 m or more: start a
@@ -187,24 +246,33 @@ cd tools/map_merge/web
 bun install
 bun run watch        # rebuilds web/build on every change; run map_merge.sh in another terminal
 bun run check        # type-check the Svelte and TypeScript
+bun run test         # unit tests (the viewer's geometry)
 bun run format       # Prettier
 ```
 
 | Where | What |
 |---|---|
-| `src/routes/+page.svelte` | The page: the side panel and the 3D view |
-| `src/lib/components/` | Its parts: file list, progress, result table, Finish, view controls |
-| `src/lib/session.svelte.ts` | The files, the jobs on the server, and their state |
-| `src/lib/view.svelte.ts` | How the map is shown (colours, point size, shading) |
-| `src/lib/viewer/` | The three.js viewer: orbit and fly, eye-dome lighting, colours |
+| `src/routes/+page.svelte` | The Merge page: the side panel and the 3D view |
+| `src/routes/scans/` | The Scans page (`+page.svelte`) and one scan (`[id]/+page.svelte`) |
+| `src/lib/components/` | Their parts: `Panel` and `Viewport` (both map pages), view controls, measure, cuts, markers, file list, Finish |
+| `src/lib/session.svelte.ts` | The Merge page's files, its jobs on the server, and their state |
+| `src/lib/view.svelte.ts` | How the map is shown: colours, projection, levelling, cuts, the camera in the URL |
+| `src/lib/tools.svelte.ts` | The tools that take clicks: measure, markers, level, cross-section |
+| `src/lib/library.svelte.ts` | The Scans list: search, filters, sort |
+| `src/lib/keys.ts` | The keyboard shortcuts (one table for the keys, the ? list and the tooltips) |
+| `src/lib/viewer/` | The three.js viewer: shaders, picking, plan/elevation, eye-dome lighting, axes, images |
 | `src/lib/api.ts` | Calls to `server.py` |
+
+On the server, `library.py` lists the scans and `viewdata.py build` makes their view files.
 
 ## Tests
 
 ```bash
-scripts/test_map_merge.sh    # ~6 minutes
+scripts/test_map_merge.sh    # ~7 minutes
 ```
 
-`test_merge.py` covers merging; `test_finish.py` covers trimming, walls, saving, and the
-interface's finishing steps through its HTTP API; `test_web.py` covers how the built interface
-is served.
+`test_merge.py` covers merging; `test_finish.py` covers trimming, walls, saving (levelled, with
+markers), and the interface's finishing steps through its HTTP API; `test_web.py` covers how the
+built interface is served; `test_library.py` covers the Scans page's listing, its view files and
+thumbnails, the fit colouring, and that nothing writes in a read-only library folder. `bun run
+test` in `web/` runs the viewer's unit tests.
