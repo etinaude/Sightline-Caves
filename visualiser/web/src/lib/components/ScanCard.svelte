@@ -1,0 +1,169 @@
+<script lang="ts">
+	// One scan in the Scans page's lists (online or on this computer): its picture from above, name,
+	// facts and badges, opening it when there's something to show. Owner actions go below it.
+	import type { Snippet } from 'svelte';
+
+	let {
+		href,
+		thumb,
+		placeholder = '',
+		name,
+		title,
+		when,
+		facts,
+		badges,
+		flag,
+		problem,
+		foot = true,
+		children
+	}: {
+		href?: string;
+		thumb?: string | null;
+		placeholder?: string; // in place of the picture while there's none
+		name: string;
+		title?: string;
+		when: string;
+		facts: string;
+		badges: string[];
+		flag?: string | null; // a badge that stands out (Hidden)
+		problem?: string | null;
+		foot?: boolean; // whether to show children, below the card
+		children?: Snippet;
+	} = $props();
+</script>
+
+<li>
+	<svelte:element this={href ? 'a' : 'div'} class="card" {href}>
+		<div class="thumb">
+			{#if thumb}
+				<img src={thumb} alt="{name} from above" loading="lazy" />
+			{:else}
+				<span>{placeholder}</span>
+			{/if}
+		</div>
+		<div class="text">
+			<h3 {title}>{name}</h3>
+			<p class="when">{when}</p>
+			<p class="facts">{facts}</p>
+			<p class="badges">
+				{#if flag}<span class="badge flag">{flag}</span>{/if}
+				{#each badges as b (b)}<span class="badge">{b}</span>{/each}
+			</p>
+			{#if problem}<p class="problem">{problem}</p>{/if}
+		</div>
+	</svelte:element>
+	{#if children && foot}<div class="foot">{@render children()}</div>{/if}
+</li>
+
+<style lang="scss">
+	@use 'variables' as *;
+	@use 'mixins' as *;
+
+	li {
+		display: flex;
+		flex-direction: column;
+		background: $item;
+		border: 1px solid $line;
+		border-radius: 10px;
+		overflow: hidden;
+
+		&:has(a.card:hover) {
+			border-color: $button-line;
+		}
+	}
+
+	.card {
+		display: flex;
+		flex-direction: column;
+		flex: 1;
+		color: $text;
+		text-decoration: none;
+	}
+
+	a.card {
+		&:hover {
+			background: $button;
+		}
+
+		&:focus-visible {
+			@include focus-ring;
+		}
+	}
+
+	.thumb {
+		aspect-ratio: 16 / 10;
+		background: $field;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		color: $muted;
+		font-size: 12.5px;
+
+		img {
+			width: 100%;
+			height: 100%;
+			object-fit: contain;
+		}
+	}
+
+	.text {
+		padding: 10px 12px 12px;
+
+		h3 {
+			margin: 0;
+			font-size: 15px;
+			color: $text;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+
+		p {
+			margin: 3px 0 0;
+			font-size: 12.5px;
+		}
+	}
+
+	.when,
+	.facts {
+		color: $muted;
+	}
+
+	.badges {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+		margin-top: 8px !important;
+
+		&:empty {
+			display: none;
+		}
+	}
+
+	.badge {
+		background: $track;
+		border-radius: 4px;
+		padding: 1px 6px;
+		font-size: 11.5px;
+
+		&.flag {
+			background: transparent;
+			border: 1px solid $warn;
+			color: $warn;
+			padding: 0 5px;
+		}
+	}
+
+	.problem {
+		color: $warn;
+	}
+
+	.foot {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 8px 12px;
+		border-top: 1px solid $line;
+		font-size: 12.5px;
+	}
+</style>

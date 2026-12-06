@@ -1,0 +1,30 @@
+@use 'variables' as *;
+
+@mixin button-look {
+	font: inherit;
+	color: $text;
+	background: $button;
+	border: 1px solid $button-line;
+	border-radius: $radius;
+	padding: 7px 12px;
+	cursor: pointer;
+	text-decoration: none;
+
+	&:hover:not(:disabled) {
+		background: $button-l;
+	}
+}
+
+@mixin field {
+	font: inherit;
+	color: $text;
+	background: $field;
+	border: 1px solid $button-line;
+	border-radius: $radius;
+	padding: 6px 8px;
+}
+
+@mixin focus-ring($offset: 2px) {
+	outline: 2px solid $accent;
+	outline-offset: $offset;
+}

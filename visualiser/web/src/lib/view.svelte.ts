@@ -1,0 +1,335 @@
+// The 3D view: its settings (shown in the panel), the levelling and cuts, what's under the
+// cursor, and the Viewer that draws it all. The camera and colouring go into the URL, so a
+// reload comes back to the same view.
+import { readHash, writeHash } from '#lib/hash.ts';
+import type { ColourModeT, MeshHeaderT, ShowT, ViewHeaderT } from '#lib/types/types.ts';
+import { turn, type Frame, type LevelT, type Vec3T } from '#lib/viewer/coords.ts';
+import {
+	Viewer,
+	defaultSlider,
+	type CameraT,
+	type CutsT,
+	type PickT,
+	type ProjectionT
+} from '#lib/viewer/viewer.ts';
+
+// The point under the cursor, with what's known about it.
+export type HoverT = PickT & {
+	intensity: number | null;
+	source: number | null;
+	fit: number | null;
+};
+
+const NO_CUTS: CutsT = { above: null, below: null, section: null };
+const MODES: ColourModeT[] = ['height', 'scan', 'intensity', 'fit'];
+const PROJECTIONS: ProjectionT[] = ['3d', 'plan', 'elevation'];
+
+class View {
+	viewer: Viewer | null = null;
+	unsupported = $state(false); // no WebGL
+	header = $state.raw<ViewHeaderT | null>(null);
+	frame = $state.raw<Frame | null>(null);
+	heights = $state.raw<[number, number]>([0, 1]); // the height colours' range, above the start
+	mode = $state<ColourModeT>('height');
+	pointSize = $state(40);
+	edl = $state(true);
+	showing = $state<ShowT>('walls');
+	hasMesh = $state(false); // walls to show
+	showRemoved = $state(true);
+	flying = $state(false);
+	projection = $state<ProjectionT>('3d');
+	level = $state.raw<LevelT | null>(null);
+	cuts = $state.raw<CutsT>(NO_CUTS);
+	readout = $state(false);
+	hover = $state.raw<HoverT | null>(null);
+	fitMax = $state(0.05); // metres at the top of the fit colours
+	frameNo = $state(0); // frames drawn: the overlay and scale bar follow it
+	scale = $state<number | null>(null); // metres per CSS px, in plan and elevation only
+
+	onClick: ((hit: PickT | null) => void) | null = null; // the active tool's (tools.svelte.ts)
+	#hoverFor = { readout: false, tool: false };
+	#scope = '';
+	#lastLabels = '';
+	#leftInset = 0;
+	#hashTimer: ReturnType<typeof setTimeout> | undefined;
+
+	attach(canvas: HTMLCanvasElement, onError: (title: string, text: string) => void) {
+		try {
+			this.viewer = new Viewer(canvas, {
+				onFly: (on) => (this.flying = on),
+				onError,
+				onClick: (hit) => this.onClick?.(hit),
+				onHover: (hit) => this.#hovered(hit),
+				onRender: () => {
+					this.frameNo++;
+					this.scale = this.viewer?.metresPerPixel() ?? null;
+					this.projection = this.viewer?.projection ?? '3d'; // the axes can change it
+				},
+				onRest: () => this.#rested()
+			});
+			this.viewer.setLeftInset(this.#leftInset);
+			this.viewer.setHover(this.#hoverFor.readout || this.#hoverFor.tool);
+		} catch {
+			this.unsupported = true;
+		}
+	}
+
+	detach() {
+		this.viewer?.dispose();
+		this.viewer = null;
+		this.header = this.frame = this.hover = null;
+		this.hasMesh = false;
+		this.#lastLabels = '';
+	}
+
+	// Which map is shown (a merge job, or a saved scan). Its levelling is remembered per map for
+	// this browser tab; `level` (a saved scan's) wins.
+	setScope(scope: string, level: LevelT | null = null) {
+		if (scope === this.#scope && !level) return;
+		this.#scope = scope;
+		this.level = level ?? load<LevelT>(scope, 'level');
+		this.cuts = NO_CUTS;
+	}
+
+	// keepView: the same map after a trim or undo, so the camera, colours and point size stay.
+	show(header: ViewHeaderT, buf: ArrayBuffer, keepView: boolean) {
+		const viewer = this.viewer;
+		if (!viewer) return;
+		keepView = keepView && this.header !== null;
+		if (!keepView) this.pointSize = defaultSlider(header.spacing);
+		const many = header.labels.length > 1;
+		const usable = (m: ColourModeT) =>
+			!(m === 'intensity' && !header.intensity) &&
+			!(m === 'scan' && !many) &&
+			!(m === 'fit' && !header.fit);
+		let mode = usable(this.mode) ? this.mode : 'height';
+		// New files: show which points came from which.
+		const labels = header.labels.join('\n');
+		if (many && this.#lastLabels !== labels) mode = 'scan';
+		this.#lastLabels = labels;
+		// A link's camera and colours, the first time this map is shown.
+		let camera: CameraT | null = null;
+		if (!keepView) {
+			const hash = readHash();
+			const m = hash.get('m') as ColourModeT;
+			if (MODES.includes(m) && usable(m)) mode = m;
+			camera = parseCamera(hash);
+			this.cuts = NO_CUTS;
+			viewer.setCuts(NO_CUTS);
+		}
+		this.mode = mode;
+		viewer.show(header, buf, { keepView, mode, pointSize: this.pointSize, level: this.level });
+		if (camera) viewer.setCamera(camera);
+		this.projection = viewer.projection;
+		this.heights = viewer.heights;
+		this.frame = viewer.frame;
+		this.header = header;
+	}
+
+	// New names for the scans a map was merged from: only the legend and readout use them.
+	relabel(labels: string[]) {
+		if (!this.header) return;
+		this.#lastLabels = labels.join('\n');
+		this.header = { ...this.header, labels };
+	}
+
+	setRemoved(buf: ArrayBuffer | null) {
+		this.viewer?.setRemoved(buf);
+	}
+
+	setMesh(header: MeshHeaderT, buf: ArrayBuffer) {
+		this.viewer?.setMesh(header, buf);
+		this.hasMesh = true;
+	}
+
+	clearMesh() {
+		this.viewer?.clearMesh();
+		this.hasMesh = false;
+	}
+
+	setMode(mode: ColourModeT) {
+		this.mode = mode;
+		this.viewer?.setMode(mode);
+		this.#rested();
+	}
+
+	setPointSize(slider: number) {
+		this.pointSize = slider;
+		this.viewer?.setPointSize(slider);
+	}
+
+	setEdl(on: boolean) {
+		this.edl = on;
+		this.viewer?.setEdl(on);
+	}
+
+	setShow(what: ShowT) {
+		this.showing = what;
+		this.viewer?.setShow(what);
+	}
+
+	setShowRemoved(on: boolean) {
+		this.showRemoved = on;
+		this.viewer?.setShowRemoved(on);
+	}
+
+	setFitMax(metres: number) {
+		this.fitMax = metres;
+		this.viewer?.setFitMax(metres);
+	}
+
+	setLeftInset(px: number) {
+		this.#leftInset = px;
+		this.viewer?.setLeftInset(px);
+	}
+
+	// ------------------------------------------------------------ the camera
+
+	setProjection(p: ProjectionT) {
+		this.viewer?.setProjection(p);
+		this.#rested();
+	}
+
+	resetView() {
+		this.viewer?.resetView();
+		this.#rested();
+	}
+
+	startFlying() {
+		this.viewer?.startFlying();
+	}
+
+	lookAt(p: Vec3T) {
+		this.viewer?.lookAt(p);
+	}
+
+	// The view in the URL, a moment after the camera stops.
+	#rested() {
+		clearTimeout(this.#hashTimer);
+		this.#hashTimer = setTimeout(() => {
+			const c = this.viewer?.getCamera();
+			if (!c || !this.header) return;
+			writeHash({
+				v: [...c.position, ...c.target, c.height].map((v) => v.toFixed(2)).join(','),
+				p: c.projection === '3d' ? null : c.projection,
+				m: this.mode
+			});
+		}, 300);
+	}
+
+	// ------------------------------------------------------------ levelling and cuts
+
+	setLevel(level: LevelT | null) {
+		this.level = level;
+		save(this.#scope, 'level', level);
+		// The cuts were placed along the old up.
+		this.setCuts(NO_CUTS);
+		this.viewer?.setLevel(level);
+		this.frame = this.viewer?.frame ?? null;
+		this.heights = this.viewer?.heights ?? this.heights;
+		this.#rested();
+	}
+
+	setCuts(cuts: CutsT) {
+		this.cuts = cuts;
+		this.viewer?.setCuts(cuts);
+	}
+
+	// Hide everything more than a metre above the middle of the view: the ceiling.
+	cutCeiling() {
+		const c = this.viewer?.getCamera();
+		if (!c || !this.frame) return;
+		this.setCuts({ ...this.cuts, above: Math.round((this.frame.height(c.target) + 1) * 10) / 10 });
+	}
+
+	placeSection(p: Vec3T, thickness = 0.2) {
+		const section = this.viewer?.sectionAt(p, thickness);
+		if (section) this.setCuts({ ...this.cuts, section });
+	}
+
+	// Slide the section along its normal by `steps` of its thickness.
+	moveSection(steps: number) {
+		const s = this.cuts.section;
+		if (!s) return;
+		const d = s.thickness * steps;
+		const centre = s.centre.map((v, i) => v + s.normal[i] * d) as Vec3T;
+		this.setCuts({ ...this.cuts, section: { ...s, centre } });
+	}
+
+	turnSection(degrees: number) {
+		const s = this.cuts.section;
+		if (!s || !this.frame) return;
+		this.setCuts({
+			...this.cuts,
+			section: { ...s, normal: turn(s.normal, this.frame.up, degrees) }
+		});
+	}
+
+	setSectionThickness(thickness: number) {
+		const s = this.cuts.section;
+		if (s) this.setCuts({ ...this.cuts, section: { ...s, thickness } });
+	}
+
+	faceSection() {
+		if (this.cuts.section) this.viewer?.faceSection(this.cuts.section);
+		this.#rested();
+	}
+
+	// ------------------------------------------------------------ what's under the cursor
+
+	setReadout(on: boolean) {
+		this.readout = on;
+		this.#wantHover('readout', on);
+	}
+
+	setToolActive(on: boolean) {
+		if (this.viewer) this.viewer.toolActive = on;
+		this.#wantHover('tool', on);
+	}
+
+	#wantHover(who: 'readout' | 'tool', on: boolean) {
+		this.#hoverFor[who] = on;
+		const any = this.#hoverFor.readout || this.#hoverFor.tool;
+		this.viewer?.setHover(any);
+		if (!any) this.hover = null;
+	}
+
+	#hovered(hit: PickT | null) {
+		const info = hit?.index != null ? this.viewer?.pointInfo(hit.index) : null;
+		this.hover = hit && {
+			...hit,
+			intensity: info?.intensity ?? null,
+			source: info?.source ?? null,
+			fit: info?.fit ?? null
+		};
+	}
+}
+
+function parseCamera(hash: URLSearchParams): CameraT | null {
+	const v = (hash.get('v') ?? '').split(',').map(Number);
+	if (v.length !== 7 || !v.every(Number.isFinite)) return null;
+	const p = hash.get('p') as ProjectionT;
+	return {
+		position: [v[0], v[1], v[2]],
+		target: [v[3], v[4], v[5]],
+		height: v[6],
+		projection: PROJECTIONS.includes(p) ? p : '3d'
+	};
+}
+
+// Per-map memory for this browser tab.
+export function load<T>(scope: string, what: string): T | null {
+	try {
+		return scope
+			? JSON.parse(sessionStorage.getItem(`cave-mapping:${scope}:${what}`) ?? 'null')
+			: null;
+	} catch {
+		return null;
+	}
+}
+
+export function save(scope: string, what: string, value: unknown) {
+	if (scope) sessionStorage.setItem(`cave-mapping:${scope}:${what}`, JSON.stringify(value));
+}
+
+export const view = new View();

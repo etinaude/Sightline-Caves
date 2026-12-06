@@ -1,0 +1,436 @@
+// The dropped files, the merge of them on the server, and the finishing steps since (trim, walls,
+// save). The server runs one task at a time per job; this polls it and loads what it makes.
+import { replaceState } from '$app/navigation';
+import { api, apiBuffer, apiJson, message, upload } from '#lib/api.ts';
+import { defaultName, extOf, isCloud, newId, type FoundT } from '#lib/files.ts';
+import { writeHash } from '#lib/hash.ts';
+import { tools } from '#lib/tools.svelte.ts';
+import type {
+	AlertT,
+	FileItemT,
+	JobT,
+	MeshHeaderT,
+	StageT,
+	TaskT,
+	ViewHeaderT
+} from '#lib/types/types.ts';
+import { view } from '#lib/view.svelte.ts';
+
+const FAILED: Partial<Record<TaskT, string>> = {
+	trim: "Couldn't trim",
+	walls: "Couldn't make the walls",
+	save: "Couldn't save"
+};
+const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export const isMerge = (s: JobT) => !s.task || s.task === 'merge';
+export const currentStage = (s: JobT): StageT | null => s.stages?.at(-1) ?? null;
+
+// A number setting, or the fallback when it's empty or out of range.
+const setting = (v: number | null | undefined, fallback: number) =>
+	typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : fallback;
+
+class Session {
+	jobId = $state<string | null>(null);
+	job = $state.raw<JobT>({ state: 'idle' });
+	files = $state<FileItemT[]>([]);
+	settings = $state({
+		minOverlap: 5 as number | null,
+		voxel: null as number | null,
+		resolution: 0.02 as number | null
+	});
+	trimStrength = $state('normal');
+	wallsDetail = $state('normal');
+	finalName = $state('');
+	cave = $state(''); // kept between saves: the next scan is often of the same cave
+	notes = $state('');
+
+	log = $state(''); // the merge's
+	mergeBar = $state(0);
+	finishMsg = $state(''); // the latest line of a finishing step's log
+	finishBar = $state(0);
+	progressShown = $state(false);
+	resultShown = $state(false);
+	error = $state.raw<AlertT | null>(null);
+	finishError = $state.raw<AlertT | null>(null);
+
+	#uploading = false;
+	#polling = false;
+	#logCount = 0;
+	#uploads = new Map<string, () => void>(); // file id -> abort
+
+	get busy() {
+		return this.job.state === 'running';
+	}
+
+	get stage() {
+		return currentStage(this.job);
+	}
+
+	get pending() {
+		return this.files.some((f) => f.status === 'queued' || f.status === 'uploading');
+	}
+
+	get ready() {
+		return this.files.filter((f) => f.status === 'ready').length;
+	}
+
+	get runLabel() {
+		if (this.pending) return 'Uploading…';
+		if (this.busy) return 'Working…';
+		return this.ready === 0 ? 'Merge' : this.ready === 1 ? 'View' : `Merge ${this.ready} files`;
+	}
+
+	setError(title: string, text?: string | null) {
+		this.error = { title, text: text || '' };
+	}
+
+	setFinishError(title: string, text?: string | null) {
+		this.finishError = { title, text: text || '' };
+	}
+
+	// ------------------------------------------------------------ files
+
+	#uniqueLabel(label: string) {
+		let out = label;
+		for (let n = 2; this.files.some((f) => f.label === out); n++) out = `${label} (${n})`;
+		return out;
+	}
+
+	addFiles(found: FoundT[]) {
+		if (!found.length) return;
+		for (const { file, label } of found) {
+			const f: FileItemT = {
+				id: newId(),
+				label: this.#uniqueLabel(label),
+				size: file.size,
+				file,
+				status: 'queued',
+				progress: 0,
+				msg: ''
+			};
+			if (!isCloud(file.name)) {
+				f.status = 'error';
+				f.msg = `Can't read ${extOf(file.name) || 'this'} files; use PCD, PLY, XYZ or PTS`;
+			} else if (file.size === 0) {
+				f.status = 'error';
+				f.msg = 'The file is empty';
+			}
+			this.files.push(f);
+		}
+		this.#pumpUploads();
+	}
+
+	async #ensureJob() {
+		if (this.jobId) return;
+		this.#useJob((await apiJson<{ id: string }>('jobs', { method: 'POST' })).id);
+	}
+
+	// This page's job: in the URL, and the map its levelling, measurements and markers belong to.
+	#useJob(id: string) {
+		this.jobId = id;
+		writeHash({ job: id });
+		view.setScope(`job:${id}`);
+		tools.setScope(`job:${id}`, true);
+	}
+
+	async #pumpUploads() {
+		if (this.#uploading) return;
+		this.#uploading = true;
+		try {
+			await this.#ensureJob();
+			for (let f; (f = this.files.find((x) => x.status === 'queued'));) {
+				f.status = 'uploading';
+				try {
+					await this.#upload(f);
+					if (f.status === 'uploading') f.status = 'ready';
+				} catch (err) {
+					if (f.status === 'uploading') {
+						f.status = 'error';
+						f.msg = message(err);
+					}
+				}
+			}
+		} catch (err) {
+			this.setError('Upload failed', message(err));
+		} finally {
+			this.#uploading = false;
+		}
+	}
+
+	async #upload(f: FileItemT) {
+		const { done, abort } = upload(
+			`jobs/${this.jobId}/files/${f.id}`,
+			f.file!,
+			f.label,
+			(p) => (f.progress = p)
+		);
+		this.#uploads.set(f.id, abort);
+		try {
+			await done;
+		} finally {
+			this.#uploads.delete(f.id);
+		}
+	}
+
+	async removeFile(f: FileItemT) {
+		if (this.busy) return;
+		const i = this.files.indexOf(f);
+		if (i < 0) return;
+		this.files.splice(i, 1);
+		const was = f.status;
+		f.status = 'removed';
+		if (was === 'uploading') this.#uploads.get(f.id)?.();
+		if ((was === 'ready' || was === 'uploading') && this.jobId) {
+			await api(`jobs/${this.jobId}/files/${f.id}`, { method: 'DELETE' }).catch(() => {});
+		}
+	}
+
+	// Move file `id` to before `beforeId` (null: to the end).
+	moveFile(id: string, beforeId: string | null) {
+		const from = this.files.findIndex((f) => f.id === id);
+		if (from < 0 || id === beforeId) return;
+		const [f] = this.files.splice(from, 1);
+		const to = beforeId === null ? -1 : this.files.findIndex((x) => x.id === beforeId);
+		this.files.splice(to < 0 ? this.files.length : to, 0, f);
+	}
+
+	async clear() {
+		this.error = null;
+		this.resultShown = false;
+		this.progressShown = false;
+		this.job = { state: 'idle' }; // hides the finishing steps until the next merge
+		for (const f of [...this.files]) await this.removeFile(f);
+	}
+
+	// ------------------------------------------------------------ merging
+
+	async runMerge() {
+		const ready = this.files.filter((f) => f.status === 'ready');
+		if (!ready.length || !this.jobId) return;
+		this.error = null;
+		this.resultShown = false;
+		const s = this.settings;
+		try {
+			await api(`jobs/${this.jobId}/run`, {
+				method: 'POST',
+				json: {
+					order: ready.map((f) => f.id),
+					min_overlap: setting(s.minOverlap, 5),
+					voxel: setting(s.voxel, 0),
+					resolution: setting(s.resolution, 0.02)
+				}
+			});
+		} catch (err) {
+			this.setError("Couldn't start", message(err));
+			return;
+		}
+		// A new map: the old one's levelling, measurements and markers don't fit it.
+		tools.clear();
+		view.setLevel(null);
+		this.#logCount = 0;
+		this.log = '';
+		this.mergeBar = 0;
+		this.progressShown = true;
+		this.finishError = null;
+		this.job = { state: 'running', task: 'merge' };
+		this.#poll();
+	}
+
+	async cancel(fromFinish = false) {
+		try {
+			await api(`jobs/${this.jobId}/cancel`, { method: 'POST' });
+		} catch (err) {
+			if (fromFinish) this.setFinishError('Cancel failed', message(err));
+			else this.setError('Cancel failed', message(err));
+		}
+	}
+
+	async #poll() {
+		if (this.#polling) return;
+		this.#polling = true;
+		try {
+			for (;;) {
+				const s = await apiJson<JobT>(`jobs/${this.jobId}?since=${this.#logCount}`);
+				const lines = s.log ?? [];
+				if (isMerge(s)) {
+					if (lines.length) this.log += lines.join('\n') + '\n';
+					this.mergeBar = s.progress ?? 0;
+				} else {
+					if (lines.length) this.finishMsg = lines[lines.length - 1];
+					this.finishBar = s.progress ?? 0;
+				}
+				this.#logCount = s.log_total ?? 0;
+				this.job = s;
+				if (s.state !== 'running') {
+					await this.#finished(s);
+					break;
+				}
+				await sleep(400);
+			}
+		} catch (err) {
+			this.job = { state: 'idle' };
+			this.setError('Lost contact', message(err));
+		} finally {
+			this.#polling = false;
+			this.#nameIfNeeded();
+		}
+	}
+
+	#showFailure(s: JobT) {
+		if (isMerge(s)) {
+			this.setError(s.result ? 'Something went wrong' : "Can't merge these files", s.error);
+		} else {
+			this.setFinishError(FAILED[s.task!] || 'Something went wrong', s.error);
+		}
+	}
+
+	async #finished(s: JobT) {
+		if (s.state === 'failed') return this.#showFailure(s);
+		if (s.state !== 'done') return;
+		if (isMerge(s)) {
+			this.resultShown = true;
+			this.finalName = defaultName();
+			if (s.view) await this.#loadStage(s, false);
+		} else if (s.task === 'trim') {
+			await this.#loadStage(s, true);
+		} else if (s.task === 'walls') {
+			await this.#loadMesh();
+			view.setShow('walls');
+		} else if (s.task === 'save') {
+			this.finalName = defaultName();
+		}
+	}
+
+	#nameIfNeeded() {
+		if (this.stage && !this.finalName) this.finalName = defaultName();
+	}
+
+	// The current stage of the map: its points, what its trim removed, and its walls.
+	async #loadStage(s: JobT, keepView: boolean) {
+		try {
+			const header = await apiJson<ViewHeaderT>(`jobs/${this.jobId}/view.json`);
+			view.show(header, await apiBuffer(`jobs/${this.jobId}/view.bin`), keepView);
+			const stage = currentStage(s);
+			const trimmed = stage?.kind === 'trim' && stage.info?.removed;
+			view.setRemoved(trimmed ? await apiBuffer(`jobs/${this.jobId}/removed.bin`) : null);
+			if (stage?.walls.length) await this.#loadMesh();
+			else view.clearMesh();
+		} catch (err) {
+			this.setError("Couldn't show the map", message(err));
+		}
+	}
+
+	async #loadMesh() {
+		try {
+			const header = await apiJson<MeshHeaderT>(`jobs/${this.jobId}/mesh.json`);
+			view.setMesh(header, await apiBuffer(`jobs/${this.jobId}/mesh.bin`));
+		} catch (err) {
+			this.setFinishError("Couldn't show the walls", message(err));
+		}
+	}
+
+	// A merge to show straight away (map_merge.sh --view), this page's earlier one on reload, or
+	// the one in hand when coming back from the Scans page.
+	async restore() {
+		if (this.jobId) {
+			this.#useJob(this.jobId);
+			if (this.job.view) await this.#loadStage(this.job, false); // under a running step too
+			if (this.busy) this.#poll();
+			return;
+		}
+		const m = location.hash.match(/job=([A-Za-z0-9_-]+)/);
+		if (!m) return;
+		let s: JobT;
+		try {
+			s = await apiJson<JobT>(`jobs/${m[1]}`);
+		} catch {
+			replaceState(location.pathname, {}); // from an earlier run of the server
+			return;
+		}
+		this.#useJob(m[1]);
+		this.job = s;
+		this.files = (s.files ?? []).map((f): FileItemT => ({
+			...f,
+			status: 'ready',
+			progress: 1,
+			msg: ''
+		}));
+		if (s.result) this.resultShown = true;
+		if (s.state === 'running') {
+			if (isMerge(s)) this.progressShown = true;
+			else if (s.view) await this.#loadStage(s, false); // the map so far, under the running step
+			this.#poll();
+			return;
+		}
+		if (s.view) await this.#loadStage(s, false);
+		if (s.state === 'failed') this.#showFailure(s);
+		this.#nameIfNeeded();
+	}
+
+	// ------------------------------------------------------------ finishing
+
+	async runStep(step: TaskT, body: object) {
+		if (this.busy) return;
+		this.finishError = null;
+		this.error = null;
+		try {
+			await api(`jobs/${this.jobId}/${step}`, { method: 'POST', json: body });
+		} catch (err) {
+			this.setFinishError(FAILED[step] || "Couldn't start", message(err));
+			return;
+		}
+		this.#logCount = 0;
+		this.finishMsg = 'Starting…';
+		this.finishBar = 0;
+		this.job = { ...this.job, state: 'running', task: step };
+		this.#poll();
+	}
+
+	async undo() {
+		this.finishError = null;
+		try {
+			await api(`jobs/${this.jobId}/undo`, { method: 'POST' });
+			const s = await apiJson<JobT>(`jobs/${this.jobId}?since=${this.#logCount}`);
+			this.#logCount = s.log_total ?? 0;
+			this.job = s;
+			await this.#loadStage(s, true);
+		} catch (err) {
+			this.setFinishError("Couldn't undo", message(err));
+		}
+	}
+
+	saveFinal() {
+		const name = this.finalName.trim().replace(/\s+/g, '_');
+		this.finalName = name;
+		if (!NAME.test(name)) {
+			this.setFinishError(
+				"Can't use that name",
+				'Use letters, digits, - _ and . only, starting with a letter or digit.'
+			);
+			return;
+		}
+		this.runStep('save', {
+			name,
+			level: view.level,
+			cave: this.cave.trim(),
+			notes: this.notes.trim(),
+			markers: tools.markers.map((m) => ({ name: m.name, note: m.note, p: m.p }))
+		});
+	}
+
+	async reveal(what: 'merge' | 'final') {
+		try {
+			await api(`jobs/${this.jobId}/reveal`, {
+				method: 'POST',
+				json: what === 'final' ? { what } : undefined
+			});
+		} catch (err) {
+			if (what === 'final') this.setFinishError("Couldn't open the folder", message(err));
+			else this.setError("Couldn't open the folder", message(err));
+		}
+	}
+}
+
+export const session = new Session();

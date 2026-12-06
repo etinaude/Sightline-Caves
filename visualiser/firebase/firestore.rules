@@ -1,0 +1,79 @@
+rules_version = '2';
+
+// Firestore rules for the online scan library (see docs/WEBSITE.md).
+//
+// A template: scripts/map_merge_firebase.sh replaces __OWNER_EMAIL__ and writes the result to
+// firebase/.generated/ (gitignored), which firebase.json points at. Don't deploy this file as is.
+//
+// - Anyone may read a scan whose `public` is true; the owner reads them all. Rules aren't filters,
+//   so the public list must query where('public', '==', true).
+// - Only the owner writes, and only documents of the expected shape.
+// - meta/owner is readable by the owner alone: the app reads it to learn whether the signed-in
+//   user is the owner (a permission error means no), so the email never appears in the app.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOwner() {
+      return request.auth != null
+        && request.auth.token.email == '__OWNER_EMAIL__'
+        && request.auth.token.email_verified == true;
+    }
+
+    function stringUpTo(v, max) {
+      return v is string && v.size() <= max;
+    }
+
+    function nullOrStringUpTo(v, max) {
+      return v == null || stringUpTo(v, max);
+    }
+
+    function nullOrMap(v) {
+      return v == null || v is map;
+    }
+
+    function listUpTo(v, max) {
+      return v is list && v.size() <= max;
+    }
+
+    // Optional fields are read with get(key, default), the default being a value that passes.
+    function valid(d) {
+      return d.keys().hasOnly(['name', 'cave', 'notes', 'labels', 'public', 'savedAt',
+                               'createdAt', 'updatedAt', 'points', 'smallPoints', 'percent',
+                               'levelled', 'walls', 'trims', 'markers', 'merge', 'view', 'mesh',
+                               'source', 'files', 'format'])
+        && d.keys().hasAll(['name', 'public', 'files', 'view', 'format'])
+        && stringUpTo(d.name, 200) && d.name.size() >= 1
+        && d.public is bool
+        && d.files is map
+        && d.view is map
+        && d.format == 1
+        && nullOrStringUpTo(d.get('cave', null), 200)
+        && nullOrStringUpTo(d.get('notes', null), 5000)
+        && listUpTo(d.get('labels', []), 256)
+        && listUpTo(d.get('markers', []), 2000)
+        && nullOrStringUpTo(d.get('savedAt', null), 100)
+        && d.get('createdAt', request.time) is timestamp
+        && d.get('updatedAt', request.time) is timestamp
+        && d.get('points', 0) is int
+        && d.get('smallPoints', 0) is int
+        && d.get('percent', 0) is number
+        && d.get('levelled', false) is bool
+        && d.get('trims', 0) is int
+        && nullOrMap(d.get('walls', null))
+        && nullOrMap(d.get('merge', null))
+        && nullOrMap(d.get('mesh', null))
+        && d.get('source', {}) is map;
+    }
+
+    match /scans/{id} {
+      allow get, list: if resource.data.public == true || isOwner();
+      allow create, update: if isOwner() && valid(request.resource.data);
+      allow delete: if isOwner();
+    }
+
+    match /meta/owner {
+      allow read, write: if isOwner();
+    }
+
+    // Everything else is denied: no rule allows it.
+  }
+}

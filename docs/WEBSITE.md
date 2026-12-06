@@ -1,0 +1,179 @@
+# The website: the public scan library
+
+The website lists the published scans and opens each in the 3D viewer, with every way of looking
+at it (colours, plan and elevation, cuts and sections, measuring, markers), and downloads of the
+small copy and of every point. Nobody signs in there and nothing there changes a scan: scans are
+published, edited, hidden and deleted from the editor (`scripts/map_merge.sh`, see
+[MAP_MERGE.md](MAP_MERGE.md#publishing-and-managing-the-online-library)).
+
+```
+  on the computer with the scans                        online
+ ┌──────────────────────────────────┐        ┌───────────────────────────────────────┐
+ │ scripts/livox/*.sh  record, SLAM │        │ Firebase (project cave-mapping)       │
+ │ scripts/map_merge.sh  the editor │─owner─▶│   Firestore: each scan's details      │
+ │   merge · trim · walls · save    │ signed │   Storage:   each scan's files        │
+ │   publish · edit · hide · delete │   in   │   Auth:      the owner's Google login │
+ └──────────────────────────────────┘        └──────────────────▲────────────────────┘
+                                                                │ reads public scans
+                                             ┌──────────────────┴────────────────────┐
+                                             │ Cloudflare Pages: the website         │
+                                             │ static files, no server of ours       │
+                                             └───────────────────────────────────────┘
+```
+
+It is the website build of the same Svelte app as the editor (`visualiser/web`, `bun run build`
+into `web/build`): the Scans list and a scan's page, without the editor's pages, sign-in or the
+local server. Its JavaScript reads the public scans' details from Firestore and fetches their
+files from Storage itself, so hosting it is just serving files.
+
+## Putting it on Cloudflare Pages (once)
+
+In the Cloudflare dashboard: **Workers & Pages → Create → Pages → Connect to Git**, pick this
+repository, and set:
+
+| Setting | Value |
+|---|---|
+| Production branch | `main` |
+| Framework preset | None |
+| Root directory (under *Advanced*) | `visualiser/web` |
+| Build command | `bun install --frozen-lockfile && bun run check && bun run build` |
+| Build output directory | `build` |
+| Variables (for Production and Preview) | `SKIP_DEPENDENCY_INSTALL` = `1`, `BUN_VERSION` = `1.4.5`, and the six `VITE_FIREBASE_*` from `visualiser/web/.env` |
+
+Then, under the project's **Settings**:
+
+- **Build watch paths**, include `visualiser/web/*`, so pushes that change only the scanning
+  scripts or the docs don't rebuild the site.
+- **Custom domains**: add the site's address. With the domain's DNS on Cloudflare it makes the
+  record itself; delete any older record for that name first (one left pointing at Firebase
+  Hosting gives error 525).
+
+From then on every push to `main` that touches the website rebuilds and publishes it, and a push
+to any other branch gets its own preview at `<branch>.<project>.pages.dev`. Previews read the
+real library, which is harmless: the site only reads. If the build fails (a type error, say),
+the site stays as it was.
+
+`SKIP_DEPENDENCY_INSTALL` stops Pages installing the packages its own way, so the build command's
+`bun install` uses the lockfile. If a build says `vite: command not found`, the dev packages
+weren't installed: check that `NODE_ENV` isn't set to `production` in the variables.
+
+- **Caching.** `web/static/_headers` tells Pages to let browsers keep the hashed files under
+  `/_app/immutable/` for good.
+- **Page addresses.** There is no `404.html`, so Pages answers every address that isn't a file
+  with `index.html`, and the app shows the right page (or its own *No such page*).
+
+**From a terminal instead** (no Git connection; needs `bunx wrangler login` once):
+
+```bash
+cd visualiser/web && bun run build && bunx wrangler pages deploy build --project-name <project>
+```
+
+## The Firebase side (once)
+
+The website and the editor share one Firebase project, `cave-mapping`.
+
+1. In the [Firebase console](https://console.firebase.google.com/project/cave-mapping):
+   - Storage. It needs the Blaze plan, so set a budget alert.
+   - Firestore, in production mode, in the same location as Storage.
+   - Authentication with the Google provider (only the editor signs in).
+2. `visualiser/web/.env`: the web app's config (Project settings → Your apps), as in
+   `web/.env.example`. `visualiser/.env`: `OWNER_EMAIL=`, the owner's Google address. Both are
+   kept out of git. The website gets the same six `VITE_FIREBASE_*` values from Cloudflare's
+   variables instead.
+3. `scripts/map_merge_firebase.sh deploy`: the security rules. It stops if Firestore has no
+   database yet, because deploying the rules would otherwise create one in the US, and its
+   location can't be changed.
+4. `scripts/map_merge_firebase.sh cors` (needs `gcloud` signed in as the owner). This lets
+   browsers on any site fetch the scans' files. Without it a published scan won't open ("Can't
+   download the scan's files"), because Storage serves the files without the header browsers
+   need.
+5. Restrict the API key (Google Cloud console → APIs & Services → Credentials → *Browser key* →
+   Websites). Allow:
+   - the site's address, e.g. `scans.example.org/*`;
+   - `*.<project>.pages.dev/*` for the previews;
+   - `localhost/*` for the editor.
+
+   Auth's *Authorized domains* need only `localhost`.
+
+**Moving off Firebase Hosting:** the site used to be on Firebase Hosting, at
+`cave-mapping.web.app`. Once the Cloudflare site works, take the old one down with
+`firebase hosting:disable --project cave-mapping`. Then delete the App Hosting backend (Firebase
+console → App Hosting) and the repository's `FIREBASE_SERVICE_ACCOUNT_CAVE_MAPPING` and
+`VITE_FIREBASE_*` GitHub secrets: nothing uses them now.
+
+## Security
+
+The rules are templates in `visualiser/firebase/`. The owner's address is filled in when they
+are deployed, so it never appears in the app.
+
+- Anyone may read a public scan's details. Only the owner, by verified Google address, may write
+  anything or read hidden scans.
+- Files are read through the download links in a scan's details, so Storage itself is closed to
+  everyone but the owner.
+- The web config in the site's JavaScript isn't a secret: every Firebase site has one. The rules
+  are what protect the data, and restricting the API key (step 5) stops other sites from using
+  your quota.
+- The editor finds out whether the signed-in user is the owner by trying to read `meta/owner`,
+  which only the owner may read.
+
+## Trying it on the emulators
+
+```bash
+scripts/map_merge_firebase.sh emulators                 # Firebase on this computer, and the website
+                                                        # on it at http://localhost:5050 (Ctrl-C stops)
+MAP_MERGE_EMULATORS=1 scripts/map_merge.sh              # the editor on them, in another terminal
+scripts/map_merge_firebase.sh test                      # the security rules' tests
+```
+
+The emulators run a demo project, `demo-cave-mapping`, that can't reach the real one, and their
+data is gone when they stop. To sign in to the editor as the owner there, run
+`__testSignIn('owner@example.test')` in the browser's console: only emulator builds have it. The
+next `map_merge.sh` without `MAP_MERGE_EMULATORS` builds the editor for the real library again.
+The emulators need Java 21 and the Firebase CLI (`npm install -g firebase-tools`).
+
+## The data
+
+Each published scan is stored twice. The formats were chosen by measuring them on the real
+Mid-360S map (`map.pcd`, 94,692 points) and on a realistic synthetic 5-million-point passage.
+Sizes are in bytes per point.
+
+**Every point** (the archive, downloaded rarely): **LAZ**, as `publish.py` writes it.
+
+| Format | Real map | 5 M passage |
+|---|---|---|
+| The original file (the real map's PCD also holds normals) | 32.0 | 17.0 |
+| PCD or PLY, binary, xyz + intensity + source | 16.0 | 17.0 |
+| PCD, LZF-compressed | 15.3 | 14.8 |
+| xz -9 of the PCD | 12.3 | 11.9 |
+| LAS 1.4 (uncompressed) | 34.0 | 34.0 |
+| **LAZ** (0.1 mm steps, exact float intensity) | **8.4** | **7.6** |
+
+LAZ is the smallest of them. It is also effectively lossless: positions come back within
+0.05 mm, against about 2 cm of lidar noise, and intensity and source exactly. It is the standard
+for lidar, opened by CloudCompare, PDAL, QGIS and LAStools, and it carries the scan's name and
+labels in its metadata. Dropping the exact float intensity, or using 1 mm steps, would save about
+15%; that's not worth it for a file that's rarely fetched.
+
+**The small copy** (what the viewer loads): the viewer's own format, `view.bin.gz`.
+
+| Format | 150 k points |
+|---|---|
+| `view.bin.gz`: float32 xyz + 1-byte intensity, source and fit, gzipped | 12.0 |
+| PLY, gzipped | 13.7 |
+| LAZ, cut down to 1 mm and 8-bit intensity | 5.1 |
+| `view.bin.gz` with xyz as 16-bit steps over the scan's box | 6.9 |
+
+`view.bin` goes straight into the GPU's buffers, with no parsing and no decoder to download.
+LAZ is smaller, but the browser would need a 250 kB WebAssembly decoder and several times longer
+to unpack it. PLY and PCD are bigger and have to be parsed. The small copy is also offered as a
+PLY download, because PLY opens in MeshLab, Blender and CloudCompare alike.
+
+**Next steps:**
+
+- **16-bit positions in `view.bin`.** This would make the viewer's download about 40% smaller,
+  still with no parsing. The steps are 0.1–3 mm for a few hundred metres of cave.
+- **COPC, for very large systems.** For tens of kilometres and hundreds of millions of points, a
+  single map can't load whole. COPC (Cloud Optimized Point Cloud) is still a LAZ file, but its
+  points are stored in an octree of chunks, so a viewer fetches only the part and detail in view.
+  One file would then be both the archive and what the website streams. It needs a COPC writer
+  (PDAL or untwine) and level-of-detail loading in the viewer.

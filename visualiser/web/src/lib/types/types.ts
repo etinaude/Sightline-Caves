@@ -1,0 +1,242 @@
+// What map_merge.sh's server sends (server.py's Job.status() and the files it serves).
+
+export type TaskT = 'merge' | 'trim' | 'walls' | 'save';
+export type JobStateT = 'idle' | 'running' | 'done' | 'failed' | 'cancelled';
+
+export type FitT = {
+	overlap: number;
+	agreement: number;
+	rms_m: number;
+};
+
+export type ReportFileT = {
+	label: string;
+	index: number;
+	points_used: number;
+	fit?: FitT | null;
+};
+
+export type ReportT = {
+	files: ReportFileT[];
+	points: number;
+};
+
+// The merge's 'done' event.
+export type ResultT = {
+	out_dir?: string | null;
+	report?: ReportT | null;
+	labels?: string[];
+	warnings?: string[];
+};
+
+export type TrimInfoT = {
+	points: number;
+	kept: number;
+	removed: number;
+	alone: number;
+	off_surface: number;
+	clump_points: number;
+	clumps: number;
+};
+
+export type WallsInfoT = {
+	triangles: number;
+	spacing_m: number;
+};
+
+// The merged map, then each trim of it.
+export type StageT = {
+	kind: 'merge' | 'trim';
+	info: TrimInfoT | null;
+	walls: WallsInfoT[];
+};
+
+export type SavedT = {
+	dir: string;
+	files: string[];
+};
+
+export type JobT = {
+	id?: string;
+	state: JobStateT;
+	task?: TaskT | null;
+	progress?: number;
+	log?: string[];
+	log_total?: number;
+	error?: string | null;
+	result?: ResultT | null;
+	view?: boolean;
+	saved?: SavedT | null;
+	stages?: StageT[];
+	files?: { id: string; label: string; size: number }[];
+	out_root?: string;
+};
+
+// view.json: the points in view.bin are float32 xyz relative to `centre`, then uint8
+// intensity, then uint8 source (which input file each point came from), then (with `fit`)
+// uint8 fit: 0-254 is 0-10 cm on a square-root scale, 255 not checked.
+export type ViewHeaderT = {
+	total: number;
+	shown: number;
+	centre: [number, number, number];
+	min: [number, number, number];
+	max: [number, number, number];
+	labels: string[];
+	intensity: boolean;
+	spacing: number;
+	fit?: FitSummaryT | null; // with 2 or more scans: view.bin has a fit byte per point too
+};
+
+// Where the merged scans disagree, per scan (centimetres), and the worst spot.
+export type FitSummaryT = {
+	scans: { median_cm: number | null; p95_cm: number | null; checked: number }[];
+	worst: [number, number, number] | null; // map coordinates
+	worst_cm: number | null;
+};
+
+// mesh.json: mesh.bin holds float32 vertex xyz (relative to `centre`), uint32 triangle
+// corners, then uint8 intensity and source per vertex.
+export type MeshHeaderT = {
+	vertices: number;
+	triangles: number;
+	centre: [number, number, number];
+};
+
+export type FileStatusT = 'queued' | 'uploading' | 'ready' | 'error' | 'removed';
+
+// A dropped file, in the list.
+export type FileItemT = {
+	id: string;
+	label: string;
+	size: number;
+	file?: File;
+	status: FileStatusT;
+	progress: number;
+	msg: string;
+};
+
+export type AlertT = {
+	title: string;
+	text: string;
+};
+
+export type ColourModeT = 'height' | 'scan' | 'intensity' | 'fit';
+export type ShowT = 'points' | 'walls' | 'both';
+
+// ------------------------------------------------------------ the Scans page (library.py)
+
+export type ScanKindT = 'final' | 'merge' | 'session' | 'cloud' | 'saving';
+export type BuildStateT = 'none' | 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+
+// A scan in the list: cheap facts, from report.json and the cloud's header.
+export type ScanT = {
+	id: string;
+	kind: ScanKindT;
+	folder: string; // relative to the library's folder
+	name: string;
+	cave: string | null;
+	notes: string | null;
+	saved: string | null; // local time as written, no time zone
+	modified: number | null; // seconds since 1970
+	points: number | null;
+	size: number; // bytes
+	scans: number | null; // source scans merged into it
+	walls: boolean;
+	levelled: boolean;
+	markers: number;
+	trims: number;
+	fit: { overlap: number; rms_m: number } | null; // the merge's weakest fit
+	problem: string | null;
+	viewable: boolean;
+	ready: boolean; // its view files and thumbnail are made
+	key: string | null; // of those files: changes when the scan does
+	extent: [number, number, number] | null; // metres, once ready
+	building?: BuildStateT | null;
+};
+
+export type BuildT = {
+	state: BuildStateT;
+	progress?: number;
+	error?: string | null;
+	log?: string | null;
+};
+
+export type SavedMarkerT = { name: string; note?: string; p: [number, number, number] };
+
+// A final scan's report.json: its merge's report, and what was done to it after.
+export type ScanReportT = ReportT & {
+	merge?: ReportT | null;
+	trims?: TrimInfoT[];
+	walls?: WallsInfoT | null;
+};
+
+export type ScanDetailT = ScanT & {
+	path: string;
+	report: ScanReportT | null;
+	labels: string[];
+	markers_list: SavedMarkerT[];
+	files: { name: string; size: number }[];
+	level: { up: [number, number, number]; from: 'points' | 'saved' } | null;
+	build: BuildT | null;
+};
+
+// ------------------------------------------------------------ the online library (Firebase)
+
+// What publish.py prepare writes, as the local server describes it (manifest.json).
+export type PublishFileT = {
+	name: string;
+	size: number;
+	contentType: string;
+	points?: number;
+};
+
+export type PublishPartT = 'raw' | 'small' | 'view' | 'mesh' | 'thumb';
+
+export type ManifestT = {
+	format: 1;
+	percent: number;
+	points: number;
+	smallPoints: number;
+	view: ViewHeaderT;
+	mesh: MeshHeaderT | null;
+	files: Record<Exclude<PublishPartT, 'mesh'>, PublishFileT> & { mesh: PublishFileT | null };
+};
+
+export type PublishBuildT = BuildT & { manifest?: ManifestT };
+
+// One uploaded file: where it is in Storage, and the link anyone can fetch it from.
+export type CloudFileT = PublishFileT & { path: string; url: string };
+
+// A published scan: the Firestore document scans/{id} (the rules check its shape).
+export type CloudScanT = {
+	id: string;
+	name: string;
+	cave: string | null;
+	notes: string | null;
+	labels: string[];
+	public: boolean;
+	savedAt: string | null;
+	createdAt: Date | null;
+	updatedAt: Date | null;
+	points: number;
+	smallPoints: number;
+	percent: number;
+	levelled: boolean;
+	walls: WallsInfoT | null;
+	trims: number;
+	markers: SavedMarkerT[];
+	merge: ReportT | null;
+	view: ViewHeaderT;
+	mesh: MeshHeaderT | null;
+	source: { folder: string; kind: ScanKindT; key: string | null } | null;
+	// The owner can delete the full copy, the walls and the picture (ScanEdit); the viewer's points
+	// and the small copy always stay.
+	files: {
+		small: CloudFileT;
+		view: CloudFileT;
+		raw: CloudFileT | null;
+		mesh: CloudFileT | null;
+		thumb: CloudFileT | null;
+	};
+	format: 1;
+};

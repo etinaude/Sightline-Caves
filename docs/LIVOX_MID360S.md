@@ -136,6 +136,9 @@ pose drifted 0.98 m in 40 s with upstream's settings and 0.09 m with these.
 
 First SLAM test (2026-12-05, lidar at rest): the pose stayed within 3 cm over 30 s.
 
+To join the maps of several sessions into one, use `scripts/map_merge.sh`
+([MAP_MERGE.md](MAP_MERGE.md)).
+
 ## Troubleshooting
 
 | Symptom | Check |
