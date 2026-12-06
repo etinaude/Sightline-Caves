@@ -1,63 +1,77 @@
-# cave-mapping
+<div align="center">
 
-This project is an open source, low cost cave mapping toolkit using the Livox Mid-360S and NanoPi M5 with hot swappable batteries for long journeys.
+# Cave Mapping
 
-## Hardware Overview
+**An open-source, ~£1,100 LiDAR rig and toolkit for surveying caves.**<br>
+Scan underground, stitch the scans into one map, and share it in 3D on the web.
 
-| Component          | Description              | ~Cost (£) | URL                                                                     |
-| ------------------ | ------------------------ | --------- | ----------------------------------------------------------------------- |
-| Livox Mid-360S     | 3D LiDAR & IMU           | £700      | https://livoxtech.com/mid-360s                                          |
-| NanoPi M5          | 8GB SBC                  | £100      | https://friendlyelec.com/index.php?route=product/product&product_id=309 |
-| SmallRig VT-05     | Action Tripod with Clip  | £20       |                                                                         |
-| SmallRig Dual NP-F | Hot-swap Battery plate   | £20       |                                                                         |
-| NP-F970            | Batteries                | £80       |                                                                         |
-|                    | lens Cover               | £20       | ???                                                                     |
-|                    | 1TB SSD                  | £100      |                                                                         |
-|                    | Water proof buttons      | £10       |                                                                         |
-|                    | esp32 with mini oled     | £10       |                                                                         |
-|                    | cable glands             | £5        |                                                                         |
-| ???                | Waterproof case          | £30       |                                                                         |
-|                    |                          |           |                                                                         |
-|                    | Total Cost (ex-shipping) | ~£1,000   |                                                                         |
+[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-3fb6a8)](LICENSE)
+[![ROS 2 Jazzy](https://img.shields.io/badge/ROS_2-Jazzy-3fb6a8)](https://docs.ros.org/en/jazzy/)
+[![Scan library](https://img.shields.io/badge/scans-caves.etinaude.dev-3fb6a8)](https://caves.etinaude.dev)
 
-### Battery Life and data Estimate
+<img src="docs/assets/hero.gif" alt="A cave passage filling in with lidar points as the rig moves along it, coloured by height" width="100%">
 
-| Component     | Power Draw (w) |
-| ------------- | -------------- |
-| LiDAR         | 5.5            |
-| SBC (idle)    | 1.6            |
-| SBC (logging) | 3.6            |
+<sub>A synthetic test passage being mapped, drawn the way the viewer draws it: coloured by height, with the ceiling cut away.</sub>
 
-~6.5h run time per NP-F970 battery with no idling
+[**Browse the scans**](https://caves.etinaude.dev) · [Hardware](#-hardware) · [Quick start](#-quick-start) · [Docs](docs/)
 
-Livox Mid-360S outputs about 200,000 points per second. So per hour it generates ~720MB of data.
+</div>
 
-## Software Overview
+## How it works
 
-There are 3 parts to the Software
+A Livox Mid-360S on a portable, battery-powered rig scans the passage. FAST-LIO2 turns the scans into a map in
+real time, and a browser-based editor merges and cleans the maps and publishes them online.
 
-1. 📸 **Scanning and Mapping**
-2. ✏️ **Merging and Refining**
-3. 🎨 **Visualising and Publishing**
+| | Step | Tool | Result |
+| --- | --- | --- | --- |
+| 📸 | **Scan**: record lidar + IMU, build the map live | `scripts/livox/*.sh` | `~/cave_maps/livox_<time>/map.pcd` |
+| ✏️ | **Merge & refine**: align sessions, trim, make walls, mark | `scripts/map_merge.sh` | `~/cave_maps/<name>/` |
+| 🎨 | **Publish**: share it to explore and download | the editor's *Publish* | [caves.etinaude.dev](https://caves.etinaude.dev) |
 
-### Install Everything
+## 🔧 Hardware
+
+| Part | ~Cost |
+| --- | ---: |
+| [**Livox Mid-360S**](https://livoxtech.com/mid-360s): 3D LiDAR + IMU | £700 |
+| [**NanoPi M5**](https://friendlyelec.com/index.php?route=product/product&product_id=309): 8 GB single-board computer | £100 |
+| [**SmallRig VT-05**](https://www.aliexpress.com/item/1005009718570411.html): action tripod with clip | £20 |
+| [**SmallRig Dual NP-F**](https://www.aliexpress.com/item/1005009039134404.html): hot-swap battery plate | £20 |
+| **NP-F970** batteries (Amazon) | £80 |
+| 1 TB SSD (Amazon) | £100 |
+| [Lens cover](https://www.aliexpress.com/item/1005013069593717.html) | £20 |
+| [D-tap cable](https://www.aliexpress.com/item/1005006029506887.html) | £20 |
+| [Waterproof buttons](https://www.aliexpress.com/item/1005009644685488.html) | £10 |
+| ESP32 with mini OLED | £10 |
+| Cable glands | £5 |
+| Waterproof case (TBC) | £30 |
+| **Total** | **~£1,100** |
+
+- 🔋 **~6.5 h per NP-F970**: the lidar draws 5.5 W and the NanoPi 1.6 W idle, 3.6 W logging.
+  Batteries swap without powering down.
+- 💾 **~15 GB per hour** of raw recording (200,000 points/s, about 4 MB/s), so the 1 TB SSD
+  holds around 65 hours.
+
+## 🚀 Quick start
+
+You need **Ubuntu 24.04** (or a derivative), plus:
+
+| Tool | Used for | Get it |
+| --- | --- | --- |
+| ROS 2 Jazzy + `ros-jazzy-pcl-ros` | Scanning and SLAM | [ROS 2 install guide](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html), then apt (below) |
+| Livox SDK2, ROS driver, FAST-LIO2, Viewer 2 | Scanning and SLAM | `scripts/livox/setup.sh` builds them in `~/livox`, no root |
+| Python 3 with `venv` | The editor | apt (below); the editor installs Open3D itself on first run |
+| [Bun](https://bun.sh) 1.4+ | The editor's and website's interface | `curl -fsSL https://bun.sh/install \| bash` |
+| A Firebase project | Publishing only | [docs/WEBSITE.md](docs/WEBSITE.md) |
 
 ```bash
-./scripts/install.sh # linux only, installs ROS 2 Jazzy, PlatformIO, Bun, and all dependencies
+git clone https://github.com/etinaude/cave-mapping.git && cd cave-mapping
+
+# after adding the ROS 2 apt repository (install guide above):
+sudo apt install ros-jazzy-desktop ros-dev-tools ros-jazzy-pcl-ros python3-venv
+curl -fsSL https://bun.sh/install | bash
+
+./scripts/livox/setup.sh       # Livox SDK, driver, FAST-LIO2 and Viewer 2 under ~/livox
 ```
-
-### 📸 Scanning and Mapping
-
-```bash
-./scripts/livox/setup.sh    # once: Livox SDK, ROS 2 driver and Viewer 2 under ~/livox (no root)
-./scripts/livox/viewer.sh   # Livox Viewer 2
-./scripts/livox/visualise.sh   # live point cloud in RViz
-./scripts/livox/record.sh      # record lidar + IMU to ~/cave_maps/livox_<time>/bag (or -o DIR)
-./scripts/livox/slam.sh        # real-time FAST-LIO2 map in RViz; Ctrl-C saves map.pcd
-```
-
-[docs/LIVOX_MID360S.md](docs/LIVOX_MID360S.md) covers wiring, the one-time firewall rule and
-troubleshooting.
 
 <!-- TODO: merge this into one file to run
 
@@ -72,55 +86,64 @@ source install/setup.zsh     # or install/setup.bash in bash
 Always build and test through `scripts/`: they force the system Python. If CMake picks up
 PlatformIO's venv or the conda env instead, the build fails (they lack numpy/catkin_pkg). -->
 
-### ✏️ Merging and Refining
+## 📸 Scan
 
-The editor runs on the computer with the scans and opens in the browser:
-
-```bash
-./scripts/map_merge.sh       # the editor at http://localhost:8790 (Ctrl-C stops it)
-```
-
-- **Scans:** everything in `~/cave_maps`. Signed in (the avatar, top right), a scan opens for
-  editing; signed out, it's view-only.
-- **New scan** (the card with a plus): drop the `map.pcd` of several `slam.sh` sessions (or
-  their folders) and press Merge. The maps are lined up by shape; files that aren't of the same
-  place, or don't overlap enough, are refused. The result is
-  `~/cave_maps/merged_<time>/merged.pcd`.
-- **Explore:** orbit or fly through, plan and elevation views, measuring, a slicer-style height
-  bar for cutting away above and below, cross-sections, markers, levelling, and colouring by
-  where the scans disagree.
-- **Edit:** trim stray points, make walls (a surface mesh), level, mark, and save as a scan in
-  `~/cave_maps/<name>/` (editing a saved scan saves a new one beside it).
-- **Publish and manage** (the owner, signed in with Google): upload a scan to the online library
-  as a small copy for the viewer plus every point as LAZ. Afterwards you can rename it, hide it,
-  replace or delete its files, set its picture, or delete it.
-
-The first run installs Open3D into `~/livox/venv` (no root) and builds the interface with
-[Bun](https://bun.sh). More: [docs/MAP_MERGE.md](docs/MAP_MERGE.md).
-
-### 🎨 Visualising and Publishing
-
-Browse scans at https://caves.etinaude.dev: the published scans in the same 3D viewer, with
-downloads of the small copy and of every point (both LAZ). Visitors don't sign in; the owner can,
-to change published scans there too.
-
-The website is a static site on Cloudflare Pages, built from `visualiser/web` on every push to
-`main` (other branches get previews). The scans themselves are on Firebase: their details in
-Firestore and their files in Storage. Setup, security and the choice of file formats:
-[docs/WEBSITE.md](docs/WEBSITE.md).
+Plug the lidar into the computer's Ethernet port, then:
 
 ```bash
-cd visualiser/web && bun install
-bun run dev                  # the website at http://localhost:5173 (needs web/.env, see .env.example)
-bun run build                # the website into build/, as Cloudflare builds it
+./scripts/livox/viewer.sh      # check it's alive in Livox Viewer 2
+./scripts/livox/visualise.sh   # live point cloud in RViz
+./scripts/livox/record.sh      # record lidar + IMU to ~/cave_maps/livox_<time>/bag
+./scripts/livox/slam.sh        # build the map live with FAST-LIO2; Ctrl-C saves map.pcd
 ```
 
-### Repository layout
+Wiring, network setup and troubleshooting: [docs/LIVOX_MID360S.md](docs/LIVOX_MID360S.md).
 
-| Path                                                    | What                                                                                                             |
-| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `scripts/livox/`, `src/`                                | 📸 Scanning: the Livox driver, recording and SLAM (ROS 2)                                                        |
-| `scripts/map_merge.sh`, `visualiser/*.py`               | ✏️ The editor: its local server and the merging, finishing and publishing (Python, Open3D)                       |
-| `visualiser/web/`                                       | ✏️🎨 The browser app (Svelte), built as the editor (`bun run build:editor`) and as the website (`bun run build`) |
-| `visualiser/firebase/`, `scripts/map_merge_firebase.sh` | The online library's security rules, emulators and storage settings                                              |
-| `docs/`                                                 | `LIVOX_MID360S.md` (scanning), `MAP_MERGE.md` (the editor), `WEBSITE.md` (the website)                           |
+## ✏️ Merge & refine
+
+```bash
+./scripts/map_merge.sh         # opens the editor at http://localhost:8790
+```
+
+- **Merge**: drop the `map.pcd` of several sessions onto *New scan*. They are aligned by shape,
+  and files that aren't the same place, or don't overlap enough, are refused.
+- **Explore**: orbit or fly through, with plan and elevation views, measuring, height cuts,
+  cross-sections, and colouring by where the scans disagree.
+- **Refine**: trim stray points, build walls (a surface mesh), level, add markers, and save to
+  `~/cave_maps/<name>/`.
+- **Publish**: sign in as the owner (avatar, top right) to upload a scan, then rename, hide,
+  replace or delete it later. Signed out, the editor is view-only.
+
+More in [docs/MAP_MERGE.md](docs/MAP_MERGE.md).
+
+## 🎨 Share
+
+Published scans are at **[caves.etinaude.dev](https://caves.etinaude.dev)**: the same 3D viewer,
+no sign-in, with LAZ downloads of a light copy and of every point.
+
+The site is static, on Cloudflare Pages, and rebuilds on every push to `main`. The scans live
+in Firebase. To run it locally:
+
+```bash
+cd visualiser/web
+cp .env.example .env           # then fill in the Firebase config
+bun install && bun run dev     # http://localhost:5173
+```
+
+Hosting, security and file formats: [docs/WEBSITE.md](docs/WEBSITE.md).
+
+## 📁 Repository layout
+
+| Path | What |
+| --- | --- |
+| `scripts/livox/` | 📸 Lidar driver, recording and SLAM launchers |
+| `src/` | 📸 ROS 2 packages for the rig: description, messages, bringup |
+| `scripts/map_merge.sh`, `visualiser/*.py` | ✏️ The editor's local server: merging, finishing, publishing (Python, Open3D) |
+| `visualiser/web/` | ✏️🎨 The browser app (Svelte), built both as the editor and as the website |
+| `visualiser/firebase/` | 🎨 Online library rules and storage settings (`scripts/map_merge_firebase.sh`) |
+| `visualiser/tests/` | Editor tests: `scripts/test_map_merge.sh` |
+| `docs/` | Guides for [scanning](docs/LIVOX_MID360S.md), [the editor](docs/MAP_MERGE.md) and [the website](docs/WEBSITE.md) |
+
+## License
+
+[GPL-3.0](LICENSE)
