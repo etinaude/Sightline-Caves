@@ -225,3 +225,6 @@ log/
 
 # Firebase CLI deploy cache
 .firebase/
+
+# Claude Code worktrees (separate checkouts of this repository)
+.claude/worktrees/

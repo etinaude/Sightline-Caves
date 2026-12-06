@@ -3,6 +3,7 @@
 	// shading and point info; fly, reset, a saved image and a link back to this view.
 	import Segmented from '#lib/components/Segmented.svelte';
 	import { tip } from '#lib/keys.ts';
+	import { EDITOR } from '#lib/mode.ts';
 	import { tools } from '#lib/tools.svelte.ts';
 	import type { ViewHeaderT } from '#lib/types/types.ts';
 	import {
@@ -190,7 +191,9 @@
 				navigator.clipboard?.writeText(location.href);
 				tools.say('Link copied');
 			}}
-			title="A link to this view. It works on this computer while map_merge.sh is running."
+			title={EDITOR
+				? 'A link to this view. It works on this computer while map_merge.sh is running.'
+				: 'A link to this view, to share'}
 		>
 			Copy link
 		</button>

@@ -1,28 +1,28 @@
 <script lang="ts">
-	// Scans, the home page: the online library (published scans; the owner also sees the hidden
-	// ones), and, when map_merge.sh serves the page, the scans on this computer, which the owner
-	// can publish. Each opens in the 3D viewer, view-only.
+	// Scans, the home page: the online library's published scans. On the website, the public ones;
+	// in the editor, the owner also sees the hidden ones and can hide or edit them, and below them
+	// are the scans on this computer, which the owner can publish. Each opens in the 3D viewer.
 	import { onMount, tick } from 'svelte';
 	import { account } from '#lib/account.svelte.ts';
-	import { isLocal, tokenUrl } from '#lib/api.ts';
+	import { tokenUrl } from '#lib/api.ts';
 	import { cloud, pointsText } from '#lib/cloud.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
 	import Nav from '#lib/components/Nav.svelte';
 	import ScanCard from '#lib/components/ScanCard.svelte';
 	import SignIn from '#lib/components/SignIn.svelte';
 	import { fmtSize } from '#lib/files.ts';
-	import { EMULATORS, configured } from '#lib/firebase.ts';
+	import { configured, NOT_SET_UP } from '#lib/firebase.ts';
 	import { KINDS, KIND_LABEL, library, when, type SortT } from '#lib/library.svelte.ts';
+	import { EDITOR, EMULATORS } from '#lib/mode.ts';
 	import type { CloudScanT, ScanT } from '#lib/types/types.ts';
 
-	const local = isLocal();
 	let main: HTMLElement;
 	let changing = $state<string | null>(null); // a scan whose visibility is being changed
 	let changeError = $state<string | null>(null);
 
 	onMount(() => {
 		account.start();
-		const stop = local ? library.watch() : () => {};
+		const stop = EDITOR ? library.watch() : () => {};
 		// Back from a scan: where the list was left.
 		tick().then(() => (main.scrollTop = library.scrollTop));
 		return stop;
@@ -90,9 +90,13 @@
 
 <main bind:this={main} onscroll={() => (library.scrollTop = main.scrollTop)}>
 	<header>
-		<Nav />
-		<span class="grow"></span>
-		<SignIn />
+		{#if EDITOR}
+			<Nav />
+			<span class="grow"></span>
+			<SignIn />
+		{:else}
+			<h1>Cave scans</h1>
+		{/if}
 	</header>
 	{#if EMULATORS}
 		<p class="emulators">Emulator build: the online library here is local test data.</p>
@@ -114,7 +118,7 @@
 
 	{#if configured}
 		<section class="part">
-			{#if local}
+			{#if EDITOR}
 				<h2 class="part-title">Online library</h2>
 				<p class="hint">
 					{account.owner
@@ -131,10 +135,8 @@
 			{:else if cloud.loaded && !cloud.error && cloud.scans.length === 0}
 				<div class="empty">
 					<p class="big">Nothing published yet</p>
-					{#if account.owner && local}
+					{#if account.owner}
 						<p>Publish a scan from <a href="#local">On this computer</a> below.</p>
-					{:else if account.owner}
-						<p>Scans are published from the computer that has them: run scripts/map_merge.sh.</p>
 					{/if}
 				</div>
 			{:else if cloud.loaded && onlineShown === 0 && cloud.scans.length}
@@ -186,14 +188,11 @@
 				</details>
 			{/each}
 		</section>
-	{:else if !local}
-		<Alert
-			title="The online library isn't set up"
-			text="This copy of the app has no Firebase config."
-		/>
+	{:else if !EDITOR}
+		<Alert title="Can't list the scans" text={NOT_SET_UP} />
 	{/if}
 
-	{#if local}
+	{#if EDITOR}
 		<section class="part" id="local">
 			<h2 class="part-title">On this computer</h2>
 			<p class="path" title="The library folder">{library.root}</p>

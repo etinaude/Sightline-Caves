@@ -1,5 +1,5 @@
 {
-	"name": "map-merge-web",
+	"name": "cave-scans-web",
 	"version": "0.0.1",
 	"private": true,
 	"type": "module",
@@ -8,14 +8,17 @@
 		"#lib/*": "./src/lib/*"
 	},
 	"scripts": {
+		"dev": "vite dev",
+		"dev:emulators": "vite dev --mode emulators",
 		"build": "vite build",
-		"build:emulators": "vite build --mode emulators",
-		"watch": "vite build --watch",
+		"build:editor": "vite build --mode editor",
+		"build:emulators": "vite build --mode editor-emulators",
+		"watch": "vite build --mode editor --watch",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"lint": "prettier --check .",
 		"format": "prettier --write .",
 		"test": "bun test src",
-		"test:rules": "../../../scripts/map_merge_firebase.sh test"
+		"test:rules": "../../scripts/map_merge_firebase.sh test"
 	},
 	"devDependencies": {
 		"@firebase/rules-unit-testing": "^6.0.0",

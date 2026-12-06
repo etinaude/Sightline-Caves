@@ -1,9 +1,9 @@
 <script lang="ts">
-	// The owner's changes to a published scan: who sees it, what it's called (and the scans it was
-	// merged from), its files, and deleting it. Each change is saved to the online library at once
+	// The owner's changes to a published scan, in the editor: who sees it, what it's called (and
+	// the scans it was merged from), its files (replace the full copy or the picture, delete the
+	// ones it can do without), and deleting it. Each change is saved to the online library at once
 	// (the security rules let only the owner).
 	import { goto } from '$app/navigation';
-	import { isLocal } from '#lib/api.ts';
 	import { cloud } from '#lib/cloud.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
 	import Progress from '#lib/components/Progress.svelte';
@@ -12,8 +12,11 @@
 	import { fbMessage, fileStore, firebase } from '#lib/firebase.ts';
 	import { library } from '#lib/library.svelte.ts';
 	import type { CloudFileT, CloudScanT } from '#lib/types/types.ts';
+	import { view } from '#lib/view.svelte.ts';
 
 	let { scan, onchange }: { scan: CloudScanT; onchange: (s: CloudScanT) => void } = $props();
+
+	type PartT = keyof CloudScanT['files'];
 
 	const RAW_TYPES: Record<string, string> = {
 		'.laz': 'application/vnd.laszip',
@@ -21,24 +24,36 @@
 		'.pcd': 'application/octet-stream',
 		'.ply': 'application/octet-stream'
 	};
-	const FILES: { part: keyof CloudScanT['files']; label: string }[] = [
+	// The viewer's points and the small copy are what the scan is shown and downloaded as, so they
+	// stay; the rest it can do without.
+	const FILES: { part: PartT; label: string; gone?: string }[] = [
 		{ part: 'small', label: 'Small copy (download)' },
-		{ part: 'raw', label: 'Every point (download)' },
+		{
+			part: 'raw',
+			label: 'Every point (download)',
+			gone: 'Nobody can then download every point, only the small copy.'
+		},
 		{ part: 'view', label: 'Points for the viewer' },
-		{ part: 'mesh', label: 'Walls for the viewer' },
-		{ part: 'thumb', label: 'Picture from above' }
+		{ part: 'mesh', label: 'Walls for the viewer', gone: 'The viewer then shows only the points.' },
+		{
+			part: 'thumb',
+			label: 'Picture',
+			gone: 'The list then shows the scan without a picture.'
+		}
 	];
+	const THUMB = { width: 800, height: 500 }; // the largest picture kept (the cards are 16:10)
+	const SITE = (import.meta.env.VITE_SITE_URL ?? '').replace(/\/+$/, '');
 
 	let form = $state({ name: '', cave: '', notes: '', labels: [] as string[] });
 	let formFor = ''; // the scan the form was filled from
 	let busy = $state<string | null>(null); // what's being saved
 	let error = $state<string | null>(null);
 	let saved = $state(false);
-	let rawProgress = $state<number | null>(null);
-	let rawTask: { cancel(): boolean } | null = null;
+	let upload = $state<{ what: string; progress: number } | null>(null);
+	let uploadTask: { cancel(): boolean } | null = null;
 
 	$effect(() => {
-		if (isLocal() && !library.loaded) library.refresh();
+		if (!library.loaded) library.refresh();
 	});
 
 	$effect.pre(() => {
@@ -72,9 +87,7 @@
 	);
 	// The local scan it was published from, when it's on this computer.
 	let source = $derived(
-		isLocal() && scan.source
-			? library.scans.find((s) => s.folder === scan.source?.folder)
-			: undefined
+		scan.source ? library.scans.find((s) => s.folder === scan.source?.folder) : undefined
 	);
 
 	async function run(what: string, job: () => Promise<void>) {
@@ -115,8 +128,52 @@
 		});
 	};
 
-	// Put another file in place of the full-resolution copy (say one processed elsewhere). It goes
-	// in a folder of its own, so links to the old one never give the new.
+	// Put a new file in place of one of the scan's (or where it had none). It goes in an upload
+	// folder of its own, so links to the old one never give the new; the document is changed
+	// once it's up, and then the old file deleted.
+	async function replace(part: 'raw' | 'thumb', blob: Blob, name: string, contentType: string) {
+		const { storage, st } = await fileStore();
+		const { db, fs } = await firebase();
+		const path = `scans/${scan.id}/${Date.now().toString(36)}/${name}`;
+		const ref = st.ref(storage, path);
+		const task = st.uploadBytesResumable(ref, blob, {
+			contentType,
+			cacheControl: 'public, max-age=31536000, immutable',
+			// Downloads are saved under the scan's name; the picture is only ever shown.
+			contentDisposition: part === 'raw' ? disposition(scan.name, name) : undefined
+		});
+		uploadTask = task;
+		upload = { what: part === 'raw' ? 'the full copy' : 'the picture', progress: 0 };
+		try {
+			await new Promise<void>((resolve, reject) =>
+				task.on(
+					'state_changed',
+					(s) => upload && (upload.progress = s.bytesTransferred / Math.max(1, s.totalBytes)),
+					reject,
+					resolve
+				)
+			);
+		} finally {
+			uploadTask = null;
+			upload = null;
+		}
+		const file: CloudFileT = {
+			name,
+			size: blob.size,
+			contentType,
+			path,
+			url: await st.getDownloadURL(ref)
+		};
+		await fs.updateDoc(fs.doc(db, 'scans', scan.id), {
+			[`files.${part}`]: file,
+			updatedAt: fs.serverTimestamp()
+		});
+		const old = scan.files[part]?.path;
+		onchange({ ...scan, files: { ...scan.files, [part]: file } });
+		if (old && old !== path) await st.deleteObject(st.ref(storage, old)).catch(() => {});
+	}
+
+	// The full-resolution copy from another file (say one processed elsewhere).
 	async function replaceRaw(e: Event & { currentTarget: HTMLInputElement }) {
 		const file = e.currentTarget.files?.[0];
 		e.currentTarget.value = '';
@@ -126,46 +183,86 @@
 			error = 'That kind of file can’t be the full copy: use LAZ, LAS, PCD or PLY.';
 			return;
 		}
-		await run('raw', async () => {
-			const { storage, st } = await fileStore();
-			const { db, fs } = await firebase();
-			const name = `raw${ext}`;
-			const path = `scans/${scan.id}/${Date.now().toString(36)}/${name}`;
-			const ref = st.ref(storage, path);
-			const task = st.uploadBytesResumable(ref, file, {
-				contentType: RAW_TYPES[ext],
-				cacheControl: 'public, max-age=31536000, immutable',
-				contentDisposition: disposition(scan.name, name)
-			});
-			rawTask = task;
-			rawProgress = 0;
+		await run('raw', () => replace('raw', file, `raw${ext}`, RAW_TYPES[ext]));
+	}
+
+	// A PNG of an image, at most THUMB's size; cropped to the cards' shape when `crop`.
+	function toPng(img: CanvasImageSource, w: number, h: number, crop: boolean): Promise<Blob> {
+		let [sx, sy, sw, sh] = [0, 0, w, h];
+		if (crop) {
+			const want = THUMB.width / THUMB.height;
+			if (w / h > want) [sx, sw] = [(w - h * want) / 2, h * want];
+			else [sy, sh] = [(h - w / want) / 2, w / want];
+		}
+		const k = Math.min(1, THUMB.width / sw, THUMB.height / sh);
+		const canvas = document.createElement('canvas');
+		canvas.width = Math.round(sw * k);
+		canvas.height = Math.round(sh * k);
+		canvas.getContext('2d')!.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+		return new Promise((resolve, reject) =>
+			canvas.toBlob(
+				(b) => (b ? resolve(b) : reject(new Error('Couldn’t make the picture.'))),
+				'image/png'
+			)
+		);
+	}
+
+	// The picture from the 3D view as it is now (where the panel isn't).
+	const pictureFromView = () =>
+		run('thumb', async () => {
+			if (!view.viewer) throw new Error('The scan isn’t showing yet.');
+			const { canvas } = view.viewer.capture();
+			await replace(
+				'thumb',
+				await toPng(canvas, canvas.width, canvas.height, true),
+				'thumb.png',
+				'image/png'
+			);
+		});
+
+	// The picture from an image file (any the browser can show), stored as a PNG.
+	async function pictureFromFile(e: Event & { currentTarget: HTMLInputElement }) {
+		const file = e.currentTarget.files?.[0];
+		e.currentTarget.value = '';
+		if (!file) return;
+		await run('thumb', async () => {
+			let img: ImageBitmap;
 			try {
-				await new Promise<void>((resolve, reject) =>
-					task.on(
-						'state_changed',
-						(s) => (rawProgress = s.bytesTransferred / Math.max(1, s.totalBytes)),
-						reject,
-						resolve
-					)
-				);
-			} finally {
-				rawTask = null;
-				rawProgress = null;
+				img = await createImageBitmap(file);
+			} catch {
+				throw new Error(`${file.name} isn't a picture this browser can read.`);
 			}
-			const raw: CloudFileT = {
-				name,
-				size: file.size,
-				contentType: RAW_TYPES[ext],
-				path,
-				url: await st.getDownloadURL(ref)
-			};
+			const png = await toPng(img, img.width, img.height, false);
+			img.close();
+			await replace('thumb', png, 'thumb.png', 'image/png');
+		});
+	}
+
+	// Delete one of the files the scan can do without. The document first, so nobody is given a
+	// link to a file that's going.
+	function removeFile(part: PartT) {
+		const f = FILES.find((f) => f.part === part)!;
+		const file = scan.files[part];
+		if (
+			!file ||
+			!confirm(`Delete "${f.label}" (${fmtSize(file.size)}) from "${scan.name}"? ${f.gone}`)
+		)
+			return;
+		return run(`remove-${part}`, async () => {
+			const { db, fs } = await firebase();
+			const changes: Partial<CloudScanT> = part === 'mesh' ? { mesh: null, walls: null } : {};
 			await fs.updateDoc(fs.doc(db, 'scans', scan.id), {
-				'files.raw': raw,
+				[`files.${part}`]: null,
+				...changes,
 				updatedAt: fs.serverTimestamp()
 			});
-			const old = scan.files.raw?.path;
-			onchange({ ...scan, files: { ...scan.files, raw } });
-			if (old && old !== path) await st.deleteObject(st.ref(storage, old)).catch(() => {});
+			onchange({ ...scan, ...changes, files: { ...scan.files, [part]: null } });
+			if (part === 'mesh') {
+				view.clearMesh();
+				view.setShow('points');
+			}
+			const { storage, st } = await fileStore();
+			await st.deleteObject(st.ref(storage, file.path)).catch(() => {});
 		});
 	}
 </script>
@@ -185,6 +282,9 @@
 		{scan.public
 			? 'Anyone can find and open it.'
 			: 'Only you see it. (Anyone already given its download links can still use them.)'}
+		{#if SITE && scan.public}
+			<a href="{SITE}/scans/{scan.id}" target="_blank" rel="noopener">Its page on the website ↗</a>
+		{/if}
 	</p>
 
 	<label class="field">
@@ -226,24 +326,51 @@
 			{#if file}
 				<li>
 					<a href={file.url} target="_blank" rel="noopener">{f.label}</a>
-					<span>{fmtSize(file.size)}</span>
+					<span class="size">{fmtSize(file.size)}</span>
+					{#if f.gone}
+						<button
+							class="del"
+							disabled={busy !== null}
+							aria-label="Delete {f.label}"
+							title={f.gone}
+							onclick={() => removeFile(f.part)}
+						>
+							{busy === `remove-${f.part}` ? 'Deleting…' : 'Delete'}
+						</button>
+					{/if}
 				</li>
 			{/if}
 		{/each}
 	</ul>
-	{#if rawProgress !== null}
-		<Progress progress={rawProgress} message="Uploading the new full copy…" />
-		<div class="buttons"><button onclick={() => rawTask?.cancel()}>Cancel</button></div>
+	{#if upload}
+		<Progress progress={upload.progress} message="Uploading {upload.what}…" />
+		<div class="buttons"><button onclick={() => uploadTask?.cancel()}>Cancel</button></div>
 	{:else}
-		<label class="button replace">
-			Replace the full copy…
-			<input
-				type="file"
-				accept=".laz,.las,.pcd,.ply"
-				disabled={busy !== null}
-				onchange={replaceRaw}
-			/>
-		</label>
+		<div class="buttons">
+			<label class="button pick" class:disabled={busy !== null}>
+				{scan.files.raw ? 'Replace the full copy…' : 'Add the full copy…'}
+				<input
+					type="file"
+					accept=".laz,.las,.pcd,.ply"
+					disabled={busy !== null}
+					onchange={replaceRaw}
+				/>
+			</label>
+		</div>
+		<p class="sub">Picture in the list</p>
+		<div class="buttons">
+			<button
+				disabled={busy !== null || !view.header}
+				title="The 3D view as it is now, cropped to the list's shape"
+				onclick={pictureFromView}
+			>
+				{busy === 'thumb' ? 'Saving…' : 'Use this view'}
+			</button>
+			<label class="button pick" class:disabled={busy !== null}>
+				Upload a picture…
+				<input type="file" accept="image/*" disabled={busy !== null} onchange={pictureFromFile} />
+			</label>
+		</div>
 	{/if}
 	{#if scan.source}
 		<p class="hint">
@@ -310,27 +437,39 @@
 
 		li {
 			display: flex;
-			justify-content: space-between;
+			align-items: center;
 			gap: 8px;
 			padding: 2px 0;
 			font-size: 13px;
+			min-height: 28px;
 		}
 
 		a {
 			color: $accent;
+			flex: 1;
 		}
 
-		span {
+		.size {
 			color: $muted;
+		}
+
+		.del {
+			padding: 2px 8px;
+			font-size: 12.5px;
 		}
 	}
 
-	.replace {
+	// A file input that looks like the other buttons.
+	.pick {
 		@include button-look;
 		display: inline-block;
 		font-size: 14px;
-
 		position: relative;
+
+		&.disabled {
+			opacity: 0.45;
+			pointer-events: none;
+		}
 
 		input {
 			position: absolute;

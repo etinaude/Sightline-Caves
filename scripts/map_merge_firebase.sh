@@ -1,25 +1,28 @@
 #!/usr/bin/env bash
-# Put the scan viewer online with Firebase (project cave-mapping), or try it all on the emulators.
+# The online library's Firebase side (project cave-mapping: the scans' details, their files, and
+# the owner's sign-in), or all of it on the local emulators. The website itself is on Cloudflare
+# Pages, which builds it from GitHub (docs/WEBSITE.md); nothing here deploys it.
 #
 #   scripts/map_merge_firebase.sh rules [EMAIL]     render the rules for EMAIL (default: the owner)
 #   scripts/map_merge_firebase.sh test              run the rules tests on the emulators
-#   scripts/map_merge_firebase.sh emulators         the viewer on a blank local Firebase (Ctrl-C stops)
-#   scripts/map_merge_firebase.sh deploy [all|hosting|rules] [--dry-run]
-#                                                   build, then deploy to cave-mapping (default all)
+#   scripts/map_merge_firebase.sh emulators         a blank local Firebase, with the website on it
+#                                                   at http://localhost:5050 (Ctrl-C stops)
+#   scripts/map_merge_firebase.sh deploy [--dry-run]
+#                                                   deploy the security rules to cave-mapping
 #   scripts/map_merge_firebase.sh cors              let browsers fetch scan files from Storage (once)
 #
-# Keys and the owner's email stay out of git. The Firebase web config is tools/map_merge/web/.env
-# (copy web/.env.example), and the owner's email is OWNER_EMAIL=... in tools/map_merge/.env; both
-# are gitignored. The committed rules (tools/map_merge/firebase/*.rules) are templates: every
-# command renders them into tools/map_merge/firebase/.generated/ (gitignored) first.
+# Keys and the owner's email stay out of git. The Firebase web config is visualiser/web/.env
+# (copy web/.env.example), and the owner's email is OWNER_EMAIL=... in visualiser/.env; both are
+# gitignored. The committed rules (visualiser/firebase/*.rules) are templates: every command
+# renders them into visualiser/firebase/.generated/ (gitignored) first.
 #
 # The emulators run as project demo-cave-mapping, which can't reach the real project, with the
 # owner owner@example.test. They need Java 21 and the Firebase CLI (npm install -g firebase-tools).
-# deploy and emulators rebuild tools/map_merge/web/build and delete its .sources, so the next
-# scripts/map_merge.sh builds its own again. DRY_RUN=1 works like --dry-run.
+# To use the editor on them, start it with MAP_MERGE_EMULATORS=1 scripts/map_merge.sh.
+# DRY_RUN=1 works like --dry-run.
 set -eo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-tool="$(cd "$here/../tools/map_merge" && pwd)"
+tool="$(cd "$here/../visualiser" && pwd)"
 web="$tool/web"
 gen="$tool/firebase/.generated"
 prod=cave-mapping
@@ -65,7 +68,7 @@ need_firebase() {
 
 find_bun() {
   local bun; bun=$(command -v bun || echo "$HOME/.bun/bin/bun")
-  [ -x "$bun" ] || die "The interface is built with Bun, which isn't installed. Install it (no root):
+  [ -x "$bun" ] || die "The web app is built with Bun, which isn't installed. Install it (no root):
   curl -fsSL https://bun.sh/install | bash"
   printf '%s' "$bun"
 }
@@ -78,28 +81,6 @@ web_deps() {
     (cd "$web" && "$bun" install --frozen-lockfile)
     echo "$lock" > "$web/node_modules/.lock-sha"
   fi
-}
-
-# Build the interface afresh into web/build with a package.json script (build, build:emulators),
-# then delete build/.sources so that map_merge.sh doesn't take this build for its own.
-build_web() {
-  local script="$1" bun ver log run
-  bun=$(find_bun)
-  web_deps "$bun"
-  # Bun before 1.4 quits during SvelteKit's last build step, so there Node runs Vite.
-  ver=$("$bun" --version)
-  run=("$bun" --bun run "$script")
-  if [ "$(printf '1.4.0\n%s\n' "$ver" | sort -V | head -n 1)" != 1.4.0 ]; then
-    command -v node >/dev/null || die "Bun $ver is too old to build the interface (it needs 1.4 or newer): run bun upgrade"
-    run=("$bun" run "$script")
-  fi
-  echo "Building the interface ($script)..."
-  log=$(mktemp)
-  if ! (cd "$web" && "${run[@]}") >"$log" 2>&1 || [ ! -f "$web/build/index.html" ]; then
-    cat "$log" >&2; rm -f "$log"
-    die "The interface didn't build (see above)."
-  fi
-  rm -f "$log" "$web/build/.sources"
 }
 
 cmd_rules() {
@@ -121,69 +102,48 @@ cmd_test() {
     "cd web && $(printf '%q' "$bun") test ./rules-tests$args"
 }
 
+# The emulators, and the website on them (Vite's dev server, so it reloads as the code changes).
+# They run as long as the website does: Ctrl-C stops both.
 cmd_emulators() {
+  local bun
   need_firebase
+  bun=$(find_bun)
+  web_deps "$bun"
   render "$test_email"
-  build_web build:emulators
-  # Say where things are once the emulators answer (their own log would scroll it away).
-  (
-    for _ in $(seq 240); do
-      if curl -fs -o /dev/null http://localhost:5050/; then
-        cat <<EOF
+  cat <<EOF
 
-  The viewer on the emulators:  http://localhost:5050    (Emulator UI: http://localhost:4000)
+  The website on the emulators:  http://localhost:5050    (Emulator UI: http://localhost:4000)
+  The editor on them:            MAP_MERGE_EMULATORS=1 scripts/map_merge.sh   (in another terminal)
   Project $demo: nothing here can reach the real $prod.
-  map_merge.sh's local server serves this same emulator build until it rebuilds the interface
-  (its next start does, since web/build has no .sources).
-  To sign in as the owner ($test_email), use the emulator build's test sign-in: see docs.
-  Ctrl-C stops the emulators; their data isn't kept.
+  To sign in to the editor as the owner ($test_email), use the emulator build's test sign-in:
+  see docs/WEBSITE.md. Ctrl-C stops it all; the emulators' data isn't kept.
 
 EOF
-        exit 0
-      fi
-      sleep 0.5
-    done
-  ) &
-  local waiter=$!
-  trap 'kill $waiter 2>/dev/null || true' EXIT
   cd "$tool"
-  firebase emulators:start --project "$demo" --only auth,firestore,storage,hosting
+  firebase emulators:exec --project "$demo" --only auth,firestore,storage --ui \
+    "cd web && $(printf '%q' "$bun") run dev:emulators --port 5050 --strictPort"
 }
 
 cmd_deploy() {
-  local target=all dry="" only a email
+  local dry="" a
   [ -n "$DRY_RUN" ] && [ "$DRY_RUN" != 0 ] && dry=--dry-run
   for a in "$@"; do
     case "$a" in
-      all|hosting|rules) target="$a" ;;
+      rules) ;;  # the only thing deployed from here (kept for older notes that say "deploy rules")
       --dry-run) dry=--dry-run ;;
-      *) die "deploy: unknown argument '$a' (all, hosting, rules or --dry-run)" ;;
+      *) die "deploy: unknown argument '$a' (only --dry-run; the website is on Cloudflare Pages)" ;;
     esac
   done
-  [ -f "$web/.env" ] || die "No $web/.env (the Firebase web config): copy web/.env.example to web/.env and fill it in from the Firebase console (Project settings → Your apps)"
-  [ -f "$tool/.env" ] || die "No $tool/.env: create it (it's gitignored) with the line OWNER_EMAIL=<the owner's Google email>"
-  if [ "$target" != rules ]; then
-    [ -n "$(env_value "$web/.env" VITE_FIREBASE_API_KEY)" ] || die "$web/.env has no VITE_FIREBASE_API_KEY: fill it in from the Firebase console"
-    [ "$(env_value "$web/.env" VITE_FIREBASE_PROJECT_ID)" = "$prod" ] || die "$web/.env's VITE_FIREBASE_PROJECT_ID isn't $prod"
-  fi
   need_firebase
-  email=$(owner_email)
-  render "$email"
-  case "$target" in
-    hosting) only=hosting ;;
-    rules) only=firestore:rules,firestore:indexes,storage ;;
-    all) only=hosting,firestore:rules,firestore:indexes,storage ;;
-  esac
+  render "$(owner_email)"
   cd "$tool"
   # Deploying Firestore rules creates a missing database in nam5 (US), and a database can't move.
-  if [ "$target" != hosting ] && [ -z "$dry" ] \
-     && ! firebase firestore:databases:get --project "$prod" >/dev/null 2>&1; then
+  if [ -z "$dry" ] && ! firebase firestore:databases:get --project "$prod" >/dev/null 2>&1; then
     die "Couldn't find $prod's Firestore database (firebase firestore:databases:get --project $prod says why).
 Deploying the rules would create it in nam5 (US), for good. Create it first where you want it:
   firebase firestore:databases:create '(default)' --project $prod --location=<eur3, europe-west2, nam5, ...>"
   fi
-  [ "$target" = rules ] || build_web build
-  firebase deploy --project "$prod" --only "$only" $dry
+  firebase deploy --project "$prod" --only firestore:rules,firestore:indexes,storage $dry
 }
 
 cmd_cors() {

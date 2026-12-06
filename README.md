@@ -59,8 +59,6 @@ There are 3 parts to the Software
 [docs/LIVOX_MID360S.md](docs/LIVOX_MID360S.md) covers wiring, the one-time firewall rule and
 troubleshooting.
 
-Design and roadmap: [docs/PLAN.md](docs/PLAN.md). Current stage: **0 — skeleton**.
-
 <!-- TODO: merge this into one file to run
 
 ## Setup (Ubuntu 24.04 + ROS 2 Jazzy)
@@ -76,19 +74,50 @@ PlatformIO's venv or the conda env instead, the build fails (they lack numpy/cat
 
 ### ✏️ Merging and Refining
 
-<!-- TODO tidy up this section -->
+The editor runs on the computer with the scans and opens in the browser:
 
-It lines the maps up by shape, refuses files that aren't of the same place or don't overlap
-enough, writes `~/cave_maps/merged_<time>/merged.pcd`, and opens a 3D explorer: orbit and fly
-through, plan and elevation views, measuring, cuts and cross-sections, markers, levelling, and
-colouring by where the scans disagree. Its Finish tools then trim stray points, build walls (a
-surface mesh), and save the result as a final scan in `~/cave_maps/<name>/`. The Scans page
-lists everything in `~/cave_maps` and opens any of it, view-only, and the owner can publish
-scans to the online library at https://cave-mapping.web.app (Firebase), where anyone can view
-them and download a small copy or every point (GitHub deploys the website: pushes to `main` go
-live, other branches get a preview). The interface is a Svelte app built with
-[Bun](https://bun.sh) on first use. See [docs/MAP_MERGE.md](docs/MAP_MERGE.md).
+```bash
+./scripts/map_merge.sh       # the editor at http://localhost:8790 (Ctrl-C stops it)
+```
+
+- **Merge:** drop the `map.pcd` of several `slam.sh` sessions (or their folders) and press
+  Merge. The maps are lined up by shape; files that aren't of the same place, or don't overlap
+  enough, are refused. The result is `~/cave_maps/merged_<time>/merged.pcd`.
+- **Explore:** orbit or fly through, plan and elevation views, measuring, cuts and
+  cross-sections, markers, levelling, and colouring by where the scans disagree.
+- **Finish:** trim stray points, make walls (a surface mesh), and save a final scan to
+  `~/cave_maps/<name>/`.
+- **Scans:** everything in `~/cave_maps`, opened view-only.
+- **Publish and manage** (the owner, signed in with Google): upload a scan to the online library
+  as a small copy for the viewer plus every point as LAZ. Afterwards you can rename it, hide it,
+  replace or delete its files, set its picture, or delete it.
+
+The first run installs Open3D into `~/livox/venv` (no root) and builds the interface with
+[Bun](https://bun.sh). More: [docs/MAP_MERGE.md](docs/MAP_MERGE.md).
 
 ### 🎨 Visualising and Publishing
 
-Browse scans at https://caves.etinaude.dev
+Browse scans at https://caves.etinaude.dev: the published scans in the same 3D viewer, with
+downloads of the small copy (PLY) and of every point (LAZ). Nobody signs in there; everything is
+changed from the editor.
+
+The website is a static site on Cloudflare Pages, built from `visualiser/web` on every push to
+`main` (other branches get previews). The scans themselves are on Firebase: their details in
+Firestore and their files in Storage. Setup, security and the choice of file formats:
+[docs/WEBSITE.md](docs/WEBSITE.md).
+
+```bash
+cd visualiser/web && bun install
+bun run dev                  # the website at http://localhost:5173 (needs web/.env, see .env.example)
+bun run build                # the website into build/, as Cloudflare builds it
+```
+
+### Repository layout
+
+| Path                                                    | What                                                                                                             |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `scripts/livox/`, `src/`                                | 📸 Scanning: the Livox driver, recording and SLAM (ROS 2)                                                        |
+| `scripts/map_merge.sh`, `visualiser/*.py`               | ✏️ The editor: its local server and the merging, finishing and publishing (Python, Open3D)                       |
+| `visualiser/web/`                                       | ✏️🎨 The browser app (Svelte), built as the editor (`bun run build:editor`) and as the website (`bun run build`) |
+| `visualiser/firebase/`, `scripts/map_merge_firebase.sh` | The online library's security rules, emulators and storage settings                                              |
+| `docs/`                                                 | `LIVOX_MID360S.md` (scanning), `MAP_MERGE.md` (the editor), `WEBSITE.md` (the website)                           |

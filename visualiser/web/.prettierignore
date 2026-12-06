@@ -1,4 +1,5 @@
 build
+build-editor
 .svelte-kit
 node_modules
 bun.lock

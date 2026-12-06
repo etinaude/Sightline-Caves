@@ -1,10 +1,11 @@
 <script lang="ts">
-	// The side panel the map pages use: the page tabs, sign-in, a button to hide it (H), and the
-	// page's sections.
+	// The side panel the map pages use: the editor's page tabs and sign-in (the website's name
+	// there), a button to hide it (H), and the page's sections.
 	import type { Snippet } from 'svelte';
 	import Nav from '#lib/components/Nav.svelte';
 	import SignIn from '#lib/components/SignIn.svelte';
 	import { tip } from '#lib/keys.ts';
+	import { EDITOR } from '#lib/mode.ts';
 
 	let {
 		hidden = $bindable(false),
@@ -15,8 +16,12 @@
 
 <aside class:hidden bind:clientWidth={width}>
 	<header>
-		<Nav />
-		<SignIn compact />
+		{#if EDITOR}
+			<Nav />
+			<SignIn compact />
+		{:else}
+			<a class="home" href="/">Cave scans</a>
+		{/if}
 		<button
 			class="icon"
 			title={tip('panel', 'Hide this panel')}
@@ -70,6 +75,19 @@
 		padding: 12px 0 10px;
 		margin: 0 -2px;
 		z-index: 1;
+	}
+
+	.home {
+		color: $text;
+		text-decoration: none;
+		font-size: 16px;
+		font-weight: 600;
+		padding: 4px 2px;
+
+		&:focus-visible {
+			outline: 2px solid $accent;
+			outline-offset: 1px;
+		}
 	}
 
 	.expand {

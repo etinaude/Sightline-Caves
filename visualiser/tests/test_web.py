@@ -1,4 +1,4 @@
-"""Tests for how the server hands out the built interface (web/build).
+"""Tests for how the server hands out the built interface (web/build-editor).
 Run: scripts/test_map_merge.sh -k web"""
 
 import os
@@ -19,7 +19,7 @@ PAGE = '<html><meta name="token" content="__TOKEN__" /><body>app</body></html>'
 @pytest.fixture
 def site(tmp_path, monkeypatch):
     """A server whose interface is a small fake build."""
-    build = tmp_path / 'build'
+    build = tmp_path / 'build-editor'
     (build / '_app' / 'immutable').mkdir(parents=True)
     (build / 'index.html').write_text(PAGE)
     (build / '_app' / 'immutable' / 'start.abc123.js').write_text('console.log(1)')

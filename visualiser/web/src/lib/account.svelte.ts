@@ -1,10 +1,19 @@
-// Who is signed in (Google, through Firebase), and whether they own the online library. Anyone may
-// sign in, but only the owner can publish, edit or see hidden scans: the security rules decide
-// that, and the page learns it by trying to read meta/owner, which only the owner may read (so the
-// owner's address isn't in the app).
-import { EMULATORS, configured, fbMessage, firebase } from '#lib/firebase.ts';
+// Who is signed in to the editor (Google, through Firebase), and whether they own the online
+// library. Anyone may sign in, but only the owner can publish, edit or see hidden scans: the
+// security rules decide that, and the page learns it by trying to read meta/owner, which only the
+// owner may read (so the owner's address isn't in the app). The website never signs in: there,
+// nobody is.
+import { configured, fbMessage, firebase, type BaseT } from '#lib/firebase.ts';
+import { EDITOR, EMULATORS } from '#lib/mode.ts';
 
 export type UserT = { email: string | null; name: string | null; photo: string | null };
+
+// Firebase, with the editor's sign-in.
+async function withSignIn(): Promise<BaseT & { signIn: NonNullable<BaseT['signIn']> }> {
+	const base = await firebase();
+	if (!base.signIn) throw new Error('Signing in is done in the editor (scripts/map_merge.sh).');
+	return { ...base, signIn: base.signIn };
+}
 
 class Account {
 	user = $state.raw<UserT | null>(null);
@@ -16,13 +25,13 @@ class Account {
 
 	// Called by every page that shows sign-in or depends on it; only the first call does anything.
 	start() {
-		if (this.#started || !configured) {
-			if (!configured) this.ready = true;
+		if (this.#started || !configured || !EDITOR) {
+			if (!configured || !EDITOR) this.ready = true;
 			return;
 		}
 		this.#started = true;
-		firebase()
-			.then(({ auth, authSdk, db, fs }) => {
+		withSignIn()
+			.then(({ signIn: { auth, authSdk }, db, fs }) => {
 				if (EMULATORS) {
 					// The end-to-end tests sign in as anyone (the auth emulator trusts unsigned tokens).
 					(window as unknown as Record<string, unknown>).__testSignIn = (email: string) =>
@@ -60,7 +69,7 @@ class Account {
 		this.busy = true;
 		this.error = null;
 		try {
-			const { auth, authSdk } = await firebase();
+			const { auth, authSdk } = (await withSignIn()).signIn;
 			const provider = new authSdk.GoogleAuthProvider();
 			provider.setCustomParameters({ prompt: 'select_account' });
 			try {
@@ -79,7 +88,7 @@ class Account {
 	}
 
 	async signOut() {
-		const { auth, authSdk } = await firebase();
+		const { auth, authSdk } = (await withSignIn()).signIn;
 		await authSdk.signOut(auth);
 	}
 }

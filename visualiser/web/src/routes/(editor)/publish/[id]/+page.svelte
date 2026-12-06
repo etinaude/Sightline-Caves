@@ -6,7 +6,7 @@
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
 	import { account } from '#lib/account.svelte.ts';
-	import { apiJson, isLocal, message, tokenUrl } from '#lib/api.ts';
+	import { apiJson, message, tokenUrl } from '#lib/api.ts';
 	import { cloud, fetchFile, pointsText } from '#lib/cloud.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
 	import Panel from '#lib/components/Panel.svelte';
@@ -67,13 +67,6 @@
 	async function open(scanId: string) {
 		detail = null;
 		error = null;
-		if (!isLocal()) {
-			error = {
-				title: 'Publishing is done from the computer with the scans',
-				text: 'Run scripts/map_merge.sh there, and publish from its Scans page.'
-			};
-			return;
-		}
 		if (!configured) {
 			error = { title: "Can't publish", text: NOT_SET_UP };
 			return;

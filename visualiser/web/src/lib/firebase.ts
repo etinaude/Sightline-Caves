@@ -1,16 +1,17 @@
-// The online library's Firebase services: loaded only when first needed (so the merge tool and
-// local scans don't wait for them), and pointed at the local emulators in an emulator build
-// (`vite build --mode emulators`, see scripts/map_merge_firebase.sh), which use a demo project
-// that can't reach the real one.
+// The online library's Firebase services: loaded only when first needed (so the editor's merging
+// and local scans don't wait for them), and pointed at the local emulators in an emulator build
+// (see #lib/mode.ts), which use a demo project that can't reach the real one.
 //
-// The web config comes from web/.env (kept out of git, see .env.example). Without it the online
-// library is simply off.
+// The web config comes from web/.env (kept out of git, see .env.example), or on Cloudflare Pages
+// from the project's variables. Without it the online library is simply off.
+//
+// Only the editor signs in (the owner, to publish and manage scans), so only it loads Auth: the
+// website reads the public scans as anyone.
 import type { FirebaseApp } from 'firebase/app';
 import type * as AuthSdk from 'firebase/auth';
 import type * as StoreSdk from 'firebase/firestore/lite';
 import type * as StorageSdk from 'firebase/storage';
-
-export const EMULATORS = import.meta.env.MODE === 'emulators';
+import { EDITOR, EMULATORS } from '#lib/mode.ts';
 
 const env = import.meta.env;
 const CONFIG = EMULATORS
@@ -31,41 +32,45 @@ const CONFIG = EMULATORS
 		};
 
 export const configured = Boolean(CONFIG.apiKey && CONFIG.projectId && CONFIG.storageBucket);
-export const NOT_SET_UP =
-	"The online library isn't set up in this copy of the app: web/.env needs the Firebase config (see web/.env.example).";
+export const NOT_SET_UP = EDITOR
+	? "The online library isn't set up in this copy of the editor: web/.env needs the Firebase config (see web/.env.example)."
+	: 'The online library isn’t set up on this website: it was built without the Firebase config.';
 
+export type SignInT = { auth: AuthSdk.Auth; authSdk: typeof AuthSdk };
 export type BaseT = {
 	app: FirebaseApp;
-	auth: AuthSdk.Auth;
 	db: StoreSdk.Firestore;
-	authSdk: typeof AuthSdk;
 	fs: typeof StoreSdk;
+	signIn: SignInT | null; // the editor's; the website has none
 };
 export type StorageT = { storage: StorageSdk.FirebaseStorage; st: typeof StorageSdk };
 
 let base: Promise<BaseT> | undefined;
 let storage: Promise<StorageT> | undefined;
 
-// Sign-in and the scans' documents: what every visitor needs. Auth starts before Firestore, so the
-// owner's requests carry their sign-in.
+// The scans' documents, and in the editor sign-in: what every page of the library needs. Auth
+// starts before Firestore, so the owner's requests carry their sign-in.
 export function firebase(): Promise<BaseT> {
 	if (!configured) return Promise.reject(new Error(NOT_SET_UP));
 	base ??= (async () => {
-		const [{ initializeApp }, authSdk, fs] = await Promise.all([
+		const [{ initializeApp }, fs, authSdk] = await Promise.all([
 			import('firebase/app'),
-			import('firebase/auth'),
-			import('firebase/firestore/lite')
+			import('firebase/firestore/lite'),
+			EDITOR ? import('firebase/auth') : null
 		]);
 		const app = initializeApp(CONFIG);
-		const auth = authSdk.getAuth(app);
+		let signIn: SignInT | null = null;
+		if (authSdk) {
+			const auth = authSdk.getAuth(app);
+			if (EMULATORS)
+				authSdk.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+			signIn = { auth, authSdk };
+		}
 		const db = fs.initializeFirestore(app, { ignoreUndefinedProperties: true });
 		// Refusals are expected (is this the owner? a hidden scan?) and handled; don't log them.
 		fs.setLogLevel('error');
-		if (EMULATORS) {
-			authSdk.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
-			fs.connectFirestoreEmulator(db, '127.0.0.1', 8080);
-		}
-		return { app, auth, db, authSdk, fs };
+		if (EMULATORS) fs.connectFirestoreEmulator(db, '127.0.0.1', 8080);
+		return { app, db, fs, signIn };
 	})();
 	base.catch(() => (base = undefined)); // a failed load (offline) is tried again next time
 	return base;
@@ -97,7 +102,7 @@ export function fbMessage(err: unknown): string {
 		'auth/cancelled-popup-request': 'Sign-in was closed before it finished.',
 		'auth/network-request-failed': "Can't reach Google to sign in: are you online?",
 		'auth/unauthorized-domain':
-			'Sign-in only works from the website or from http://localhost (not 127.0.0.1).'
+			'Sign-in only works from http://localhost (not 127.0.0.1): open the editor as map_merge.sh does.'
 	};
 	const short = code.replace(/^firestore\//, '');
 	if (known[short]) return known[short];

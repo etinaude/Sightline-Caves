@@ -1,7 +1,8 @@
 <script lang="ts">
 	// A published scan in the 3D viewer: its thinned copy, every way of looking at it, and
-	// downloads of both copies (the thinned one, and every point as LAZ). The owner can also change
-	// it here (ScanEdit). Anyone can open a public scan; a hidden one only the owner.
+	// downloads of both copies (the thinned one, and every point as LAZ). In the editor the owner
+	// can also change it here (ScanEdit). Anyone can open a public scan; a hidden one only the
+	// owner, in the editor.
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
 	import { account } from '#lib/account.svelte.ts';
@@ -18,6 +19,7 @@
 	import Viewport from '#lib/components/Viewport.svelte';
 	import { fmtSize } from '#lib/files.ts';
 	import { configured, fbMessage, NOT_SET_UP } from '#lib/firebase.ts';
+	import { EDITOR } from '#lib/mode.ts';
 	import { tools } from '#lib/tools.svelte.ts';
 	import type { AlertT, CloudScanT } from '#lib/types/types.ts';
 	import { view } from '#lib/view.svelte.ts';
@@ -129,12 +131,14 @@
 		<a class="back" href="/">‹ All scans</a>
 		<div class="title">
 			<h1>{scan?.name ?? 'Scan'}</h1>
-			{#if scan && !scan.public}
-				<span class="badge hidden" title="Only you can see it">Hidden</span>
-			{:else if scan && account.owner}
-				<span class="badge" title="Anyone can find and open it">Public</span>
-			{:else}
-				<span class="badge" title="Nothing on this page changes the scan">View only</span>
+			{#if EDITOR}
+				{#if scan && !scan.public}
+					<span class="badge hidden" title="Only you can see it">Hidden</span>
+				{:else if scan && account.owner}
+					<span class="badge" title="Anyone can find and open it">Public</span>
+				{:else}
+					<span class="badge" title="Nothing on this page changes the scan">View only</span>
+				{/if}
 			{/if}
 		</div>
 		{#if scan}
@@ -148,7 +152,9 @@
 	{#if missing}
 		<Alert
 			title="No such scan"
-			text="It may have been deleted, or hidden by its owner. If it's yours, sign in to see it."
+			text={EDITOR
+				? "It may have been deleted, or hidden by its owner. If it's yours, sign in to see it."
+				: 'It may have been deleted, or hidden by its owner.'}
 		/>
 	{/if}
 	{#if error}
@@ -180,7 +186,10 @@
 				{/if}
 			</div>
 			<p class="hint">
-				{#if scan.smallPoints >= scan.points}
+				{#if !scan.files.raw}
+					It has {pointsText(scan.smallPoints)}, evenly spread: what's shown here.
+					{#if scan.smallPoints < scan.points}The full scan has {pointsText(scan.points)}.{/if}
+				{:else if scan.smallPoints >= scan.points}
 					The scan is small, so both have all {pointsText(scan.points)}: the full copy is
 					compressed, the small one quicker to open.
 				{:else}
@@ -207,7 +216,7 @@
 			walls={scan.walls}
 			levelled={scan.levelled}
 		/>
-		{#if account.owner}
+		{#if EDITOR && account.owner}
 			<ScanEdit {scan} onchange={changed} />
 		{/if}
 	{/if}

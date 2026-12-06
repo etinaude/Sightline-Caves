@@ -1,4 +1,4 @@
-"""Tests for the scan merge. Run: ~/livox/venv/bin/python -m pytest tools/map_merge/tests"""
+"""Tests for the scan merge. Run: ~/livox/venv/bin/python -m pytest visualiser/tests (or scripts/test_map_merge.sh)"""
 
 import json
 import os

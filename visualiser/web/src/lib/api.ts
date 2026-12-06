@@ -1,4 +1,5 @@
-// Calls to map_merge.sh's local server. Every call carries the token the server put in the page.
+// The editor's calls to map_merge.sh's local server. Every call carries the token the server put
+// in the page. (The website has no local server: nothing there imports this.)
 
 let token: string | undefined;
 
@@ -6,10 +7,6 @@ export function getToken(): string {
 	token ??= document.querySelector<HTMLMetaElement>('meta[name=token]')?.content ?? '';
 	return token;
 }
-
-// Served by map_merge.sh (which puts its token in the page), rather than by the website: only
-// then are there scans on this computer, merging and publishing.
-export const isLocal = () => !['', '__TOKEN__'].includes(getToken());
 
 export const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 

@@ -3,7 +3,7 @@
   "configVersion": 0,
   "workspaces": {
     "": {
-      "name": "map-merge-web",
+      "name": "cave-scans-web",
       "dependencies": {
         "firebase": "^13.4.0",
         "three": "0.187.0",

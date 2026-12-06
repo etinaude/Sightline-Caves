@@ -229,6 +229,14 @@ export type CloudScanT = {
 	view: ViewHeaderT;
 	mesh: MeshHeaderT | null;
 	source: { folder: string; kind: ScanKindT; key: string | null } | null;
-	files: Record<Exclude<PublishPartT, 'mesh'>, CloudFileT> & { mesh: CloudFileT | null };
+	// The owner can delete the full copy, the walls and the picture (ScanEdit); the viewer's points
+	// and the small copy always stay.
+	files: {
+		small: CloudFileT;
+		view: CloudFileT;
+		raw: CloudFileT | null;
+		mesh: CloudFileT | null;
+		thumb: CloudFileT | null;
+	};
 	format: 1;
 };

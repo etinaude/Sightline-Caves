@@ -1,4 +1,4 @@
-// The Firestore and Storage rules (tools/map_merge/firebase/*.rules), tested on the emulators.
+// The Firestore and Storage rules (visualiser/firebase/*.rules), tested on the emulators.
 //
 // Run them with scripts/map_merge_firebase.sh test (or bun run test:rules): it renders the rules
 // for owner@example.test and starts the emulators around this file. Without the emulators these

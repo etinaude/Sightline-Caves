@@ -1,7 +1,9 @@
 """The drop-files interface: a small web server on 127.0.0.1 (opened as localhost, the name
 Firebase sign-in allows) that takes the dropped scan files, runs each merge as a `main.py --json`
 subprocess (so it can be cancelled, and a crash can't take the server down), and serves the result
-to the 3D explorer: the Svelte app in web/, built into web/build by map_merge.sh (with Bun).
+to the 3D explorer: the editor build of the Svelte app in web/, built into web/build-editor by
+map_merge.sh (with Bun). (The same app's website build is the public library, on Cloudflare
+Pages; it has no server of ours.)
 
 After a merge, the Finish tools work on it in steps, each a `finish.py --json` subprocess: trim
 stray points (a new stage of the map, which Undo drops), make walls (a mesh on the current
@@ -41,7 +43,7 @@ import cloudio
 import library
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-WEB = os.path.join(HERE, 'web', 'build')  # the built interface (web/, built by map_merge.sh)
+WEB = os.path.join(HERE, 'web', 'build-editor')  # the editor's build (web/, by map_merge.sh)
 MIME = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
         '.css': 'text/css; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
         '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png',
