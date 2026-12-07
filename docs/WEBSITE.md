@@ -2,11 +2,11 @@
 
 The website lists the published scans and opens each in the 3D viewer, with every way of looking
 at it (colours by height or intensity, plan and elevation, the height bar's cuts and slices,
-sections, measuring, markers), and downloads of the small copy and of every point, both LAZ.
-Visitors don't sign in. The owner can, with the avatar in the top right corner, to see the
-hidden scans and change or delete published ones there (a scan's page then has View, Info, Edit
-and Publish tabs); anyone else who signs in is signed straight out and sent to
-`/access`, which says signing in is only for editing and whom to email for access. Scans are
+sections, measuring, markers), each cave's Info, and one download of everything about it: a zip
+(see [The download](#the-download)). Visitors don't sign in. The owner can, with the avatar in the
+top right corner, to see the hidden scans and change or delete published ones there (a scan's
+page then has View, Info, Edit and Publish tabs); anyone else who signs in is signed straight out
+and sent to `/access`, which says signing in is only for editing and whom to email for access. Scans are
 published from the editor (`scripts/map_merge.sh`, see
 [MAP_MERGE.md](MAP_MERGE.md#publishing-and-managing-the-online-library)).
 
@@ -99,8 +99,9 @@ The website and the editor share one Firebase project, `cave-mapping`.
    database yet, because deploying the rules would otherwise create one in the US, and its
    location can't be changed.
 4. `scripts/map_merge_firebase.sh cors` (needs `gcloud` signed in as the owner). This lets
-   browsers on any site fetch the scans' files. Without it a published scan won't open ("Can't
-   download the scan's files"), because Storage serves the files without the header browsers
+   browsers on any site fetch the scans' files (GET, with their Content-Length, which the
+   download's progress uses). Without it a published scan won't open ("Can't download the scan's
+   files"), and can't be downloaded, because Storage serves the files without the header browsers
    need.
 5. Restrict the API key (Google Cloud console → APIs & Services → Credentials → *Browser key* →
    Websites). Allow:
@@ -222,6 +223,29 @@ keeps at most that: at 5 cm that's about 270 m of passage, at 10 cm about 1.1 km
 would keep more aren't offered, and past 10 cm the whole centimetre that fits is used. The scan's
 document keeps the spacing used, `spacing`, in whole centimetres (scans published before it have
 `percent`, the share of the points kept, instead).
+
+**The download.** *Download scan*, in the footer of a scan's panel (bottom left, on every tab, for
+everyone), saves one zip named after the scan. It holds one folder, with only what the scan has:
+
+| File | What |
+|---|---|
+| `README.txt` | What each file is, the coordinates (metres; the origin is where the lidar started the first scan; z up, truly so once levelled), the LAZ fields, and how to open them in CloudCompare, PDAL, laspy and LAStools |
+| `<name>.laz` | Every point, as Storage has it |
+| `<name> (small).laz` | The small copy, as Storage has it |
+| `<name> walls.ply` | The walls as published (simplified), turned from the viewer's format into binary PLY, in the points' frame |
+| `markers.json`, `markers.csv` | The markers, as a saved scan has them: name, x y z (the points' frame), note |
+| `scan.json` | Its details: name, cave, notes, the page's link, labels (a point's `point_source_id` indexes them), point counts, how the small copy was thinned, levelled, the merge's fit table, trims, walls, the number of markers, its bounds and dates |
+| `info.json`, `entrance.*` | Its Info (description, tags, the entrance in WGS84 degrees) and the entrance photo, when it has them |
+| `picture.webp` | The picture from above |
+
+The website has no server, so the zip is made in the browser from the files in Storage, with
+[client-zip](https://github.com/Touffy/client-zip) (3.6 kB, no dependencies): each file is
+fetched only when the zip gets to it, and stored as it is, since LAZ and the pictures are
+compressed already. It writes Zip64 itself for files over 4 GB, and the size on the button is the
+zip's exact size. Chrome and Edge ask where to save it and write it there as it comes, so any size
+works; Firefox and Safari build it in memory first, which a very large scan may not fit (it then
+says so). A progress bar and *Cancel* take the button's place while it downloads, and leaving the
+page asks first. The code is `src/lib/download.ts` and `components/DownloadButton.svelte`.
 
 **The pictures** in the list are WebP, at most 640 × 400: several times smaller than PNG, which
 matters with a page of them.

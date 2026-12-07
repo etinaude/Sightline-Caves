@@ -87,6 +87,9 @@
 	// One handler for the keys of KEYS (keys.ts).
 	function keydown(e: KeyboardEvent) {
 		if (view.flying || e.ctrlKey || e.metaKey || e.altKey || typing(e)) return;
+		// Enter on a button or link presses it, rather than finishing a measurement.
+		if (e.key === 'Enter' && (e.target as Element | null)?.closest?.('button, a[href], summary'))
+			return;
 		if (e.key === '[' || e.key === ']') {
 			const steps = e.key === ']' ? 1 : -1;
 			if (view.cuts.section) view.moveSection(steps);

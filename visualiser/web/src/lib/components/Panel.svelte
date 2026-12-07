@@ -1,6 +1,6 @@
 <script lang="ts">
 	// The side panel the map pages use: the way home, a button to hide it (H), in admin mode the
-	// View / Edit / Publish tabs, and the page's sections.
+	// View / Edit / Publish tabs, the page's sections, and a footer kept at the bottom, if given.
 	import type { Snippet } from 'svelte';
 	import { tip } from '#lib/keys.ts';
 	import type { TabIdT, TabT } from '#lib/tabs.ts';
@@ -10,17 +10,19 @@
 		width = $bindable(0),
 		tabs = [],
 		tab = $bindable('view'),
-		children
+		children,
+		footer
 	}: {
 		hidden?: boolean;
 		width?: number;
 		tabs?: TabT[]; // none: no tab bar (visitors, signed out)
 		tab?: TabIdT;
 		children: Snippet;
+		footer?: Snippet; // stays at the bottom of the panel, over what scrolls
 	} = $props();
 </script>
 
-<aside class:hidden bind:clientWidth={width}>
+<aside class:hidden class:with-footer={!!footer} bind:clientWidth={width}>
 	<header>
 		<div class="top">
 			<a class="home" href="/" title="All the scans">‹ Cave scans</a>
@@ -54,6 +56,9 @@
 		{/if}
 	</header>
 	{@render children()}
+	{#if footer}
+		<footer>{@render footer()}</footer>
+	{/if}
 </aside>
 
 {#if hidden}
@@ -86,6 +91,17 @@
 		&.hidden {
 			display: none;
 		}
+
+		// A column, so the footer can sit at the bottom however short the rest is.
+		&.with-footer:not(.hidden) {
+			display: flex;
+			flex-direction: column;
+			padding-bottom: 0;
+
+			> :global(*) {
+				flex-shrink: 0;
+			}
+		}
 	}
 
 	header {
@@ -94,6 +110,16 @@
 		background: $panel-solid;
 		margin: 0 -16px;
 		padding: 0 16px;
+		z-index: 1;
+	}
+
+	footer {
+		position: sticky;
+		bottom: 0;
+		margin: auto -16px 0;
+		padding: 12px 16px;
+		background: $panel-solid;
+		border-top: 1px solid $line;
 		z-index: 1;
 	}
 

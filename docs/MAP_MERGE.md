@@ -324,7 +324,9 @@ is listed only once they are all there; a failed or cancelled upload carries on 
 Publishing a scan again replaces its online files (or, ticked, publishes a separate copy).
 
 **Managing a published scan:** signed in, its page (here or on the website) has the tabs. View
-is what visitors see. **Edit** has:
+is what visitors see. On every tab, **Download scan** at the bottom of the panel saves a zip of
+everything about the scan: every point and the small copy (LAZ), the walls (PLY), the markers,
+its details (JSON), its Info and a README ([WEBSITE.md, *The download*](WEBSITE.md#the-download)). **Edit** has:
 
 - The name, cave, notes and the names of the scans it was merged from: **Save changes** (what's
   typed stays while you look at another tab).
@@ -393,17 +395,17 @@ bun install
 bun run watch        # rebuilds the editor on every change; run map_merge.sh in another terminal
 bun run dev          # the website at http://localhost:5173, live (needs web/.env)
 bun run check        # type-check the Svelte and TypeScript
-bun run test         # unit tests (the viewer's geometry)
+bun run test         # unit tests (the viewer's geometry, the download's zip)
 bun run format       # Prettier
 ```
 
 | Where | What |
 |---|---|
 | `src/routes/+page.svelte` | The Scans page: the online library, and in the editor the scans on this computer |
-| `src/routes/scans/[id]/` | A published scan: viewer, downloads, and in the editor the owner's changes |
+| `src/routes/scans/[id]/` | A published scan: viewer, the zip download, and in the editor the owner's changes |
 | `src/routes/(editor)/` | The editor's own pages (the website answers *No such page* there): `merge/` (New scan), `local/[id]/` (a scan on this computer; editable signed in), `publish/[id]/` (its Publish tab) |
 | `src/routes/access/` | Where someone who signed in but can't edit is sent: how to ask for access |
-| `src/lib/components/` | Their parts: `Panel` (with the View / Info / Edit / Publish tabs, `lib/tabs.ts`) and `Viewport` (the map pages), `HeightBar`, view controls, `Tools` (measure, cross-section), markers, file list, `Finish` (the Edit tab's steps), `ScanCard`, `ScanAbout`, `ScanEdit` (a published scan's Edit and Publish tabs), `Account` (the avatar); for Info, `LocalInfo` (the form), `InfoView` (read-only), `CloudInfo` (a published scan's), `InfoSummary` (on the Publish page), `EntranceMap` (Leaflet) and `Tag` |
+| `src/lib/components/` | Their parts: `Panel` (with the View / Info / Edit / Publish tabs, `lib/tabs.ts`) and `Viewport` (the map pages), `HeightBar`, view controls, `Tools` (measure, cross-section), markers, file list, `Finish` (the Edit tab's steps), `ScanCard`, `ScanAbout`, `ScanEdit` (a published scan's Edit and Publish tabs), `DownloadButton` (a published scan's zip), `Account` (the avatar); for Info, `LocalInfo` (the form), `InfoView` (read-only), `CloudInfo` (a published scan's), `InfoSummary` (on the Publish page), `EntranceMap` (Leaflet) and `Tag` |
 | `src/lib/mode.ts` | Which app this build is (editor or website), and whether it uses the emulators |
 | `src/lib/session.svelte.ts` | The New scan page's files, its jobs on the server (or a library scan's, when editing one), and their state |
 | `src/lib/view.svelte.ts` | How the map is shown: colours, projection, levelling, cuts, the camera in the URL |
@@ -412,6 +414,7 @@ bun run format       # Prettier
 | `src/lib/cloud.svelte.ts` | The online library: listing, changing and deleting published scans |
 | `src/lib/publish.svelte.ts` | Publishing: making the copies, uploading them, writing the scan's details |
 | `src/lib/info.ts`, `info.svelte.ts` | The Info tab: the tags and their icons, reading positions, what goes online (shared with the website); the editor's unsaved info, the photo's copy, and updating it online |
+| `src/lib/download.ts` | A published scan's download: the zip, its README and JSON, made in the browser |
 | `src/lib/account.svelte.ts`, `firebase.ts` | Google sign-in and whether it's the owner (remembered for offline use); Firebase, loaded when first needed |
 | `src/lib/keys.ts` | The keyboard shortcuts (one table for the keys, the ? list and the tooltips) |
 | `src/lib/viewer/` | The three.js viewer: shaders, picking, plan/elevation, eye-dome lighting, axes, images |
@@ -436,5 +439,5 @@ thumbnails, the fit colouring, and that nothing writes in a read-only library fo
 by spacing and its 2 million cap) and their HTTP API; `test_info.py` covers the Info tab's files
 (saving, the photo, a read-only folder, loose clouds, and that the folder's time and a new
 scan's copy are right). `bun run test` in `web/` runs the viewer's unit tests and the Info tab's
-(reading positions, what goes online), and
+(reading positions, what goes online) and the download's, and
 `scripts/map_merge_firebase.sh test` the security rules (on the emulators).

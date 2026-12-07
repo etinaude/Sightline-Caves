@@ -1,14 +1,15 @@
 <script lang="ts">
-	// A published scan in the 3D viewer: its thinned copy, every way of looking at it, and
-	// downloads of both copies (the thinned one, and every point). The owner, signed in, gets the
+	// A published scan in the 3D viewer: its thinned copy, every way of looking at it, and one
+	// download of everything about it, a zip (the panel's footer). The owner, signed in, gets the
 	// View, Info, Edit and Publish tabs, to change it here (ScanEdit); visitors see View's, and
 	// Info when it has some (CloudInfo). Anyone can open a public scan; a hidden one only the owner.
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
 	import { account } from '#lib/account.svelte.ts';
-	import { cloud, fetchFile, pointsText } from '#lib/cloud.svelte.ts';
+	import { cloud, fetchFile } from '#lib/cloud.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
 	import CloudInfo from '#lib/components/CloudInfo.svelte';
+	import DownloadButton from '#lib/components/DownloadButton.svelte';
 	import Markers from '#lib/components/Markers.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import Progress from '#lib/components/Progress.svelte';
@@ -53,17 +54,6 @@
 	);
 	let shownTab = $derived(tabs.some((t) => t.id === tab) ? tab : 'view');
 	let toGet = $derived(scan ? scan.files.view.size + (scan.files.mesh?.size ?? 0) : 0);
-	// The small copy, and every point when it's there, labelled by their format.
-	let downloads = $derived.by(() => {
-		if (!scan) return [];
-		const type = (name: string) => name.split('.').pop()?.toUpperCase() ?? '';
-		const { small, raw } = scan.files;
-		const out = [
-			{ label: 'Small copy', ...small, points: scan.smallPoints, type: type(small.name) }
-		];
-		if (raw) out.push({ label: 'Every point', ...raw, points: scan.points, type: type(raw.name) });
-		return out;
-	});
 
 	$effect(() => account.start());
 
@@ -159,7 +149,16 @@
 	</div>
 </Viewport>
 
-<Panel bind:hidden={panelHidden} bind:width={panelWidth} {tabs} bind:tab>
+<!-- Disabled until the scan's details are in; none if there's no scan to download. -->
+{#snippet download()}<DownloadButton {scan} />{/snippet}
+
+<Panel
+	bind:hidden={panelHidden}
+	bind:width={panelWidth}
+	{tabs}
+	bind:tab
+	footer={scan || (!missing && !error) ? download : undefined}
+>
 	<section class="first">
 		<div class="title">
 			<h1>{scan?.name ?? 'Scan'}</h1>
@@ -188,20 +187,6 @@
 				progress={toGet ? Math.min(1, got / toGet) : 0}
 				message={`${fmtSize(got)} of ${fmtSize(toGet)}`}
 			/>
-		</section>
-	{/if}
-
-	{#if scan && shownTab === 'view'}
-		<section>
-			<h2>Download</h2>
-			<div class="downloads">
-				{#each downloads as d (d.label)}
-					<a class="button" href={d.url} download title="{pointsText(d.points)}, {d.type}">
-						<span>{d.label} <span class="type">{d.type}</span></span>
-						<span class="size">{fmtSize(d.size)}</span>
-					</a>
-				{/each}
-			</div>
 		</section>
 	{/if}
 
@@ -293,27 +278,5 @@
 	.notes {
 		margin: 8px 0 0;
 		white-space: pre-wrap;
-	}
-
-	.downloads {
-		display: flex;
-		flex-direction: column;
-		gap: 6px;
-
-		a {
-			display: flex;
-			justify-content: space-between;
-			gap: 10px;
-		}
-
-		.size,
-		.type {
-			color: $muted;
-		}
-
-		.type {
-			font-size: 12px;
-			margin-left: 4px;
-		}
 	}
 </style>
