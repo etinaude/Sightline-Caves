@@ -24,7 +24,8 @@ const file = (name: string, size: number): CloudFileT => ({
 });
 
 // A walled, levelled scan with markers and every file; the walls are two triangles.
-function scan(over: Partial<CloudScanT> & Record<string, unknown> = {}): CloudScanT {
+// Any field can be overridden, malformed ones too: the zip must read them defensively.
+function scan(over: Record<string, unknown> = {}): CloudScanT {
 	return {
 		id: 'abc',
 		name: 'Cave 1',
@@ -360,6 +361,21 @@ describe('README', () => {
 		expect(r).not.toContain('spread evenly');
 	});
 
+	test('an entrance published roughly says so, in the README and info.json', () => {
+		const s = scan({
+			info: {
+				description: '',
+				tags: [],
+				entrance: { lat: 1, lon: 2, alt: null },
+				entranceApprox: true
+			}
+		});
+		expect(infoOf(s)?.entranceApprox).toBe(true);
+		const r = readme(s, names({ info: 'info.json' }), null, now);
+		expect(r).toContain('rounded to about 1 km');
+		for (const line of r.split('\n')) expect(line.length).toBeLessThanOrEqual(80);
+	});
+
 	test('the Info and the entrance', () => {
 		const s = scan({ info: { description: 'A cave', entrance: { lat: 1, lon: 2, alt: 3 } } });
 		const r = readme(s, names({ info: 'info.json', entrance: 'entrance.jpg' }), null, now);
@@ -367,6 +383,7 @@ describe('README', () => {
 		expect(r).toContain('WGS84');
 		expect(r).toContain('entrance.jpg         A photo of the entrance.');
 		expect(r).toContain("info.json's entrance places the cave");
+		expect(r).not.toContain('rounded to about 1 km');
 		for (const line of r.split('\n')) expect(line.length).toBeLessThanOrEqual(80);
 	});
 });

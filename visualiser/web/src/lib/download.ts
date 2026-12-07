@@ -14,6 +14,7 @@ export type InfoT = {
 	description?: string;
 	tags?: string[];
 	entrance?: { lat: number; lon: number; alt: number | null };
+	entranceApprox?: boolean; // the entrance was rounded to about 1 km to publish it
 };
 
 // One file in the zip: made here (data), fetched as it is (url), or the walls, fetched in the
@@ -85,6 +86,7 @@ export function infoOf(scan: CloudScanT): InfoT | null {
 	const e = r.entrance as Record<string, unknown> | null | undefined;
 	if (e && typeof e === 'object' && isNum(e.lat) && isNum(e.lon))
 		out.entrance = { lat: e.lat, lon: e.lon, alt: isNum(e.alt) ? e.alt : null };
+	if (out.entrance && r.entranceApprox === true) out.entranceApprox = true;
 	return Object.keys(out).length ? out : null;
 }
 
@@ -244,7 +246,12 @@ export function readme(
 					.join(', ') +
 				'.',
 			...(info?.entrance
-				? ['Entrance: WGS84 latitude and longitude (degrees), and', 'altitude (metres).']
+				? [
+						'Entrance: WGS84 latitude and longitude (degrees), and',
+						info.entranceApprox
+							? 'altitude (metres), rounded to about 1 km by the owner.'
+							: 'altitude (metres).'
+					]
 				: [])
 		);
 	if (names.entrance) row(names.entrance, 'A photo of the entrance.');
