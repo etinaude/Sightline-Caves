@@ -292,8 +292,10 @@ files, in the scan's folder:
 is the only time the server writes in a scan's folder, and only these files, when you save info
 signed in. They're written whole (to a temporary file, then renamed), and the folder's
 modified time is kept, so the list's order doesn't change. A read-only folder says so and nothing
-is written; a loose cloud file sharing its folder with others has no Info of its own (move it
-into a folder of its own first).
+is written. A loose cloud file, which shares its folder with others, keeps its Info beside it
+under its own file name instead (`cave.pcd.info.json`, `cave.pcd.entrance.webp`,
+`cave.pcd.attachments/`), so each cloud there has its own; a new scan saved from it takes it into
+its folder as `info.json` and the rest.
 
 **Online:** publishing takes the Info with it (the Publish page says what goes: the name, cave,
 notes, photo, tags, description, files, the entrance and how exactly). For a scan that's already

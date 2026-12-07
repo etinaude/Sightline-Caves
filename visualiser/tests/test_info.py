@@ -11,8 +11,11 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.dirname(HERE), HERE]
+import numpy as np  # noqa: E402
+
 import info as scaninfo  # noqa: E402
 import library  # noqa: E402
+from synthetic import write_pcd  # noqa: E402
 from test_edit import finished, prepared, root, site  # noqa: E402,F401  (fixtures)
 from test_library import snapshot  # noqa: E402
 
@@ -153,15 +156,51 @@ def test_a_read_only_folder_says_so_and_stays_as_it_is(site, root):
         os.chmod(folder, stat.S_IRWXU)
 
 
-def test_a_loose_cloud_has_no_info_of_its_own(site, root):
-    before = snapshot(root)
-    scan = sid('demo/my scan (1).pcd')
+def test_a_loose_cloud_keeps_its_info_beside_it(site, root, tmp_path):
+    """A loose cloud shares its folder, so its Info is kept beside it under its file name: each
+    cloud there has its own, none of it is listed as a scan, and a new scan saved from it takes
+    it into a folder of its own."""
+    demo = root / 'demo'
+    write_pcd(str(demo / 'other.pcd'), np.random.default_rng(0).uniform(0, 1, (200, 3)))
+    send(site, 'library')
+    scan, other = sid('demo/my scan (1).pcd'), sid('demo/other.pcd')
+    before = os.stat(demo).st_mtime_ns
     state = send(site, f'library/{scan}/info')[1]
-    assert state['info_writable'] is False and 'folder of its own' in state['info_problem']
-    status, body = send(site, f'library/{scan}/info', 'PUT', INFO)
-    assert status == 409 and 'folder of its own' in body['error']
-    assert send(site, f'library/{scan}/info/photo', 'PUT', raw=WEBP)[0] == 409
-    assert snapshot(root) == before
+    assert state['info_writable'] is True and state['info_problem'] is None
+    assert state['info'] is None and state['name'] == 'my scan (1)'
+
+    status, body = send(site, f'library/{scan}/info', 'PUT', {**INFO, 'cave': 'Xitu'})
+    assert status == 200 and body['cave'] == 'Xitu' and body['tags'] == ['wet', 'squeeze']
+    assert send(site, f'library/{scan}/info/photo', 'PUT', raw=WEBP)[1]['info']['photo'] == \
+        'entrance.webp'
+    assert send(site, f'library/{scan}/info/files/survey.pdf', 'PUT', raw=b'%PDF')[0] == 200
+    assert sorted(os.listdir(demo)) == [
+        'my scan (1).pcd', 'my scan (1).pcd.attachments', 'my scan (1).pcd.entrance.webp',
+        'my scan (1).pcd.info.json', 'other.pcd']
+    assert os.listdir(demo / 'my scan (1).pcd.attachments') == ['survey.pdf']
+    assert os.stat(demo).st_mtime_ns == before
+    assert send(site, f'library/{scan}/info/photo')[1] == ('image/webp', WEBP)
+    assert send(site, f'library/{scan}/info/files/survey.pdf')[1][1] == b'%PDF'
+
+    mine = send(site, f'library/{other}/info')[1]
+    assert mine['info'] is None and mine['info_files'] == [] and mine['cave'] is None
+    found = {s['folder']: s for s in library.Library(str(root), str(tmp_path / 'c')).list()}
+    assert sorted(f for f in found if f.startswith('demo/')) == ['demo/my scan (1).pcd',
+                                                                  'demo/other.pcd']
+    assert found['demo/my scan (1).pcd']['cave'] == 'Xitu'
+    assert found['demo/my scan (1).pcd']['tags'] == ['wet', 'squeeze']
+
+    new = root / 'from_loose'
+    new.mkdir()
+    assert scaninfo.copy(scaninfo.Place(str(demo), 'my scan (1).pcd.'), str(new))
+    assert json.loads((new / 'info.json').read_text())['cave'] == 'Xitu'
+    assert (new / 'entrance.webp').read_bytes() == WEBP
+    assert (new / 'attachments' / 'survey.pdf').read_bytes() == b'%PDF'
+
+    assert send(site, f'library/{scan}/info/files/survey.pdf', 'DELETE')[0] == 200
+    assert send(site, f'library/{scan}/info/photo', 'DELETE')[0] == 200
+    assert sorted(os.listdir(demo)) == ['my scan (1).pcd', 'my scan (1).pcd.info.json',
+                                        'other.pcd']
 
 
 def test_save_as_a_new_scan_carries_the_info_over(site, root):
@@ -291,10 +330,7 @@ def test_files_are_checked(root, monkeypatch):
     assert scaninfo.file_name('Cueva Pozu del Xitu – survey (2019).pdf')
 
 
-def test_files_in_a_read_only_folder_or_a_loose_cloud(site, root):
-    loose = sid('demo/my scan (1).pcd')
-    assert send(site, f'library/{loose}/info/files/a.txt', 'PUT', raw=b'x')[0] == 409
-    assert send(site, f'library/{loose}/info')[1]['info_files'] == []
+def test_files_in_a_read_only_folder(site, root):
     folder = root / 'merged_20261201_100000'
     os.chmod(folder, stat.S_IREAD | stat.S_IEXEC)
     try:

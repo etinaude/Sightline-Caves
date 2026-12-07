@@ -10,7 +10,8 @@ stray points (a new stage of the map, which Undo drops), make walls (a mesh on t
 stage), and save the current stage, with its walls, as the final scan in a named folder.
 
 The Scans page lists the scans saved in out_root and opens them view-only (library.py): nothing
-it asks for writes there, but for a scan's Info (info.json and its entrance photo, info.py).
+it asks for writes there, but for a scan's Info (info.json, its entrance photo and files, or a
+loose cloud's beside it: info.py).
 Their view files are made in a cache folder by `viewdata.py build` subprocesses, one at a time
 and at low priority. A scan can also be opened to edit: a job like a merge's, whose one stage is
 the scan as saved (shown from its view files), finished with the same tools and saved, like any
@@ -366,7 +367,7 @@ class App:
                 job.saved = done
                 # The cave's info goes with it (the Info tab's, as it is now).
                 try:
-                    scaninfo.copy(prior.get('info_dir'), done.get('dir'))
+                    scaninfo.copy(prior.get('info_from'), done.get('dir'))
                 except OSError as e:
                     job.log.append(f"Couldn't copy the info: {e}")
                 # Its thumbnail and view files, so it opens at once from the Scans page.
@@ -434,7 +435,7 @@ class App:
             job.prior = {'trims': list(trims) if isinstance(trims, list) else [],
                          'merged_folder': report.get('merged_folder') if final else None,
                          'folder': scan.rel,
-                         'info_dir': None if scaninfo.problem(scan) else scan.dir}
+                         'info_from': None if scaninfo.problem(scan) else scaninfo.place(scan)}
         return job, self.suggest_name(scan)
 
     def suggest_name(self, scan):
@@ -1025,12 +1026,14 @@ class Handler(BaseHTTPRequestHandler):
         raise HttpError(404, 'Not found')
 
     def _info(self, scan, rest, get):
-        """The Info tab's info.json, entrance photo and files, in the scan's own folder (info.py).
-        The page offers changing them only to whoever can edit (signed in, as for Edit). Each
-        answer is the Info as it now is, with the scan's name, cave, notes and tags that it sets."""
+        """The Info tab's info.json, entrance photo and files, in the scan's own folder or, for a
+        loose cloud, beside it (info.py). The page offers changing them only to whoever can edit
+        (signed in, as for Edit). Each answer is the Info as it now is, with the scan's name,
+        cave, notes and tags that it sets."""
+        where = scaninfo.place(scan)
+
         def answer():
-            if scan.kind != 'cloud':
-                scan.set_info(scaninfo.read(scan.dir))
+            scan.set_info(scaninfo.read(where))
             return self._send(200, {**scaninfo.state(scan), 'name': scan.name(),
                                     'cave': scan.detail('cave'), 'notes': scan.detail('notes'),
                                     'tags': scan.tags})
@@ -1039,18 +1042,18 @@ class Handler(BaseHTTPRequestHandler):
         why = scaninfo.problem(scan)
         try:
             if len(rest) == 2 and rest[0] == 'files':
-                return self._info_file(scan, rest[1], why, answer)
+                return self._info_file(where, rest[1], why, answer)
             if rest == [] and self.command == 'PUT':
                 body = self._json_body()
                 if why:
                     raise scaninfo.InfoError(409, why)
-                scaninfo.write(scan.dir, body)
+                scaninfo.write(where, body)
                 return answer()
             if rest == ['photo'] and get:
-                path = None if why else scaninfo.photo_path(scan.dir)
+                path = None if why else scaninfo.photo_path(where)
                 if path is None:
                     raise HttpError(404, 'No photo')
-                return self._send_file(path, scaninfo.PHOTOS[os.path.basename(path)])
+                return self._send_file(path, scaninfo.PHOTOS[scaninfo.read(where)['photo']])
             if rest == ['photo'] and self.command == 'PUT':
                 try:
                     length = int(self.headers.get('Content-Length', ''))
@@ -1062,21 +1065,21 @@ class Handler(BaseHTTPRequestHandler):
                 data = self.rfile.read(length)
                 if why:
                     raise scaninfo.InfoError(409, why)
-                scaninfo.write_photo(scan.dir, data)
+                scaninfo.write_photo(where, data)
                 return answer()
             if rest == ['photo'] and self.command == 'DELETE':
                 if why:
                     raise scaninfo.InfoError(409, why)
-                scaninfo.remove_photo(scan.dir)
+                scaninfo.remove_photo(where)
                 return answer()
         except scaninfo.InfoError as e:
             raise HttpError(e.code, str(e))
         raise HttpError(404, 'Not found')
 
-    def _info_file(self, scan, name, why, answer):
+    def _info_file(self, where, name, why, answer):
         """One of the files added to the Info: downloaded, added (or replaced), or taken away."""
         if self.command in ('GET', 'HEAD'):
-            path = None if why else scaninfo.file_path(scan.dir, name)
+            path = None if why else scaninfo.file_path(where, name)
             if path is None:
                 raise HttpError(404, 'No such file')
             return self._send_file(path, 'application/octet-stream',
@@ -1089,13 +1092,13 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 raise HttpError(411, 'Content-Length required')
             try:
-                scaninfo.write_file(scan.dir, name, length, self.rfile.read)
+                scaninfo.write_file(where, name, length, self.rfile.read)
             except scaninfo.InfoError:
                 self.close_connection = True  # what's left of the body isn't read
                 raise
             return answer()
         if self.command == 'DELETE':
-            scaninfo.remove_file(scan.dir, name)
+            scaninfo.remove_file(where, name)
             return answer()
         raise HttpError(404, 'Not found')
 

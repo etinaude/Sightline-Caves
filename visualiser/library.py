@@ -258,6 +258,8 @@ def classify(root, folder):
     for n in _clouds(names):
         scan = Scan(root, os.path.join(folder, n), 'cloud')
         scan.cloud = scan.path
+        if n + '.' + scaninfo.FILE in has:  # its Info, beside it (info.py's Place)
+            scan.set_info(scaninfo.read(scaninfo.place(scan)))
         out.append(scan)
     return out
 
@@ -290,7 +292,8 @@ class Library:
                 except OSError:
                     subs = []
                 for sub in subs:
-                    if not sub.name.startswith('.') and sub.is_dir() and self._inside(sub.path):
+                    if (not sub.name.startswith('.') and sub.is_dir() and self._inside(sub.path)
+                            and sub.name.split('.')[-1] != scaninfo.FILES):  # an Info's added files
                         scans += classify(self.root, sub.path)
             found += [s for s in scans if not s.cloud or self._inside(s.cloud)]
         with self.lock:

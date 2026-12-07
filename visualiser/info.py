@@ -1,6 +1,7 @@
 """A scan's Info (the Info tab): what it's called, which cave, notes, and about the cave: where
 the entrance is, a photo of it, a description, tags and files added to it, kept in the scan's own
-folder:
+folder (a loose cloud, which shares its folder with others, keeps them beside it under its file
+name instead: cave.pcd.info.json, cave.pcd.entrance.webp, cave.pcd.attachments/; see Place):
 
     info.json       {"name": str, "cave": str, "notes": str, "description": str, "tags": [id],
                      "entrance": {"lat", "lon", "alt"} | null, "photo": "entrance.webp" | null,
@@ -140,30 +141,53 @@ def validate(body):
             'entrance': _entrance(body.get('entrance'), True), 'entrance_online': share}
 
 
-def _raw(folder):
+class Place:
+    """Where a scan's Info is kept: in its own folder (info.json, entrance.webp, attachments/), or,
+    for a loose cloud sharing its folder with others, beside it under its file name
+    (cave.pcd.info.json, cave.pcd.entrance.webp, cave.pcd.attachments/), so each has its own."""
+
+    def __init__(self, folder, prefix=''):
+        self.dir = folder
+        self.prefix = prefix
+
+    def path(self, name):
+        return os.path.join(self.dir, self.prefix + name)
+
+
+def place(scan):
+    """Where a library scan's Info is kept."""
+    if scan.kind == 'cloud':
+        return Place(scan.dir, os.path.basename(scan.path) + '.')
+    return Place(scan.dir)
+
+
+def _at(where):
+    """A Place: as given, or a scan's own folder."""
+    return where if isinstance(where, Place) else Place(where)
+
+
+def _raw(where):
     try:
-        with open(os.path.join(folder, FILE), encoding='utf-8') as f:
+        with open(_at(where).path(FILE), encoding='utf-8') as f:
             value = json.load(f)
         return value if isinstance(value, dict) else {}
     except (OSError, ValueError):
         return {}
 
 
-def read(folder):
-    """The folder's info, or None when it has none."""
-    if not os.path.isfile(os.path.join(folder, FILE)):
+def read(where):
+    """The info kept there (a scan's folder, or a Place), or None when it has none."""
+    where = _at(where)
+    if not os.path.isfile(where.path(FILE)):
         return None
-    info = normalise(_raw(folder))
-    if info['photo'] and not os.path.isfile(os.path.join(folder, info['photo'])):
+    info = normalise(_raw(where))
+    if info['photo'] and not os.path.isfile(where.path(info['photo'])):
         info['photo'] = None
     return info
 
 
 def problem(scan):
-    """Why a library scan can't have info of its own, or None."""
-    if scan.kind == 'cloud':
-        return ('This file shares its folder with other files, so it has no info of its own. '
-                'Move it into a folder of its own to add some.')
+    """Why a library scan's info can't be changed, or None."""
     if scan.kind == 'saving':
         return "It's still being saved."
     return None
@@ -171,18 +195,18 @@ def problem(scan):
 
 def state(scan):
     """What a scan's page needs to show and edit its info."""
-    info = None if scan.kind == 'cloud' else read(scan.dir)
-    files = [] if scan.kind == 'cloud' else list_files(scan.dir)
+    where = place(scan)
+    info = read(where)
     photo = None
     if info and info['photo']:
         try:
-            st = os.stat(os.path.join(scan.dir, info['photo']))
+            st = os.stat(where.path(info['photo']))
             photo = {'name': info['photo'], 'size': st.st_size, 'modified': st.st_mtime_ns}
         except OSError:
             pass
     why = problem(scan)
-    return {'info': info, 'info_photo': photo, 'info_files': files, 'info_problem': why,
-            'info_writable': why is None and os.access(scan.dir, os.W_OK)}
+    return {'info': info, 'info_photo': photo, 'info_files': list_files(where),
+            'info_problem': why, 'info_writable': why is None and os.access(scan.dir, os.W_OK)}
 
 
 class _Keep:
@@ -215,13 +239,18 @@ def _refused(folder, err):
     return InfoError(500, f"Couldn't save the info in {folder}: {err}")
 
 
-def _put(folder, name, data):
-    """Write a file in the folder all at once: a temporary file, then renamed over it."""
-    tmp = os.path.join(folder, f'.{name}.{os.getpid()}.part')
+def _writable(where):
+    if not os.access(where.dir, os.W_OK):
+        raise _refused(where.dir, PermissionError(errno.EACCES, 'read-only'))
+
+
+def _put(path, data):
+    """Write a file all at once: a temporary file beside it, then renamed over it."""
+    tmp = os.path.join(os.path.dirname(path), f'.{os.path.basename(path)}.{os.getpid()}.part')
     try:
         with open(tmp, 'wb') as f:
             f.write(data)
-        os.replace(tmp, os.path.join(folder, name))
+        os.replace(tmp, path)
     except OSError:
         try:
             os.remove(tmp)
@@ -230,25 +259,25 @@ def _put(folder, name, data):
         raise
 
 
-def _save(folder, changes):
-    raw = _raw(folder)
+def _save(where, changes):
+    raw = _raw(where)
     raw.update(changes)
-    _put(folder, FILE, json.dumps(raw, indent=2, ensure_ascii=False).encode() + b'\n')
+    _put(where.path(FILE), json.dumps(raw, indent=2, ensure_ascii=False).encode() + b'\n')
 
 
-def write(folder, body):
+def write(where, body):
     """Save the details, description, tags, entrance and its sharing; the photo and the files
     stay as they are."""
     values = validate(body)
-    if not os.access(folder, os.W_OK):
-        raise _refused(folder, PermissionError(errno.EACCES, 'read-only'))
-    with _Keep(folder):
+    where = _at(where)
+    _writable(where)
+    with _Keep(where.dir):
         try:
-            current = read(folder) or empty()
-            _save(folder, {**values, 'photo': current['photo']})
+            current = read(where) or empty()
+            _save(where, {**values, 'photo': current['photo']})
         except OSError as e:
-            raise _refused(folder, e)
-    return read(folder)
+            raise _refused(where.dir, e)
+    return read(where)
 
 
 def _photo_type(data):
@@ -259,71 +288,75 @@ def _photo_type(data):
     return None
 
 
-def write_photo(folder, data):
+def write_photo(where, data):
     """The entrance photo (WebP, or JPEG), in place of any before it."""
     if len(data) > PHOTO_MAX:
         raise InfoError(413, f'The photo is too big (at most {PHOTO_MAX >> 20} MB)')
     name = _photo_type(data)
     if not name:
         raise InfoError(415, 'The photo must be a WebP or JPEG image')
-    if not os.access(folder, os.W_OK):
-        raise _refused(folder, PermissionError(errno.EACCES, 'read-only'))
-    with _Keep(folder):
+    where = _at(where)
+    _writable(where)
+    with _Keep(where.dir):
         try:
-            _put(folder, name, data)
+            _put(where.path(name), data)
             for other in PHOTOS:
-                if other != name and os.path.isfile(os.path.join(folder, other)):
-                    os.remove(os.path.join(folder, other))
-            _save(folder, {**(read(folder) or empty()), 'photo': name})
+                if other != name and os.path.isfile(where.path(other)):
+                    os.remove(where.path(other))
+            _save(where, {**(read(where) or empty()), 'photo': name})
         except OSError as e:
-            raise _refused(folder, e)
-    return read(folder)
+            raise _refused(where.dir, e)
+    return read(where)
 
 
-def remove_photo(folder):
-    info = read(folder)
+def remove_photo(where):
+    where = _at(where)
+    info = read(where)
     if not info or not info['photo']:
         return info
-    if not os.access(folder, os.W_OK):
-        raise _refused(folder, PermissionError(errno.EACCES, 'read-only'))
-    with _Keep(folder):
+    _writable(where)
+    with _Keep(where.dir):
         try:
             try:
-                os.remove(os.path.join(folder, info['photo']))
+                os.remove(where.path(info['photo']))
             except FileNotFoundError:
                 pass
-            _save(folder, {**info, 'photo': None})
+            _save(where, {**info, 'photo': None})
         except OSError as e:
-            raise _refused(folder, e)
-    return read(folder)
+            raise _refused(where.dir, e)
+    return read(where)
 
 
-def photo_path(folder):
-    info = read(folder)
-    return os.path.join(folder, info['photo']) if info and info['photo'] else None
+def photo_path(where):
+    where = _at(where)
+    info = read(where)
+    return where.path(info['photo']) if info and info['photo'] else None
 
 
 def copy(src, dest):
-    """Carry a scan's info over to a new scan saved from it (Save as a new scan): info.json but
-    its name (the new scan is named as saved), its photo and its files (linked where they can be:
-    they're never changed in place). True if there was any."""
+    """Carry a scan's info (from its folder, or a Place) over to a new scan saved from it, in the
+    folder dest (Save as a new scan): info.json but its name (the new scan is named as saved), its
+    photo and its files (linked where they can be: they're never changed in place). True if there
+    was any."""
     if not src:
         return False
+    src, to = _at(src), Place(dest)
     names = list_files(src)
-    has_info = os.path.isfile(os.path.join(src, FILE))
+    has_info = os.path.isfile(src.path(FILE))
     if not has_info and not names:
         return False
     if has_info:
         raw = _raw(src)
         raw.pop('name', None)
-        _put(dest, FILE, json.dumps(raw, indent=2, ensure_ascii=False).encode() + b'\n')
+        _put(to.path(FILE), json.dumps(raw, indent=2, ensure_ascii=False).encode() + b'\n')
         photo = (read(src) or {}).get('photo')
         if photo:
-            shutil.copyfile(os.path.join(src, photo), os.path.join(dest, photo))
+            shutil.copyfile(src.path(photo), to.path(photo))
     if names:
-        os.makedirs(os.path.join(dest, FILES), exist_ok=True)
+        os.makedirs(to.path(FILES), exist_ok=True)
         for f in names:
-            a, b = os.path.join(src, FILES, f['name']), os.path.join(dest, FILES, f['name'])
+            a = os.path.join(src.path(FILES), f['name'])
+            b = os.path.join(to.path(FILES), f['name'])
             try:
                 os.link(a, b)
             except OSError:
@@ -341,12 +374,12 @@ def file_name(name):
             and name[0] not in '. ' and name[-1] not in '. ' and not _RESERVED.match(name))
 
 
-def list_files(folder):
+def list_files(where):
     """The files added to the Info: [{name, size, modified}], by name. Ones put in the folder by
     hand are listed too, if they have names the page could have given."""
     out = []
     try:
-        entries = list(os.scandir(os.path.join(folder, FILES)))
+        entries = list(os.scandir(_at(where).path(FILES)))
     except OSError:
         return out
     for e in entries:
@@ -359,33 +392,33 @@ def list_files(folder):
     return sorted(out, key=lambda f: (f['name'].casefold(), f['name']))
 
 
-def file_path(folder, name):
+def file_path(where, name):
     """An added file's path, or None if there's no such file."""
     if not file_name(name):
         return None
-    path = os.path.join(folder, FILES, name)
+    path = os.path.join(_at(where).path(FILES), name)
     return path if os.path.isfile(path) else None
 
 
-def check_file(folder, name, length):
+def check_file(where, name, length):
     """Why a file can't be added (an InfoError), before any of it is read."""
     if not file_name(name):
         raise InfoError(400, "That file name can't be used: no / \\ : * ? \" < > |, not starting "
                              f'with a dot, at most {FILE_NAME_MAX} characters')
     if length > FILE_MAX:
         raise InfoError(413, f'{name} is too big (at most {FILE_MAX >> 20} MB)')
-    if file_path(folder, name) is None and len(list_files(folder)) >= MAX_FILES:
+    if file_path(where, name) is None and len(list_files(where)) >= MAX_FILES:
         raise InfoError(409, f'The Info has {MAX_FILES} files already, the most it takes')
-    if not os.access(folder, os.W_OK):
-        raise _refused(folder, PermissionError(errno.EACCES, 'read-only'))
+    _writable(_at(where))
 
 
-def write_file(folder, name, length, read_chunk):
+def write_file(where, name, length, read_chunk):
     """Add a file (or put a new one in place of one so named): length bytes from read_chunk(n),
     written to a temporary file and renamed."""
-    check_file(folder, name, length)
-    files = os.path.join(folder, FILES)
-    with _Keep(folder):
+    where = _at(where)
+    check_file(where, name, length)
+    files = where.path(FILES)
+    with _Keep(where.dir):
         tmp = os.path.join(files, f'.{name}.{os.getpid()}.part')
         try:
             os.makedirs(files, exist_ok=True)
@@ -401,7 +434,7 @@ def write_file(folder, name, length, read_chunk):
                 raise InfoError(400, f'{name}: the upload stopped before the end')
             os.replace(tmp, os.path.join(files, name))
         except OSError as e:
-            raise _refused(folder, e)
+            raise _refused(where.dir, e)
         finally:
             try:
                 os.remove(tmp)
@@ -409,18 +442,19 @@ def write_file(folder, name, length, read_chunk):
                 pass
 
 
-def remove_file(folder, name):
+def remove_file(where, name):
     """Take an added file away (and its folder, once that's empty)."""
-    path = file_path(folder, name)
+    where = _at(where)
+    path = file_path(where, name)
     if path is None:
         raise InfoError(404, 'No such file')
-    files = os.path.join(folder, FILES)
+    files = where.path(FILES)
     if not os.access(files, os.W_OK):
-        raise _refused(folder, PermissionError(errno.EACCES, 'read-only'))
-    with _Keep(folder):
+        raise _refused(where.dir, PermissionError(errno.EACCES, 'read-only'))
+    with _Keep(where.dir):
         try:
             os.remove(path)
             if not os.listdir(files):
                 os.rmdir(files)
         except OSError as e:
-            raise _refused(folder, e)
+            raise _refused(where.dir, e)
