@@ -8,17 +8,22 @@ export const isCloud = (name: string) => EXTENSIONS.includes(extOf(name));
 export const newId = () =>
 	crypto.randomUUID ? crypto.randomUUID().slice(0, 13) : Math.random().toString(36).slice(2, 12);
 
-export type FoundT = { file: File; label: string; inFolder?: boolean };
+// A cloud's path file (where the scanner went): map.pcd's is map.path.csv.
+export const PATH_SUFFIX = '.path.csv';
+const isPath = (name: string) => name.toLowerCase().endsWith(PATH_SUFFIX);
+
+export type FoundT = { file: File; label: string; inFolder?: boolean; path?: File };
 
 // Files from a drop, including the contents of dropped folders (only point clouds, and for a pair
-// like merged.pcd + merged.ply in one folder, only the PCD).
+// like merged.pcd + merged.ply in one folder, only the PCD). A cloud's path file, dropped with it
+// or in its folder, goes with it.
 export function filesFromDrop(dt: DataTransfer): Promise<FoundT[]> {
 	// Entries must be taken before the first await: the drop data is gone after that.
 	const entries = [...dt.items]
 		.filter((i) => i.kind === 'file')
 		.map((i) => (i.webkitGetAsEntry ? i.webkitGetAsEntry() : null));
 	if (!entries.length || entries.some((e) => !e)) {
-		return Promise.resolve([...dt.files].map((file) => ({ file, label: file.name })));
+		return Promise.resolve(withPaths([...dt.files].map((file) => ({ file, label: file.name }))));
 	}
 	return (async () => {
 		const found: FoundT[] = [];
@@ -26,15 +31,36 @@ export function filesFromDrop(dt: DataTransfer): Promise<FoundT[]> {
 		const stems = new Set(
 			found.filter((f) => extOf(f.label) === '.pcd').map((f) => f.label.slice(0, -4))
 		);
-		return found.filter(
-			(f) => !(f.inFolder && extOf(f.label) === '.ply' && stems.has(f.label.slice(0, -4)))
+		return withPaths(
+			found.filter(
+				(f) => !(f.inFolder && extOf(f.label) === '.ply' && stems.has(f.label.slice(0, -4)))
+			)
 		);
 	})();
 }
 
+// Path files given to the cloud of the same name beside them, and left out of the list. One with
+// no cloud is skipped in a folder (as other files there are), or else refused like any file that
+// isn't a cloud.
+export function withPaths(found: FoundT[]): FoundT[] {
+	const stem = (label: string) => label.slice(0, label.length - extOf(label).length);
+	const clouds = new Map(found.filter((f) => isCloud(f.label)).map((f) => [stem(f.label), f]));
+	const out: FoundT[] = [];
+	for (const f of found) {
+		if (!isPath(f.label)) {
+			out.push(f);
+			continue;
+		}
+		const cloud = clouds.get(f.label.slice(0, f.label.length - PATH_SUFFIX.length));
+		if (cloud) cloud.path = f.file;
+		else if (!f.inFolder) out.push(f);
+	}
+	return out;
+}
+
 async function walk(entry: FileSystemEntry, found: FoundT[], inFolder: boolean) {
 	if (entry.isFile) {
-		if (inFolder && !isCloud(entry.name)) return;
+		if (inFolder && !isCloud(entry.name) && !isPath(entry.name)) return;
 		const file = await new Promise<File>((res, rej) =>
 			(entry as FileSystemFileEntry).file(res, rej)
 		);

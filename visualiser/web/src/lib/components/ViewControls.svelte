@@ -1,11 +1,13 @@
 <script lang="ts">
 	// How the map is drawn: 3D, plan or elevation; points or walls; colours and their legend
-	// (the height bar is height's); depth shading, point info, flying through, and playing the
-	// scan as it was recorded. The website colours by height or intensity only (MODES).
+	// (the height bar is height's); depth shading, point info, the scanner's path (if it was
+	// saved), flying through, and playing the scan as it was recorded. The website colours by
+	// height or intensity only (MODES).
 	import Segmented from '#lib/components/Segmented.svelte';
 	import { tip } from '#lib/keys.ts';
 	import type { ViewHeaderT } from '#lib/types/types.ts';
 	import { INTENSITY_CSS, NO_FIT_CSS, PALETTE, VIRIDIS_CSS } from '#lib/viewer/colours.ts';
+	import { clock } from '#lib/viewer/route.ts';
 	import { MODES, view } from '#lib/view.svelte.ts';
 
 	let { header }: { header: ViewHeaderT } = $props();
@@ -26,6 +28,13 @@
 				: view.reveal >= 1
 					? 'Play again'
 					: 'Play on'
+	);
+	// How far through: the recording's clock with a path, else the share of the points.
+	let duration = $derived(view.route ? view.route.end - view.route.start : null);
+	let whereAt = $derived(
+		view.revealTime !== null && duration !== null
+			? `${clock(view.revealTime)} / ${clock(duration)}`
+			: `${Math.round((view.reveal ?? 1) * 100)}%`
 	);
 	let colours = $derived(
 		[
@@ -166,6 +175,22 @@
 			Point info under the cursor
 		</span>
 	</label>
+	{#if view.route}
+		<label
+			class="row"
+			title="The line the scanner took, faint where walls hide it. Playing the scan follows it."
+		>
+			<span>
+				<input
+					type="checkbox"
+					checked={view.showPath}
+					onchange={(e) => view.setShowPath(e.currentTarget.checked)}
+				/>
+				Where the scanner went
+			</span>
+			<span class="hint">{clock(duration ?? 0)}</span>
+		</label>
+	{/if}
 	<div class="buttons">
 		<button onclick={() => view.startFlying()} title={tip('fly')}>
 			{view.flying ? 'Flying (Esc stops)' : 'Fly through'}
@@ -173,7 +198,9 @@
 		<button
 			aria-pressed={view.playing}
 			onclick={() => (view.playing ? view.pause() : view.play())}
-			title="The map as it was made: its points appear in the order they were recorded, the newest brighter"
+			title={view.route
+				? 'The map as it was made, by the clock: the scanner walks its path, and the points appear as it scanned them, the newest brighter'
+				: 'The map as it was made: its points appear in the order they were recorded, the newest brighter'}
 		>
 			{playLabel}
 		</button>
@@ -186,10 +213,13 @@
 				max="1"
 				step="0.001"
 				value={view.reveal}
-				aria-label="How much of the scan is shown, in the order it was recorded"
+				aria-label={view.route
+					? 'How far into the recording'
+					: 'How much of the scan is shown, in the order it was recorded'}
+				aria-valuetext={whereAt}
 				oninput={(e) => view.scrub(e.currentTarget.valueAsNumber)}
 			/>
-			<span class="hint">{Math.round(view.reveal * 100)}%</span>
+			<span class="hint" class:clock={view.route}>{whereAt}</span>
 			<button onclick={() => view.showAll()}>Show all</button>
 		</div>
 	{/if}
@@ -227,6 +257,11 @@
 			width: 3em;
 			text-align: right;
 			font-variant-numeric: tabular-nums;
+
+			&.clock {
+				width: auto;
+				white-space: nowrap;
+			}
 		}
 	}
 

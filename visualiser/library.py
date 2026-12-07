@@ -28,6 +28,7 @@ import time
 import info as scaninfo
 
 CLOUDS = ('.pcd', '.ply', '.xyz', '.xyzn', '.xyzrgb', '.pts')  # cloudio.EXTENSIONS, without numpy
+PATH_SUFFIX = '.path.csv'  # track.SUFFIX: a cloud's path file, map.pcd's map.path.csv
 VIEW_FORMAT = 2         # bump when viewdata's output changes, so old caches are made again
 SAVING_FOR = 120        # seconds: a final scan's folder without report.json yet is still saving
 CACHE_LIMIT = 5 << 30   # bytes of view caches kept, least recently opened go first
@@ -93,12 +94,15 @@ class Scan:
 
     @property
     def key(self):
-        """The view cache's folder name: changes whenever the cloud or walls file does."""
+        """The view cache's folder name: changes whenever the cloud, walls or path file does."""
         if not self.cloud:
             return None
+        path = os.path.splitext(self.cloud)[0] + PATH_SUFFIX
         try:
             parts = [str(VIEW_FORMAT), _stamp(self.cloud)] + ([_stamp(self.walls)] if self.walls
                                                              else [])
+            if os.path.isfile(path):
+                parts.append(_stamp(path))
         except OSError:
             return None
         return hashlib.sha1('\0'.join(parts).encode()).hexdigest()[:24]

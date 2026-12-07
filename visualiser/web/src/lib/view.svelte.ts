@@ -5,6 +5,7 @@ import { readHash, writeHash } from '#lib/hash.ts';
 import { EDITOR } from '#lib/mode.ts';
 import type { ColourModeT, MeshHeaderT, ShowT, ViewHeaderT } from '#lib/types/types.ts';
 import { turn, type Frame, type LevelT, type Vec3T } from '#lib/viewer/coords.ts';
+import { readRoute, routeAt, routeSegments, type RouteT } from '#lib/viewer/route.ts';
 import {
 	Viewer,
 	defaultSlider,
@@ -52,8 +53,11 @@ class View {
 	fitMax = $state(0.05); // metres at the top of the fit colours
 	frameNo = $state(0); // frames drawn: the overlay and scale bar follow it
 	scale = $state<number | null>(null); // metres per CSS px, in plan and elevation only
-	reveal = $state<number | null>(null); // playing the scan: the share shown (null: all of it)
+	reveal = $state<number | null>(null); // playing the scan: how far through (null: all of it)
+	revealTime = $state<number | null>(null); // with a path: seconds into the recording by then
 	playing = $state(false);
+	route = $state.raw<RouteT | null>(null); // where the scanner went, if its path was saved
+	showPath = $state(true);
 
 	onClick: ((hit: PickT | null) => void) | null = null; // the active tool's (tools.svelte.ts)
 	#hoverFor = { readout: false, tool: false };
@@ -89,7 +93,7 @@ class View {
 		this.reveal = null;
 		this.viewer?.dispose();
 		this.viewer = null;
-		this.header = this.frame = this.hover = null;
+		this.header = this.frame = this.hover = this.route = null;
 		this.hasMesh = false;
 		this.#lastLabels = '';
 	}
@@ -134,6 +138,10 @@ class View {
 		}
 		this.mode = mode;
 		viewer.show(header, buf, { keepView, mode, pointSize: this.pointSize, level: this.level });
+		this.route = readRoute(header, buf);
+		viewer.setRoute(this.route && routeSegments(this.route));
+		viewer.setRouteShown(this.showPath);
+		this.revealTime = null;
 		if (camera) viewer.setCamera(camera);
 		this.projection = viewer.projection;
 		this.heights = viewer.heights;
@@ -194,11 +202,18 @@ class View {
 		this.viewer?.setLeftInset(px);
 	}
 
+	setShowPath(on: boolean) {
+		this.showPath = on;
+		this.viewer?.setRouteShown(on);
+	}
+
 	// ------------------------------------------------------------ playing the scan
 
 	// The map unveiled as it was recorded: its points appear in the order they were saved (as SLAM
 	// recorded them, scan after scan; a merge's one session after another), over PLAY_SECONDS.
-	// `reveal` is the share shown, or null for all of it.
+	// With a path, by the recording's clock: the scanner walks it, and the points appear as it
+	// scanned them. `reveal` is how far through (0-1: the share of the time, or else of the
+	// points), or null for all of it.
 	play() {
 		if (!this.viewer || !this.header) return;
 		if (this.hasMesh && this.showing === 'walls') this.setShow('points'); // it's the points
@@ -236,7 +251,19 @@ class View {
 
 	#reveal(share: number | null) {
 		this.reveal = share;
-		this.viewer?.setReveal(share);
+		const viewer = this.viewer;
+		if (!viewer) return;
+		const route = this.route;
+		if (share === null || !route) {
+			this.revealTime = null;
+			viewer.setReveal(share === null ? null : share * viewer.pointCount);
+			viewer.setRouteProgress(null);
+			return;
+		}
+		const at = routeAt(route, route.start + share * (route.end - route.start));
+		this.revealTime = at.time - route.start;
+		viewer.setReveal(share >= 1 ? viewer.pointCount : at.count);
+		viewer.setRouteProgress(at);
 	}
 
 	// ------------------------------------------------------------ the camera

@@ -6,6 +6,10 @@ merge of two or more scans, uint8 fit: how far the point lies from the other sca
 0-254 for 0-10 cm on a square-root scale, 255 where no other scan is near enough to compare.
 view.json's `fit` sums it up per scan, with the worst spot.
 
+For a cloud with a path (track.py), view.json's `path` is {count, breaks, start, end, offset}
+and view.bin holds from `offset` (a multiple of 4) the path as track.for_view makes it: where the
+scanner went, with how many of the shown points (in order) it had scanned at each row.
+
 Run as `viewdata.py build CLOUD OUT [--walls WALLS.ply] [--label L]...`, it makes everything the
 Scans page shows of a saved scan into OUT: view.json and view.bin, mesh.json and mesh.bin for
 its walls, and thumb.png, a picture from above.
@@ -22,6 +26,7 @@ import zlib
 import numpy as np
 
 import cloudio
+import track
 
 THUMB = 256  # pixels across
 FIT_MAX = 0.10      # metres at the top of the fit byte's scale
@@ -124,8 +129,10 @@ def fit_summary(pos, source, dist, n_scans, centre):
     return {'scans': scans, 'worst': worst, 'worst_cm': worst_cm}
 
 
-def build(xyz, intensity, source, labels, max_points=MAX_POINTS, centre=None, log=_quiet):
-    """centre: keep an earlier view's, so the camera stays put when the map is trimmed."""
+def build(xyz, intensity, source, labels, max_points=MAX_POINTS, centre=None, log=_quiet,
+          time=None, path=None):
+    """centre: keep an earlier view's, so the camera stays put when the map is trimmed. time and
+    path: when each point was scanned and where the scanner went (track.py), if known."""
     n = len(xyz)
     if intensity is None:
         intensity = np.zeros(n, np.float32)
@@ -134,6 +141,7 @@ def build(xyz, intensity, source, labels, max_points=MAX_POINTS, centre=None, lo
     if n > max_points:
         idx = np.sort(np.random.default_rng(0).choice(n, max_points, replace=False))
         xyz, intensity, source = xyz[idx], intensity[idx], source[idx]
+        time = None if time is None else time[idx]
     lo, hi = xyz.min(0), xyz.max(0)
     centre = np.round((lo + hi) / 2, 1) if centre is None else np.asarray(centre, np.float64)
     pos = (xyz - centre).astype('<f4')
@@ -144,6 +152,7 @@ def build(xyz, intensity, source, labels, max_points=MAX_POINTS, centre=None, lo
         'total': int(n), 'shown': int(len(xyz)), 'centre': centre.tolist(),
         'min': (lo - centre).tolist(), 'max': (hi - centre).tolist(),
         'labels': list(labels), 'intensity': has_intensity, 'spacing': spacing(xyz), 'fit': None,
+        'path': None,
     }
     data = pos.tobytes() + inten.tobytes() + source.tobytes()
     # Computed on the points shown (all of them, up to MAX_POINTS), which is plenty to see where.
@@ -151,11 +160,18 @@ def build(xyz, intensity, source, labels, max_points=MAX_POINTS, centre=None, lo
         dist = fit_distances(pos, source, len(labels), log)
         header['fit'] = fit_summary(pos, source, dist, len(labels), centre)
         data += fit_bytes(dist).tobytes()
+    route = track.for_view(path, time, centre)
+    if route:
+        data += b'\0' * (-len(data) % 4)
+        header['path'] = {**route[0], 'offset': len(data)}
+        data += route[1]
     return header, data
 
 
-def write(directory, xyz, intensity, source, labels, centre=None, log=_quiet):
-    header, data = build(xyz, intensity, source, labels, centre=centre, log=log)
+def write(directory, xyz, intensity, source, labels, centre=None, log=_quiet, time=None,
+          path=None):
+    header, data = build(xyz, intensity, source, labels, centre=centre, log=log, time=time,
+                         path=path)
     os.makedirs(directory, exist_ok=True)
     with open(os.path.join(directory, 'view.bin'), 'wb') as f:
         f.write(data)
@@ -206,13 +222,16 @@ def write_png(path, rgba):
 def run_build(args, log):
     """Everything the Scans page needs of one saved scan, into args.out."""
     log(f'Reading {os.path.basename(args.cloud)}', 0.02)
-    xyz, intensity, source = cloudio.read_cloud(args.cloud, with_source=True)
+    xyz, intensity, source, times = cloudio.read_cloud(args.cloud, with_source=True,
+                                                       with_time=True)
     log(f'Read {len(xyz):,} points', 0.4)
+    path = track.read(args.cloud, log) if times is not None else None
     labels = list(args.label or []) or [os.path.basename(args.cloud)]
     if source is not None and len(source) and int(source.max()) >= len(labels):
         labels += [f'scan {i + 1}' for i in range(len(labels), int(source.max()) + 1)]
     os.makedirs(args.out, exist_ok=True)
-    header = write(args.out, xyz, intensity, source, labels, log=lambda m, p=None: log(m, 0.45))
+    header = write(args.out, xyz, intensity, source, labels, log=lambda m, p=None: log(m, 0.45),
+                   time=times, path=path)
     log('Drawing the picture from above', 0.6)
     write_png(os.path.join(args.out, 'thumb.png'), thumbnail(xyz))
     if args.walls:

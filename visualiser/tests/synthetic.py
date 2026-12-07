@@ -133,3 +133,47 @@ def write_pcd(path, p, intensity=None):
                  f'WIDTH {len(p)}\nHEIGHT 1\nVIEWPOINT 0 0 0 1 0 0 0\nPOINTS {len(p)}\n'
                  f'DATA binary\n').encode())
         f.write(rec.tobytes())
+
+
+def walk(cave, start, end, speed=0.5, ahead=6.0, behind=1.5, per_scan=1500, noise=0.01, seed=0):
+    """Walking the passage from arc length start to end as slam.sh would map it, in the cave's
+    frame: (points, times, path times, path positions). Once a second FAST-LIO's map takes the
+    latest scan, here the walls near the rig, stamped with its time (s since the first scan);
+    the path has where the rig was ten times a second."""
+    rng = np.random.default_rng(seed)
+    duration = (end - start) / speed
+
+    def at(s):
+        return np.clip(np.round(s / cave.ds).astype(int), 0, len(cave.centre) - 1)
+    pts, times = [], []
+    for t in np.arange(0.3, duration, 1.0):
+        s = start + speed * t
+        lo, hi = max(start, s - behind), min(end, s + ahead)
+        p = cave.wall(rng.uniform(lo, hi, per_scan), rng.uniform(0, 2 * np.pi, per_scan))
+        pts.append(p + rng.normal(0, noise, p.shape))
+        times.append(np.full(per_scan, t))
+    path_t = np.arange(0.3, duration, 0.1)
+    return (np.vstack(pts), np.concatenate(times), path_t,
+            cave.centre[at(start + speed * path_t)])
+
+
+def write_session(folder, points, times, path_t, path_xyz):
+    """map.pcd and map.path.csv as slam.sh's patched FAST-LIO saves them
+    (scripts/livox/fast_lio_path.patch): its point type, the time in curvature."""
+    n = len(points)
+    rec = np.zeros(n, [(f, '<f4') for f in ('x', 'y', 'z', 'normal_x', 'normal_y', 'normal_z',
+                                            'intensity', 'curvature')])
+    rec['x'], rec['y'], rec['z'] = points[:, 0], points[:, 1], points[:, 2]
+    rec['intensity'] = 50
+    rec['curvature'] = times
+    with open(f'{folder}/map.pcd', 'wb') as f:
+        f.write((f'# .PCD v0.7 - Point Cloud Data file format\nVERSION 0.7\n'
+                 f'FIELDS x y z normal_x normal_y normal_z intensity curvature\n'
+                 f'SIZE 4 4 4 4 4 4 4 4\nTYPE F F F F F F F F\nCOUNT 1 1 1 1 1 1 1 1\n'
+                 f'WIDTH {n}\nHEIGHT 1\nVIEWPOINT 0 0 0 1 0 0 0\nPOINTS {n}\nDATA binary\n')
+                .encode())
+        f.write(rec.tobytes())
+    with open(f'{folder}/map.path.csv', 'w') as f:
+        f.write('time,x,y,z,qx,qy,qz,qw\n')
+        for t, (x, y, z) in zip(path_t, path_xyz):
+            f.write(f'{t:.4f},{x:.4f},{y:.4f},{z:.4f},0.000000,0.000000,0.000000,1.000000\n')

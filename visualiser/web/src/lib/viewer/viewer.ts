@@ -1,14 +1,19 @@
 // The 3D explorer: the merged points, what a trim removed, and the walls. Orbit and fly; plan and
 // elevation views; cuts; the point under the cursor; eye-dome lighting. Everything in the map is
 // in one group turned by the map's Frame (levelling included), and colours are worked out on the
-// GPU. It draws only when something changed.
+// GPU. The scanner's path is drawn over it all, after the eye-dome lighting. It draws only when
+// something changed.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import type { ColourModeT, MeshHeaderT, ShowT, ViewHeaderT } from '#lib/types/types.ts';
 import { Frame, vec, type LevelT, type Vec3T } from './coords';
 import { EDL_FRAGMENT, EDL_VERTEX } from './edl';
 import { Gizmo } from './gizmo';
+import { segmentsTo } from './route';
 import {
 	MODES,
 	disposeShared,
@@ -63,6 +68,31 @@ const LOOK = Math.tan(Math.PI / 6); // orthographic points drawn as big as persp
 const GO_NEAR = 6; // metres from a marker or spot the camera comes to
 const START = new THREE.Vector3(0.55, 0.6, 0.6).normalize(); // the reset view's direction
 const FRESH = 0.03; // playing the scan: the share of its points shown brighter, as just recorded
+const TRAIL = 0xb8fff2; // the scanner's path: a light accent (the README animation's)
+const TRAIL_WIDTH = 2.5; // CSS px where it's in sight; behind walls, thinner and faint
+const RIG_SIZE = 14; // CSS px: the scanner, while playing
+
+// The scanner while playing: a white dot ringed dark, then light, so it shows on any colour.
+const RIG_VERTEX = `
+uniform float uSize;
+void main() {
+  gl_PointSize = uSize;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+const RIG_FRAGMENT = `
+void main() {
+  float r = length(gl_PointCoord * 2.0 - 1.0);
+  if (r > 1.0) discard;
+  vec3 c = r < 0.5 ? vec3(1.0) : r < 0.72 ? vec3(0.05, 0.06, 0.08) : vec3(0.72, 1.0, 0.95);
+  gl_FragColor = vec4(c, r < 0.72 ? 1.0 : 0.85);
+}`;
+
+type RouteLineT = {
+	geometry: LineSegmentsGeometry;
+	ends: Uint32Array; // the row each piece ends at (route.ts)
+	lines: LineSegments2[]; // the faint one behind walls, then the one in sight
+	rig: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
+};
 
 export class Viewer {
 	heights: [number, number] = [0, 1]; // what the colour ramp spans, above the start
@@ -75,6 +105,8 @@ export class Viewer {
 	private readonly renderer: THREE.WebGLRenderer;
 	private readonly scene = new THREE.Scene();
 	private readonly map = new THREE.Group(); // points, removed points and walls, in map coordinates
+	private readonly overlay = new THREE.Scene(); // drawn over the map: the scanner's path
+	private readonly overlayMap = new THREE.Group(); // turned with `map`
 	private readonly persp = new THREE.PerspectiveCamera(60, 1, 0.03, 1000);
 	private readonly ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 1000);
 	private camera: THREE.PerspectiveCamera | THREE.OrthographicCamera = this.persp;
@@ -102,6 +134,8 @@ export class Viewer {
 	private data: { pos: Float32Array; intensity: Uint8Array; source: Uint8Array } | null = null;
 	private removed: PointsT | null = null; // red points: what the latest trim took out
 	private mesh: MeshT | null = null; // the walls
+	private route: RouteLineT | null = null; // the scanner's path
+	private routeShown = false;
 
 	private cuts: CutsT = { above: null, below: null, section: null };
 	private showing: ShowT = 'walls'; // with walls made: points, walls or both
@@ -141,6 +175,7 @@ export class Viewer {
 		this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 		this.scene.background = new THREE.Color(0x0d1014);
 		this.scene.add(this.map);
+		this.overlay.add(this.overlayMap);
 
 		this.orbit = new OrbitControls(this.persp, canvas);
 		this.orbit.enableDamping = true;
@@ -186,8 +221,10 @@ export class Viewer {
 			},
 			vertexShader: EDL_VERTEX,
 			fragmentShader: EDL_FRAGMENT,
-			depthTest: false,
-			depthWrite: false
+			// It passes the map's depth on, so the path drawn after it is hidden behind walls.
+			depthTest: true,
+			depthFunc: THREE.AlwaysDepth,
+			depthWrite: true
 		});
 		this.quadScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.edlMaterial));
 
@@ -255,6 +292,7 @@ export class Viewer {
 		this.fly.dispose();
 		this.setRemoved(null);
 		this.clearMesh();
+		this.setRoute(null);
 		if (this.points) disposeObject(this.points);
 		this.rt?.depthTexture?.dispose();
 		this.rt?.dispose();
@@ -289,6 +327,9 @@ export class Viewer {
 		const panel = this.leftInset;
 		this.shift = panel > 0 && w > panel * 2 ? -panel / 2 : 0;
 		for (const camera of [this.persp, this.ortho]) this.offset(camera);
+		for (const line of this.route?.lines ?? []) line.material.resolution.set(w, h);
+		if (this.route)
+			this.route.rig.material.uniforms.uSize.value = RIG_SIZE * this.renderer.getPixelRatio();
 		this.renderer.getDrawingBufferSize(this.size);
 		// A new target rather than setSize(): its depth texture would keep the old size.
 		if (this.rt) {
@@ -354,6 +395,8 @@ export class Viewer {
 		this.frame = frame;
 		this.map.quaternion.copy(frame.rotation);
 		this.map.updateMatrixWorld(true);
+		this.overlayMap.quaternion.copy(frame.rotation);
+		this.overlayMap.updateMatrixWorld(true);
 		this.u.uUp.value.copy(frame.up);
 		this.gizmo.setFrame(frame.rotation, frame.levelled);
 		if (fresh) this.fitHeights();
@@ -452,16 +495,89 @@ export class Viewer {
 		this.dirty = true;
 	}
 
-	// Playing the scan as it was made: only the first `share` of the points, which are in the
+	// Playing the scan as it was made: only the first `count` of the points, which are in the
 	// order they were recorded (SLAM saves them so, and every step since keeps it), the newest of
 	// them brighter; null shows them all.
-	setReveal(share: number | null) {
+	setReveal(count: number | null) {
 		if (!this.points) return;
 		const n = this.points.geometry.getAttribute('position').count;
-		const count = share === null ? n : Math.round(Math.min(1, Math.max(0, share)) * n);
-		this.points.geometry.setDrawRange(0, share === null ? Infinity : count);
-		this.u.uReveal.value = count;
-		this.u.uFresh.value = share === null || count >= n ? 0 : Math.max(1, n * FRESH);
+		const shown = count === null ? n : Math.round(Math.min(n, Math.max(0, count)));
+		this.points.geometry.setDrawRange(0, count === null ? Infinity : shown);
+		this.u.uReveal.value = shown;
+		this.u.uFresh.value = count === null || shown >= n ? 0 : Math.max(1, n * FRESH);
+		this.dirty = true;
+	}
+
+	get pointCount() {
+		return this.points?.geometry.getAttribute('position').count ?? 0;
+	}
+
+	// The scanner's path (route.ts's pieces, relative to the view's centre), or null for none.
+	setRoute(segments: { positions: Float32Array; ends: Uint32Array } | null) {
+		if (this.route) {
+			for (const line of this.route.lines) line.material.dispose();
+			this.route.geometry.dispose();
+			this.route.rig.geometry.dispose();
+			this.route.rig.material.dispose();
+			this.overlayMap.clear();
+			this.route = null;
+		}
+		if (segments && segments.ends.length) {
+			const geometry = new LineSegmentsGeometry();
+			geometry.setPositions(segments.positions);
+			const line = (behind: boolean) => {
+				const material = new LineMaterial({
+					color: TRAIL,
+					linewidth: behind ? TRAIL_WIDTH * 0.6 : TRAIL_WIDTH,
+					transparent: behind,
+					opacity: behind ? 0.35 : 1,
+					depthTest: !behind,
+					depthWrite: false
+				});
+				material.resolution.set(window.innerWidth, window.innerHeight);
+				const l = new LineSegments2(geometry, material);
+				l.frustumCulled = false;
+				l.renderOrder = behind ? 0 : 1;
+				return l;
+			};
+			const rigGeometry = new THREE.BufferGeometry();
+			rigGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3), 3));
+			const rig = new THREE.Points(
+				rigGeometry,
+				new THREE.ShaderMaterial({
+					uniforms: { uSize: { value: RIG_SIZE * this.renderer.getPixelRatio() } },
+					vertexShader: RIG_VERTEX,
+					fragmentShader: RIG_FRAGMENT,
+					transparent: true,
+					depthTest: false,
+					depthWrite: false
+				})
+			);
+			rig.frustumCulled = false;
+			rig.renderOrder = 2;
+			rig.visible = false;
+			this.route = { geometry, ends: segments.ends, lines: [line(true), line(false)], rig };
+			this.overlayMap.add(...this.route.lines, rig);
+		}
+		this.dirty = true;
+	}
+
+	setRouteShown(on: boolean) {
+		this.routeShown = on;
+		this.dirty = true;
+	}
+
+	// While playing: the path drawn as far as `row`, and the scanner at `point` (relative to the
+	// view's centre). null: all of the path, and no scanner.
+	setRouteProgress(at: { row: number; point: [number, number, number] } | null) {
+		if (!this.route) return;
+		this.route.geometry.instanceCount = at ? segmentsTo(this.route.ends, at.row) : Infinity;
+		this.route.rig.visible = at !== null;
+		if (at) {
+			const p = this.route.rig.geometry.getAttribute('position') as THREE.BufferAttribute;
+			p.setXYZ(0, ...at.point);
+			p.needsUpdate = true;
+		}
 		this.dirty = true;
 	}
 
@@ -928,6 +1044,11 @@ export class Viewer {
 			r.render(this.scene, this.camera);
 			r.setRenderTarget(null);
 			r.render(this.quadScene, this.quadCamera);
+		}
+		if (this.route && this.routeShown) {
+			r.autoClear = false;
+			r.render(this.overlay, this.camera);
+			r.autoClear = true;
 		}
 		if (this.points) this.gizmo.render(r, this.camera, window.innerWidth);
 		this.events.onRender?.();

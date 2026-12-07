@@ -83,7 +83,14 @@
 		>
 			<span class="num">{i + 1}</span>
 			<span class="name" title={f.label}>{f.label}</span>
-			<span class="size">{f.status === 'error' ? '' : fmtSize(f.size)}</span>
+			<span
+				class="size"
+				title={f.path ? `With ${f.path.name}: the view shows where the scanner went` : undefined}
+			>
+				{f.status === 'error' ? '' : fmtSize(f.size)}{f.path && f.status !== 'error'
+					? ' · path'
+					: ''}
+			</span>
 			<button
 				class="remove"
 				title="Remove"

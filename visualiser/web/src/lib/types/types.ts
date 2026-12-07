@@ -87,6 +87,17 @@ export type ViewHeaderT = {
 	intensity: boolean;
 	spacing: number;
 	fit?: FitSummaryT | null; // with 2 or more scans: view.bin has a fit byte per point too
+	path?: PathHeaderT | null; // where the scanner went, if the scan's path was saved
+};
+
+// view.bin holds from `offset` the path's rows: float32 xyz (relative to `centre`), float32 time
+// (s), uint32 how many of the points (in order) had been scanned by then (viewdata.py, track.py).
+export type PathHeaderT = {
+	count: number;
+	breaks: number[]; // rows that start another part (the next scan of a merge): not joined
+	start: number; // seconds, at the first row
+	end: number; // and the last
+	offset: number; // bytes into view.bin, a multiple of 4
 };
 
 // Where the merged scans disagree, per scan (centimetres), and the worst spot.
@@ -112,6 +123,7 @@ export type FileItemT = {
 	label: string;
 	size: number;
 	file?: File;
+	path?: File; // where the scanner went (its map.path.csv), sent after it
 	status: FileStatusT;
 	progress: number;
 	msg: string;

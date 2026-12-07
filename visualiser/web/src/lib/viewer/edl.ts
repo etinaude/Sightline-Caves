@@ -35,6 +35,8 @@ float response(float depth, vec2 offset) {
 
 void main() {
   vec4 color = texture2D(tColor, vUv);
+  // The map's depth, passed on for what's drawn over it (the scanner's path).
+  gl_FragDepth = texture2D(tDepth, vUv).x;
   float depth = logDepth(vUv);
   if (depth == 0.0) {
     gl_FragColor = color;

@@ -15,8 +15,8 @@ Run as `publish.py prepare CLOUD OUT [--walls WALLS.ply] [--label L]... [--spaci
   fits). LAZ as raw.laz, but in 1 mm steps and with only the rounded intensity (no intensity_f):
   about 5 bytes a point.
 - view.json and view.bin.gz: what the website's viewer shows: viewdata's format, made from the
-  small copy (all of it, with the fit colours for a merge), gzipped. total is the raw count, shown
-  the small one.
+  small copy (all of it, with the fit colours for a merge, and the scanner's path if the scan has
+  one), gzipped. total is the raw count, shown the small one.
 - mesh.json and mesh.bin.gz, with --walls: the walls, at most 400 000 triangles, viewdata's mesh
   format, gzipped.
 - thumb.png: the picture from above.
@@ -38,6 +38,7 @@ import sys
 import numpy as np
 
 import cloudio
+import track
 import viewdata
 
 SPACINGS = (2, 3, 5, 8, 10)  # the small copy's point spacings counted for the page (cm)
@@ -188,9 +189,11 @@ def run_prepare(args, log):
     """Both copies of one saved scan, into args.out."""
     out = args.out
     log(f'Reading {os.path.basename(args.cloud)}', 0.02)
-    xyz, intensity, source = cloudio.read_cloud(args.cloud, with_source=True)
+    xyz, intensity, source, times = cloudio.read_cloud(args.cloud, with_source=True,
+                                                       with_time=True)
     n = len(xyz)
     log(f'Read {n:,} points', 0.2)
+    route = track.read(args.cloud, log) if times is not None else None
     labels = list(args.label or []) or [os.path.basename(args.cloud)]
     if source is not None and len(source) and int(source.max()) >= len(labels):
         labels += [f'scan {i + 1}' for i in range(len(labels), int(source.max()) + 1)]
@@ -215,7 +218,8 @@ def run_prepare(args, log):
               log=lambda m, p=None: log(m, 0.65 + 0.05 * (p or 0)))
 
     view, data = viewdata.build(s_xyz, s_inten, s_source, labels, max_points=len(s_xyz),
-                                log=lambda m, p=None: log(m, 0.7))
+                                log=lambda m, p=None: log(m, 0.7),
+                                time=times[keep] if route else None, path=route)
     view['total'] = n
     with open(os.path.join(out, 'view.json'), 'w') as f:
         json.dump(view, f)

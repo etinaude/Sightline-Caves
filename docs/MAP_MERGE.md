@@ -16,7 +16,9 @@ scripts/map_merge.sh
 
 This opens the interface in the browser. Drop `map.pcd` files, or whole session folders, onto
 it. Every session's file is called `map.pcd`, so in a dropped folder the files are labelled by
-folder name. Then press **Merge**. The first run sets up `~/livox/venv` (Open3D, about 600 MB,
+folder name. A session's `map.path.csv` (where the scanner went; see *The scanner's path* below)
+goes with its `map.pcd` when it's in the dropped folder or dropped with it: the list shows
+"· path". Then press **Merge**. The first run sets up `~/livox/venv` (Open3D, about 600 MB,
 no root) and builds the interface with [Bun](https://bun.sh) (see *The interface* below). Ctrl-C
 in the terminal stops the interface.
 
@@ -37,6 +39,7 @@ folder, `~/cave_maps/merged_<date>_<time>/` (or the `-o` folder):
 |---|---|
 | `merged.pcd` | The merged cloud: x y z, intensity, and `source` (which input file each point came from, numbered from 0) |
 | `merged.ply` | The same, coloured by height, for MeshLab and other viewers |
+| `merged.path.csv` | Where the scanner went, if the scans' paths were saved (below); `merged.pcd` and `merged.ply` then have each point's `time` too |
 | `report.json` | Each file's transform into the merged frame, the fit scores, and the settings |
 
 The merged map is in the frame of the **first file**: that file keeps its origin and heading.
@@ -52,14 +55,23 @@ because a FAST-LIO map repeats every surface many times. Use 0 to keep every poi
   to orbit around it.
 - **Fly through** (F): mouse to look, W A S D to move, E / Q to go up and down, Shift to go
   faster, scroll to change speed, Esc to stop.
+- **Where the scanner went:** with a scan whose path was saved (*The scanner's path* below), a
+  line along the scanner's route, faint where walls hide it, and its length in time. On by
+  default; the checkbox hides it. Scans without a path don't have the checkbox.
 - **Play the scan:** the map unveils as it was recorded, over 15 seconds, the newest points
-  brighter; the slider under it goes to any moment, and *Show all* ends it. There are no
-  timestamps in the files, but the points are in the order they were recorded: FAST-LIO saves
-  the map scan after scan, a merge puts its sessions one after another (in the list's order),
-  and every step since (thinning, trimming, saving, the viewer's and the website's copies) keeps
-  that order. So a walk along a passage fills in along it, while a room scanned from its middle
-  appears almost at once and then fills in. Points from other software may be in any order. On
-  the website too.
+  brighter; the slider under it goes to any moment, and *Show all* ends it.
+  - With a path, it goes by the recording's clock: the scanner (a white dot) walks the line,
+    the line grows behind it, and the points appear when it scanned them. The slider reads the
+    time into the recording. A merge plays its sessions one after another, in the list's order.
+  - Without one, it goes by the order of the points, which is the order they were recorded:
+    FAST-LIO saves the map scan after scan, a merge puts its sessions one after another, and
+    every step since (thinning, trimming, saving, the viewer's and the website's copies) keeps
+    that order. The slider reads the share of the points. Points from other software may be in
+    any order.
+  - Either way, a walk along a passage fills in along it, while a room appears almost at once
+    (the lidar sees all of it from the doorway) and then fills in.
+
+  On the website too.
 - **3D, Plan (P) and Elevation (E):** plan looks straight down and elevation from the side, both
   without perspective and with a scale bar. The axes in the corner turn the view to look along
   an axis when clicked.
@@ -154,8 +166,9 @@ coarser, up to 800k points, rather than slower.
 
 | File | What |
 |---|---|
-| `<name>.pcd` | The points, as `merged.pcd`: x y z, intensity, source |
+| `<name>.pcd` | The points, as `merged.pcd`: x y z, intensity, source (and time, with a path) |
 | `<name>.ply` | The same, coloured by height |
+| `<name>.path.csv` | Where the scanner went, if the scans' paths were saved |
 | `<name>_walls.ply` | The walls, if made: binary PLY with normals and height colours |
 | `<name>_walls.obj` | The same walls as OBJ, which most 3D programs open (Blender, MeshLab, CloudCompare) |
 | `markers.json`, `markers.csv` | The markers, if any: name, x y z (in the saved scan's frame), note |
@@ -168,6 +181,28 @@ cave. *See it on the Scans page* opens the saved scan there.
 
 The steps also run from a terminal: `visualiser/finish.py trim|walls|save --help`, using
 `~/livox/venv/bin/python`.
+
+### The scanner's path
+
+`slam.sh` sessions recorded after `scripts/livox/setup.sh` has applied
+`scripts/livox/fast_lio_path.patch` to FAST-LIO save, beside `map.pcd`, a `map.path.csv` file of
+where the lidar was at each scan (ten times a second), and keep in `map.pcd` the time each point
+was scanned. Earlier sessions, and clouds from other software, have neither, so they show no line
+and play in point order. The path, and the points' times, go with the map through each step:
+
+| Step | What happens to the path |
+|---|---|
+| Merge | Each session's path is moved with its map into the merged frame, and the sessions' times are laid end to end in the list's order (a merge with sessions without a path leaves their points without times). The line isn't drawn between one session's end and the next one's start |
+| Trim | The path stays as it is, and the kept points keep their times |
+| Save | The path is levelled with the map, into `<name>.path.csv` |
+| View, Publish | The view (here and on the website) gets the path thinned to a row per 10 cm walked or 2 s, and for each row how many of the shown points had been scanned by then |
+
+A path file has a header line and a row per scan: `time,x,y,z` (seconds since the session's first
+scan, and metres in the cloud's frame), then FAST-LIO's `qx,qy,qz,qw` (its orientation) or the
+editor's `segment` (rows of one segment are joined by the line). It goes with the cloud of the same
+name: `map.pcd` with `map.path.csv`, `cave.pcd` and `cave.ply` with `cave.path.csv`. The times are
+only read from a cloud with a path file: FAST-LIO's map keeps them in its `curvature` field (which
+it doesn't use there), and the editor's files in a field named `time`.
 
 ## How the fit works
 

@@ -1,6 +1,7 @@
 """Tests for how the server hands out the built interface (web/build-editor).
 Run: scripts/test_map_merge.sh -k web"""
 
+import json
 import os
 import sys
 import threading
@@ -120,3 +121,29 @@ def test_save_levelling_and_markers_are_checked():
     for bad in ([{'p': [1, 2]}], [{'name': 'x'}], 'x', [{'p': [1, 2, float('inf')]}], [3]):
         with pytest.raises(server.HttpError):
             server._markers(bad)
+
+
+def send(app, path, method, body=b'', label=None):
+    req = urllib.request.Request(f'http://127.0.0.1:{app.port}/api/{path}', data=body,
+                                 method=method, headers={'X-Token': app.token})
+    if label:
+        req.add_header('X-Label', label)
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status, json.loads(r.read() or b'{}')
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b'{}')
+
+
+def test_a_scans_path_file_goes_beside_it(site):
+    """map.pcd dropped with its map.path.csv: the path is sent after the cloud, and kept as
+    the cloud's name with .path.csv, where the merge looks for it."""
+    app, _ = site
+    job = send(app, 'jobs', 'POST')[1]['id']
+    assert send(app, f'jobs/{job}/files/f1/path', 'PUT', b'time,x,y,z\n')[0] == 409
+    assert send(app, f'jobs/{job}/files/f1', 'PUT', b'pcd', 'trip%2Fmap.pcd')[0] == 200
+    status, _ = send(app, f'jobs/{job}/files/f1/path', 'PUT', b'time,x,y,z\n0.1,0,0,0\n')
+    assert status == 200
+    cloud = app.job(job).files['f1']['path']
+    with open(os.path.splitext(cloud)[0] + '.path.csv') as f:
+        assert f.read() == 'time,x,y,z\n0.1,0,0,0\n'

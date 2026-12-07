@@ -1,5 +1,32 @@
 import { describe, expect, test } from 'bun:test';
-import { disposition, fmtSize } from './files.ts';
+import { disposition, fmtSize, withPaths, type FoundT } from './files.ts';
+
+describe('dropped path files', () => {
+	const found = (label: string, inFolder = false): FoundT => ({
+		file: new File(['x'], label.split('/').pop()!),
+		label,
+		inFolder
+	});
+
+	test('go with the cloud of the same name beside them', () => {
+		const out = withPaths([
+			found('trip1/map.pcd', true),
+			found('trip1/map.path.csv', true),
+			found('trip2/map.pcd', true),
+			found('cave.ply'),
+			found('cave.path.csv')
+		]);
+		expect(out.map((f) => f.label)).toEqual(['trip1/map.pcd', 'trip2/map.pcd', 'cave.ply']);
+		expect(out[0].path?.name).toBe('map.path.csv');
+		expect(out[1].path).toBeUndefined();
+		expect(out[2].path?.name).toBe('cave.path.csv');
+	});
+
+	test('without their cloud: skipped in a folder, else listed (and refused)', () => {
+		const out = withPaths([found('trip3/map.path.csv', true), found('lone.path.csv')]);
+		expect(out.map((f) => f.label)).toEqual(['lone.path.csv']);
+	});
+});
 
 describe('disposition', () => {
 	test('saves under the scan name, with the file type', () => {

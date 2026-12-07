@@ -12,6 +12,9 @@ The interface runs each step as a subprocess (so it can be cancelled):
     finish.py trim  MAP OUT_DIR --strength normal --base-view VIEW_DIR --json
     finish.py walls MAP OUT_DIR --detail normal --base-view VIEW_DIR --json
     finish.py save  MAP DEST_DIR --name NAME [--walls walls.ply] [--report report.json] --json
+
+A map's path (where the scanner went) and its points' times (track.py) go along with the points:
+a trim keeps the times of the points it keeps, and a save levels the path with the map.
 """
 
 import argparse
@@ -25,6 +28,7 @@ import sys
 import numpy as np
 
 import cloudio
+import track
 import viewdata
 
 STRENGTHS = ('light', 'normal', 'strong')
@@ -405,12 +409,15 @@ def mesh_view(directory, vertices, triangles, xyz, intensity, source, centre):
                    'centre': list(map(float, centre))}, f)
 
 
-def _read(path):
+def _read(path, log=_quiet):
+    """(xyz, intensity, source, times, route): the points, and where the scanner went (track.py)
+    and when it scanned each point, or None, None."""
     try:
-        xyz, intensity, source = cloudio.read_cloud(path, with_source=True)
+        xyz, intensity, source, times = cloudio.read_cloud(path, with_source=True, with_time=True)
     except cloudio.CloudError as e:
         raise FinishError(str(e)) from e
-    return xyz, intensity, source
+    route = track.read(path, log) if times is not None else None
+    return xyz, intensity, source, (times if route else None), (route or None)
 
 
 def _base_view(directory):
@@ -419,7 +426,7 @@ def _base_view(directory):
 
 
 def run_trim(args, log):
-    xyz, intensity, source = _read(args.map)
+    xyz, intensity, source, times, route = _read(args.map, log)
     log(f'Read {len(xyz):,} points', 0.05)
     keep, info = trim(xyz, args.strength, log)
     if info['kept'] < 100:
@@ -429,10 +436,15 @@ def run_trim(args, log):
     n = len(xyz)
     inten = intensity if intensity is not None else np.zeros(n, np.float32)
     src = source if source is not None else np.zeros(n, np.uint8)
-    cloudio.write_pcd(os.path.join(args.out, 'points.pcd'), xyz[keep], inten[keep], src[keep])
+    kept_times = None if times is None else times[keep]
+    points = os.path.join(args.out, 'points.pcd')
+    cloudio.write_pcd(points, xyz[keep], inten[keep], src[keep], kept_times)
+    if route:
+        track.write(points, route)
     base = _base_view(args.base_view)
     viewdata.write(args.out, xyz[keep], inten[keep], src[keep], base['labels'],
-                   centre=base['centre'], log=lambda m, p=None: log(m, 0.9))
+                   centre=base['centre'], log=lambda m, p=None: log(m, 0.9), time=kept_times,
+                   path=route)
     gone = xyz[~keep]
     if len(gone) > MAX_REMOVED_SHOWN:
         gone = gone[np.random.default_rng(0).choice(len(gone), MAX_REMOVED_SHOWN, False)]
@@ -450,7 +462,7 @@ def run_trim(args, log):
 
 
 def run_walls(args, log):
-    xyz, intensity, source = _read(args.map)
+    xyz, intensity, source, _, _ = _read(args.map)
     log(f'Read {len(xyz):,} points', 0.03)
     try:
         vertices, triangles, info = walls(xyz, args.detail, log)
@@ -484,7 +496,7 @@ def run_save(args, log):
     dest = os.path.abspath(args.dest)
     if os.path.exists(dest) and (not os.path.isdir(dest) or os.listdir(dest)):
         raise FinishError(f'{dest} already exists; choose another name.')
-    xyz, intensity, source = _read(args.map)
+    xyz, intensity, source, times, route = _read(args.map, log)
     n = len(xyz)
     inten = intensity if intensity is not None else np.zeros(n, np.float32)
     src = source if source is not None else np.zeros(n, np.uint8)
@@ -494,6 +506,8 @@ def run_save(args, log):
         up = [float(v) for v in args.up.split(',')]
         rot = level_rotation(up)
         xyz = xyz @ rot.T
+        if route:
+            route = route.moved(rot)
     markers = []
     if args.markers:
         with open(args.markers) as f:
@@ -505,8 +519,10 @@ def run_save(args, log):
         files = []
         log(f'Writing {n:,} points', 0.2)
         for ext, writer in (('.pcd', cloudio.write_pcd), ('.ply', cloudio.write_ply)):
-            writer(os.path.join(dest, args.name + ext), xyz, inten, src)
+            writer(os.path.join(dest, args.name + ext), xyz, inten, src, times)
             files.append(args.name + ext)
+        if route:
+            files.append(track.write(os.path.join(dest, args.name + '.pcd'), route))
         if args.walls:
             log('Writing the walls', 0.6)
             ply = os.path.join(dest, args.name + '_walls.ply')

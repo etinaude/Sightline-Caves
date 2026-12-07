@@ -21,6 +21,9 @@ started, facing whichever way the rig faced. So the maps are lined up from their
 
 Maps are added best fit first, starting from the one with the most points, and each is fitted to
 everything placed so far. The result is in the frame of the first file given.
+
+Maps with a path file (track.py) bring their paths and their points' times along: moved with
+their maps, and laid end to end in the order the files were given.
 """
 
 import hashlib
@@ -31,6 +34,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 import cloudio
+import track
 
 # A point of a map "overlaps" the others if one of their points is within NEAR voxels of it, and
 # "agrees" if it is within AGREE voxels of their surface (the local plane through that point)...
@@ -93,6 +97,8 @@ class Scan:
     features: dict = field(default_factory=dict)  # voxel -> (downsampled cloud, FPFH)
     fit: Fit | None = None
     fitted_to: list = field(default_factory=list)
+    time: np.ndarray | None = None      # when each point was scanned (s), with a route
+    route: track.Path | None = None     # where the scanner went, in this map's frame
 
 
 @dataclass
@@ -105,6 +111,8 @@ class Result:
     source: np.ndarray          # index into scans of each point
     warnings: list
     seconds: float
+    time: np.ndarray | None = None      # float32 s, NaN for a map without a path; None if none has
+    path: track.Path | None = None      # the maps' paths, in the output frame, end to end
 
 
 def _log(msg, progress=None):
@@ -150,14 +158,22 @@ def load(paths, labels, opts, log=_log, warnings=None):
             continue
         seen[digest] = label
         try:
-            xyz, intensity = cloudio.read_cloud(path, label)
+            xyz, intensity, times = cloudio.read_cloud(path, label, with_time=True)
         except cloudio.CloudError as e:
             raise MergeError(str(e)) from e
+
+        def warn(msg):
+            log('  ' + msg)
+            if warnings is not None:
+                warnings.append(msg)
+        route = track.read(path, warn) if times is not None else None
         keep = cloudio.thin(xyz, opts.resolution)
         scans.append(Scan(label, path, xyz[keep],
-                          None if intensity is None else intensity[keep], digest, len(xyz)))
+                          None if intensity is None else intensity[keep], digest, len(xyz),
+                          time=times[keep] if route else None, route=route or None))
         log(f'  {len(xyz):,} points' + (f', {len(keep):,} after thinning to '
-                                         f'{opts.resolution * 100:g} cm' if opts.resolution else ''))
+                                         f'{opts.resolution * 100:g} cm' if opts.resolution else '')
+            + (f'; its path: {route.end:.0f} s' if route else ''))
     return scans
 
 
@@ -491,7 +507,28 @@ def merge(paths, labels=None, opts=None, log=_log):
     if any(s.intensity is None for s in scans) and any(s.intensity is not None for s in scans):
         warnings.append('Some files have no intensity; their points have intensity 0')
     source = np.concatenate([np.full(len(s.xyz), i, np.uint8) for i, s in enumerate(scans)])
-    return Result(scans, transforms, v, xyz, intensity, source, warnings, time.time() - t0)
+    times, path = timeline(scans, transforms)
+    return Result(scans, transforms, v, xyz, intensity, source, warnings, time.time() - t0,
+                  times, path)
+
+
+def timeline(scans, transforms):
+    """The scans' point times and paths as one: each scan's after the one before it, in the
+    order given, the paths moved into the output frame. (None, None) if no scan has a path."""
+    if not any(s.route is not None for s in scans):
+        return None, None
+    times, parts, start, segments = [], [], 0.0, 0
+    for s, T in zip(scans, transforms):
+        if s.route is None:
+            times.append(np.full(len(s.xyz), np.nan, np.float32))
+            continue
+        times.append((s.time.astype(np.float64) + start).astype(np.float32))
+        part = s.route.moved(T[:3, :3], T[:3, 3], delay=start, first_segment=segments)
+        parts.append(part)
+        segments = int(part.segment.max()) + 1
+        known = s.time[np.isfinite(s.time)]
+        start = max(part.end, start + (float(known.max()) if len(known) else 0.0))
+    return np.concatenate(times), track.join(parts)
 
 
 def report(result, opts):

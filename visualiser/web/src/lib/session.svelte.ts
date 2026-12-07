@@ -119,12 +119,13 @@ class Session {
 
 	addFiles(found: FoundT[]) {
 		if (!found.length) return;
-		for (const { file, label } of found) {
+		for (const { file, label, path } of found) {
 			const f: FileItemT = {
 				id: newId(),
 				label: this.#uniqueLabel(label),
 				size: file.size,
 				file,
+				path,
 				status: 'queued',
 				progress: 0,
 				msg: ''
@@ -178,18 +179,21 @@ class Session {
 		}
 	}
 
+	// The cloud, then its path file (the server puts that beside it).
 	async #upload(f: FileItemT) {
-		const { done, abort } = upload(
-			`jobs/${this.jobId}/files/${f.id}`,
-			f.file!,
-			f.label,
-			(p) => (f.progress = p)
-		);
-		this.#uploads.set(f.id, abort);
-		try {
-			await done;
-		} finally {
-			this.#uploads.delete(f.id);
+		const parts: [string, File][] = [[`jobs/${this.jobId}/files/${f.id}`, f.file!]];
+		if (f.path) parts.push([`jobs/${this.jobId}/files/${f.id}/path`, f.path]);
+		for (const [i, [url, file]] of parts.entries()) {
+			const { done, abort } = upload(url, file, f.label, (p) => {
+				if (i === 0) f.progress = p;
+			});
+			this.#uploads.set(f.id, abort);
+			try {
+				await done;
+			} finally {
+				this.#uploads.delete(f.id);
+			}
+			if (f.status !== 'uploading') return; // removed meanwhile
 		}
 	}
 

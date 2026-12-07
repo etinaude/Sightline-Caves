@@ -60,6 +60,7 @@ NOT_BUILT = ("The interface isn't built. Start it with scripts/map_merge.sh, whi
 DOWNLOADS = {'merged.pcd': 'application/octet-stream', 'merged.ply': 'application/octet-stream',
              'report.json': 'application/json'}
 ID = re.compile(r'^[A-Za-z0-9_-]{1,40}$')
+PATH_MAX = 64 << 20  # bytes in an uploaded path file: 10 h of FAST-LIO's is about 20 MB
 NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$')
 STRENGTHS = ('light', 'normal', 'strong')   # as finish.py's, without importing numpy here
 DETAILS = ('coarse', 'normal', 'fine')
@@ -853,6 +854,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._upload(job, rest[1])
             if self.command == 'DELETE':
                 return self._remove(job, rest[1])
+        if (len(rest) == 3 and rest[0] == 'files' and ID.match(rest[1]) and rest[2] == 'path'
+                and self.command == 'PUT'):
+            return self._upload_path(job, rest[1])
         if rest == ['run'] and self.command == 'POST':
             opts = self._json_body()
             try:
@@ -1148,6 +1152,28 @@ class Handler(BaseHTTPRequestHandler):
         with job.lock:
             job.files[fid] = {'label': label, 'path': path, 'size': length}
         return self._send(200, {'id': fid, 'label': label, 'size': length})
+
+    def _upload_path(self, job, fid):
+        """A cloud's path file (track.py), sent after the cloud: it goes beside it, as the
+        cloud's name with .path.csv."""
+        try:
+            length = int(self.headers.get('Content-Length', ''))
+        except ValueError:
+            raise HttpError(411, 'Content-Length required')
+        if length > PATH_MAX:
+            raise HttpError(413, 'That path file is too big')
+        with job.lock:
+            if job.state == 'running':
+                raise HttpError(409, 'Wait for the merge to finish, or cancel it')
+            cloud = (job.files.get(fid) or {}).get('path')
+        if not cloud:
+            raise HttpError(409, 'Upload the scan before its path')
+        data = self.rfile.read(length)
+        if len(data) < length:
+            raise HttpError(400, 'Path upload interrupted')
+        with open(os.path.splitext(cloud)[0] + library.PATH_SUFFIX, 'wb') as f:
+            f.write(data)
+        return self._send(200, {'ok': True})
 
     def _remove(self, job, fid):
         with job.lock:

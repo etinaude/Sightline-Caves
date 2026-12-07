@@ -4,6 +4,8 @@ import os
 
 import numpy as np
 
+import track
+
 EXTENSIONS = ('.pcd', '.ply', '.xyz', '.xyzn', '.xyzrgb', '.pts')
 
 
@@ -11,9 +13,11 @@ class CloudError(Exception):
     """A file that can't be used, explained for the user."""
 
 
-def read_cloud(path, label=None, with_source=False):
+def read_cloud(path, label=None, with_source=False, with_time=False):
     """Return (xyz float64 (N, 3), intensity float32 (N,) or None), without invalid points.
-    with_source adds a third item: the `source` field of a merged map (uint8), or None."""
+    with_source adds an item: the `source` field of a merged map (uint8), or None. with_time
+    adds the last: when each point was scanned (float32 seconds, NaN if unknown), for a cloud
+    with a path file (track.py), from its `time` field or FAST-LIO's curvature; else None."""
     import open3d as o3d
 
     label = label or os.path.basename(path)
@@ -32,12 +36,16 @@ def read_cloud(path, label=None, with_source=False):
     if 'positions' not in pc.point or pc.point.positions.shape[0] == 0:
         raise CloudError(f'{label}: no points in it. It may be damaged, or not a point cloud.')
     xyz = pc.point.positions.numpy().astype(np.float64)
-    intensity = source = None
+    intensity = source = time = None
     if 'intensity' in pc.point:
         intensity = pc.point['intensity'].numpy().reshape(-1).astype(np.float32)
     if with_source and 'source' in pc.point:
         source = pc.point['source'].numpy().reshape(-1)
         source = np.clip(np.nan_to_num(source), 0, 255).astype(np.uint8)
+    if with_time and track.has_path(path):
+        field = 'time' if 'time' in pc.point else 'curvature' if 'curvature' in pc.point else None
+        if field:
+            time = pc.point[field].numpy().reshape(-1).astype(np.float32)
     # Drivers write points with no return as (0, 0, 0).
     keep = np.isfinite(xyz).all(1) & np.any(xyz != 0, axis=1)
     if intensity is not None:
@@ -45,10 +53,12 @@ def read_cloud(path, label=None, with_source=False):
         intensity = intensity[keep]
     if source is not None:
         source = source[keep]
+    if time is not None:
+        time = time[keep]
     xyz = xyz[keep]
     if len(xyz) == 0:
         raise CloudError(f'{label}: none of its points are valid')
-    return (xyz, intensity, source) if with_source else (xyz, intensity)
+    return (xyz, intensity) + ((source,) if with_source else ()) + ((time,) if with_time else ())
 
 
 def o3d():
@@ -89,15 +99,21 @@ def thin(xyz, resolution):
     return np.sort(first)
 
 
-def write_pcd(path, xyz, intensity, source):
-    """Binary PCD with fields x y z intensity source (the input file each point came from)."""
-    rec = np.empty(len(xyz), [('x', '<f4'), ('y', '<f4'), ('z', '<f4'),
-                              ('intensity', '<f4'), ('source', 'u1')])
+def write_pcd(path, xyz, intensity, source, time=None):
+    """Binary PCD with fields x y z intensity source (the input file each point came from), and
+    time (when it was scanned, s; track.py) if given."""
+    timed = time is not None
+    rec = np.empty(len(xyz), [('x', '<f4'), ('y', '<f4'), ('z', '<f4'), ('intensity', '<f4'),
+                              ('source', 'u1')] + ([('time', '<f4')] if timed else []))
     rec['x'], rec['y'], rec['z'] = xyz[:, 0], xyz[:, 1], xyz[:, 2]
     rec['intensity'] = intensity
     rec['source'] = source
+    if timed:
+        rec['time'] = time
+    more = (' time', ' 4', ' F', ' 1') if timed else ('',) * 4
     header = ('# .PCD v0.7 - Point Cloud Data file format\nVERSION 0.7\n'
-              'FIELDS x y z intensity source\nSIZE 4 4 4 4 1\nTYPE F F F F U\nCOUNT 1 1 1 1 1\n'
+              f'FIELDS x y z intensity source{more[0]}\nSIZE 4 4 4 4 1{more[1]}\n'
+              f'TYPE F F F F U{more[2]}\nCOUNT 1 1 1 1 1{more[3]}\n'
               f'WIDTH {len(xyz)}\nHEIGHT 1\nVIEWPOINT 0 0 0 1 0 0 0\nPOINTS {len(xyz)}\n'
               'DATA binary\n')
     with open(path, 'wb') as f:
@@ -105,20 +121,26 @@ def write_pcd(path, xyz, intensity, source):
         f.write(rec.tobytes())
 
 
-def write_ply(path, xyz, intensity, source):
-    """Binary PLY with x y z intensity source, coloured by height for viewers that want colour."""
+def write_ply(path, xyz, intensity, source, time=None):
+    """Binary PLY with x y z intensity source (and time, if given), coloured by height for viewers
+    that want colour."""
+    timed = time is not None
     rec = np.empty(len(xyz), [('x', '<f4'), ('y', '<f4'), ('z', '<f4'), ('intensity', '<f4'),
-                              ('source', 'u1'), ('red', 'u1'), ('green', 'u1'), ('blue', 'u1')])
+                              ('source', 'u1'), ('red', 'u1'), ('green', 'u1'), ('blue', 'u1')]
+                   + ([('time', '<f4')] if timed else []))
     rec['x'], rec['y'], rec['z'] = xyz[:, 0], xyz[:, 1], xyz[:, 2]
     rec['intensity'] = intensity
     rec['source'] = source
+    if timed:
+        rec['time'] = time
     rgb = height_colours(xyz[:, 2])
     rec['red'], rec['green'], rec['blue'] = rgb[:, 0], rgb[:, 1], rgb[:, 2]
     header = ('ply\nformat binary_little_endian 1.0\ncomment merged by cave-mapping map_merge\n'
               f'element vertex {len(xyz)}\n'
               'property float x\nproperty float y\nproperty float z\nproperty float intensity\n'
               'property uchar source\nproperty uchar red\nproperty uchar green\n'
-              'property uchar blue\nend_header\n')
+              'property uchar blue\n' + ('property float time\n' if timed else '')
+              + 'end_header\n')
     with open(path, 'wb') as f:
         f.write(header.encode('ascii'))
         f.write(rec.tobytes())

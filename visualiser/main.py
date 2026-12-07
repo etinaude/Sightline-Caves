@@ -67,11 +67,14 @@ def out_dir_for(out):
 def write_outputs(out_dir, result, opts):
     import cloudio
     import merge
+    import track
     os.makedirs(out_dir, exist_ok=True)
-    cloudio.write_pcd(os.path.join(out_dir, 'merged.pcd'), result.xyz, result.intensity,
-                      result.source)
+    pcd = os.path.join(out_dir, 'merged.pcd')
+    cloudio.write_pcd(pcd, result.xyz, result.intensity, result.source, result.time)
     cloudio.write_ply(os.path.join(out_dir, 'merged.ply'), result.xyz, result.intensity,
-                      result.source)
+                      result.source, result.time)
+    if result.path is not None:
+        track.write(pcd, result.path)  # merged.path.csv, for both
     rep = merge.report(result, opts)
     with open(os.path.join(out_dir, 'report.json'), 'w') as f:
         json.dump(rep, f, indent=2)
@@ -126,7 +129,8 @@ def run_merge(args):
         log('Preparing the 3D view', 0.98)
         import viewdata
         viewdata.write(args.view_cache, result.xyz, result.intensity, result.source,
-                       [s.label for s in result.scans], log=lambda m, p=None: log(m, 0.98))
+                       [s.label for s in result.scans], log=lambda m, p=None: log(m, 0.98),
+                       time=result.time, path=result.path)
     return result, out_dir, rep
 
 

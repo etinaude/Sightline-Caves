@@ -1,0 +1,100 @@
+// Where the scanner went (view.json's path): the rows of its path, and for each how many of the
+// points, in the order they were recorded, it had scanned by then. Playing a scan with a path
+// follows the recording's clock: the scanner walks the line, and the points appear as it got them.
+import type { ViewHeaderT } from '#lib/types/types.ts';
+
+export type RouteT = {
+	xyz: Float32Array; // 3 per row, relative to the view's centre
+	time: Float32Array; // seconds
+	counts: Uint32Array; // points scanned by each row
+	breaks: Set<number>; // rows that start another part (not joined to the row before)
+	start: number;
+	end: number;
+};
+
+export type RouteAtT = {
+	time: number; // seconds
+	count: number; // points scanned by then
+	point: [number, number, number]; // where the scanner was, relative to the view's centre
+	row: number; // the last row it had reached: the line is drawn to there
+};
+
+export function readRoute(header: ViewHeaderT, buf: ArrayBuffer): RouteT | null {
+	const p = header.path;
+	if (!p || p.count < 1 || p.offset % 4 || p.offset + 20 * p.count > buf.byteLength) return null;
+	const k = p.count;
+	return {
+		xyz: new Float32Array(buf, p.offset, 3 * k),
+		time: new Float32Array(buf, p.offset + 12 * k, k),
+		counts: new Uint32Array(buf, p.offset + 16 * k, k),
+		breaks: new Set(p.breaks ?? []),
+		start: p.start,
+		end: p.end
+	};
+}
+
+// The line as pieces: each a pair of rows (6 floats), with the row it ends at, in order.
+export function routeSegments(route: RouteT) {
+	const k = route.time.length;
+	const ends: number[] = [];
+	for (let i = 1; i < k; i++) if (!route.breaks.has(i)) ends.push(i);
+	const positions = new Float32Array(ends.length * 6);
+	ends.forEach((e, j) => {
+		positions.set(route.xyz.subarray(3 * (e - 1), 3 * e + 3), 6 * j);
+	});
+	return { positions, ends: Uint32Array.from(ends) };
+}
+
+// How many of the pieces end at or before `row`.
+export function segmentsTo(ends: Uint32Array, row: number) {
+	let lo = 0;
+	let hi = ends.length;
+	while (lo < hi) {
+		const mid = (lo + hi) >> 1;
+		if (ends[mid] <= row) lo = mid + 1;
+		else hi = mid;
+	}
+	return lo;
+}
+
+// Where the scanner was at `time` (s), and how many points it had scanned by then: in between
+// rows, part of the way along (but not across a gap between parts).
+export function routeAt(route: RouteT, time: number): RouteAtT {
+	const { time: t, counts, xyz } = route;
+	const k = t.length;
+	const point = (i: number): [number, number, number] => [
+		xyz[3 * i],
+		xyz[3 * i + 1],
+		xyz[3 * i + 2]
+	];
+	let lo = 0; // the first row after `time`
+	let hi = k;
+	while (lo < hi) {
+		const mid = (lo + hi) >> 1;
+		if (t[mid] <= time) lo = mid + 1;
+		else hi = mid;
+	}
+	if (lo === 0) return { time: t[0], count: counts[0], point: point(0), row: 0 };
+	if (lo === k) return { time: t[k - 1], count: counts[k - 1], point: point(k - 1), row: k - 1 };
+	const a = lo - 1;
+	const f = (time - t[a]) / Math.max(t[lo] - t[a], 1e-9);
+	const count = Math.round(counts[a] + f * (counts[lo] - counts[a]));
+	if (route.breaks.has(lo)) return { time, count, point: point(a), row: a };
+	const p = point(a);
+	const q = point(lo);
+	return {
+		time,
+		count,
+		point: [0, 1, 2].map((i) => p[i] + f * (q[i] - p[i])) as RouteAtT['point'],
+		row: a
+	};
+}
+
+// 75 s as 1:15, an hour and more as 1:02:03.
+export function clock(seconds: number) {
+	const s = Math.max(0, Math.round(seconds));
+	const pad = (n: number) => String(n).padStart(2, '0');
+	const h = Math.floor(s / 3600);
+	const m = Math.floor((s % 3600) / 60);
+	return h ? `${h}:${pad(m)}:${pad(s % 60)}` : `${m}:${pad(s % 60)}`;
+}

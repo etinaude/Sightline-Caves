@@ -17,7 +17,7 @@ sudo apt install ros-jazzy-pcl-ros
 | ROS 2 Jazzy (`ros-jazzy-desktop`, from apt) | `/opt/ros/jazzy`. Jazzy is the LTS for Ubuntu 24.04, which neon is built on, and the driver supports it |
 | Livox-SDK2 (upstream master `c0796f0`) | `~/livox/sdk` |
 | `livox_ros_driver2` 1.2.8 (upstream master `2144554`), built for Jazzy | `~/livox/ws` |
-| FAST-LIO2 (upstream `ROS2` branch `cc3c9e8`), for `slam.sh` | `~/livox/ws` |
+| FAST-LIO2 (upstream `ROS2` branch `cc3c9e8`, with `scripts/livox/fast_lio_path.patch`), for `slam.sh` | `~/livox/ws` |
 | Livox Viewer 2 v2.5.9 for Linux | `~/livox/viewer2` |
 | Mid-360S manual, firmware 35.01.0113 and its release notes | `~/livox/downloads` |
 | NetworkManager profile `livox-mid360s`: `eno2` = `192.168.1.50/24`, no default route, not autoconnect | `nmcli connection show livox-mid360s` |
@@ -61,7 +61,7 @@ Close the viewer before step 2: the lidar talks to one program at a time.
 |---|---|---|
 | `scripts/livox/visualise.sh` | Live point cloud in RViz | Nothing |
 | `scripts/livox/record.sh` | Records the raw lidar and IMU data, to map from later | `<session>/bag/` |
-| `scripts/livox/slam.sh` | Real-time SLAM: FAST-LIO2 builds the map in RViz as you move | `<session>/map.pcd`, plus `<session>/bag/` with `--record` |
+| `scripts/livox/slam.sh` | Real-time SLAM: FAST-LIO2 builds the map in RViz as you move | `<session>/map.pcd` and `<session>/map.path.csv`, plus `<session>/bag/` with `--record` |
 
 Each script finds the lidar on 192.168.1.100-199, or takes its IP as the first argument.
 `<session>` is `~/cave_maps/livox_<date>_<time>/`, or the folder given with `-o DIR`. **Ctrl-C**
@@ -124,6 +124,14 @@ Closing RViz doesn't stop SLAM. To save a snapshot without stopping:
 ros2 service call /map_save std_srvs/srv/Trigger
 ```
 
+`setup.sh` patches FAST-LIO (`scripts/livox/fast_lio_path.patch`) to save, with the map,
+`<session>/map.path.csv`: where the lidar was at each scan (`time,x,y,z,qx,qy,qz,qw`, seconds
+since the first scan), and to keep in each point of `map.pcd` the time it was scanned, in the
+`curvature` field. The editor draws that path in View and plays the map by it
+([MAP_MERGE.md](MAP_MERGE.md#the-scanners-path)). Sessions saved before the patch have no path.
+If the service answers `Map saved, but not its path.`, the map is fine and only the path file
+couldn't be written.
+
 The FAST-LIO settings are in `scripts/livox/fast_lio_mid360s.yaml`; `slam_config:=FILE` uses
 another file. They are upstream's Mid-360 settings with three changes:
 - the lidar-IMU offset is fixed at the value from the Mid-360S manual;
@@ -153,6 +161,7 @@ To join the maps of several sessions into one, use `scripts/map_merge.sh`
 
 ## Re-installing, or the Pi
 
-Run `scripts/livox/setup.sh` again. It checks out the pinned commits, rebuilds, and skips
+Run `scripts/livox/setup.sh` again. It checks out the pinned commits, re-applies the path patch
+to FAST-LIO, rebuilds, and skips
 Viewer 2 on anything but x86_64, because Livox only ships it for x86_64. On the Pi, set
 `LIVOX_IFACE=eth0` (or the right port) for all the scripts.
