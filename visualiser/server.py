@@ -494,13 +494,14 @@ class App:
             self.builder = threading.Thread(target=self._builder, daemon=True)
             self.builder.start()
 
-    def _publish_folder(self, scan, percent):
+    def _publish_folder(self, scan, spacing):
         """The copies' cache folder: named by the scan's view key, publish.py's format (so copies
-        made by an older publish.py are made again, not served) and the percentage."""
+        made by an older publish.py are made again, not served) and the spacing asked for (the
+        manifest says the one used, coarser if that kept too many points)."""
         key = scan.key
         if not key:
             raise HttpError(409, 'This scan has no point cloud to publish')
-        return os.path.join(self.publish_cache, f'{key}-f{publish.FORMAT}-p{percent}')
+        return os.path.join(self.publish_cache, f'{key}-f{publish.FORMAT}-s{spacing}')
 
     @staticmethod
     def _manifest(folder):
@@ -514,10 +515,10 @@ class App:
             return None
         return manifest
 
-    def publish(self, scan, percent):
+    def publish(self, scan, spacing):
         """Queue making scan's copies to publish (publish.py prepare), ahead of the view builds,
         or join the one already queued. None when they're made already."""
-        folder = self._publish_folder(scan, percent)
+        folder = self._publish_folder(scan, spacing)
         key = 'publish:' + os.path.basename(folder)
         with self.lock:
             build = self.builds.get(key)
@@ -531,15 +532,15 @@ class App:
             walls = [f'--walls={scan.walls}'] if scan.walls else []
             tmp = f'{folder}.part{os.getpid()}'
             cmd = [sys.executable, os.path.join(HERE, 'publish.py'), 'prepare', '--json',
-                   f'--percent={percent}', f'--name={scan.name()}', *walls, *labels, '--',
+                   f'--spacing={spacing}', f'--name={scan.name()}', *walls, *labels, '--',
                    scan.cloud, tmp]
             build = Build(key, cmd, tmp, folder, 0, 'publish', 'manifest.json')
             self._queue(build)
         return build
 
-    def publish_state(self, scan, percent):
+    def publish_state(self, scan, spacing):
         """The preparation's status, with the manifest once it's made, or {'state': 'none'}."""
-        folder = self._publish_folder(scan, percent)
+        folder = self._publish_folder(scan, spacing)
         build = self.builds.get('publish:' + os.path.basename(folder))
         if build and build.state in ('queued', 'running'):
             return build.status()
@@ -555,17 +556,17 @@ class App:
             return {'state': 'none'}
         return build.status()
 
-    def publish_file(self, scan, percent, name):
+    def publish_file(self, scan, spacing, name):
         """One of the files made to publish scan, or None if it hasn't been made (by this
         publish.py's format)."""
-        folder = self._publish_folder(scan, percent)
+        folder = self._publish_folder(scan, spacing)
         path = os.path.join(folder, name)
         if name not in PUBLISH_FILES or not os.path.isfile(path):
             return None
         return path if self._manifest(folder) is not None else None
 
-    def cancel_publish(self, scan, percent):
-        self.cancel_build('publish:' + os.path.basename(self._publish_folder(scan, percent)))
+    def cancel_publish(self, scan, spacing):
+        self.cancel_build('publish:' + os.path.basename(self._publish_folder(scan, spacing)))
 
     def _builder(self):
         while True:
@@ -674,13 +675,13 @@ def _markers(value):
     return out
 
 
-def _percent(value, text=False):
-    """How much of the scan the small copy keeps: a whole number from 1 to 10 (the page sends a
-    JSON number, the query string text)."""
-    if text and isinstance(value, str) and value.isdigit():
+def _spacing(value, text=False):
+    """The small copy's point spacing: whole centimetres from 1 to 100 (the page sends a JSON
+    number, the query string text)."""
+    if text and isinstance(value, str) and value.isascii() and value.isdigit():
         value = int(value)
-    if type(value) is not int or not 1 <= value <= 10:
-        raise HttpError(400, 'Percent must be a whole number from 1 to 10')
+    if type(value) is not int or not 1 <= value <= 100:
+        raise HttpError(400, 'Spacing must be a whole number of centimetres from 1 to 100')
     return value
 
 
@@ -968,19 +969,19 @@ class Handler(BaseHTTPRequestHandler):
         """Making a scan's copies for the online library, in the publish cache (not out_root)."""
         app = self.app
         if rest == [] and self.command == 'POST':
-            percent = _percent(self._json_body().get('percent', 3))
-            build = app.publish(scan, percent)
-            return self._send(200, build.status() if build else app.publish_state(scan, percent))
-        percent = _percent(query.get('percent', ['3'])[0], text=True)
+            spacing = _spacing(self._json_body().get('spacing', publish.SPACING))
+            build = app.publish(scan, spacing)
+            return self._send(200, build.status() if build else app.publish_state(scan, spacing))
+        spacing = _spacing(query.get('spacing', [str(publish.SPACING)])[0], text=True)
         if rest == [] and get:
-            return self._send(200, app.publish_state(scan, percent))
+            return self._send(200, app.publish_state(scan, spacing))
         if rest == ['cancel'] and self.command == 'POST':
-            app.cancel_publish(scan, percent)
+            app.cancel_publish(scan, spacing)
             return self._send(200, {'ok': True})
         if len(rest) == 1 and get:
             if rest[0] not in PUBLISH_FILES:
                 raise HttpError(404, 'No such file to publish')
-            path = app.publish_file(scan, percent, rest[0])
+            path = app.publish_file(scan, spacing, rest[0])
             if path is None:
                 raise HttpError(404, 'No walls to publish' if rest[0].startswith('mesh.')
                                 else 'Not prepared yet')

@@ -26,6 +26,10 @@ export type FormT = {
 
 export type StageT = 'idle' | 'preparing' | 'ready' | 'uploading' | 'done' | 'failed';
 
+// The small copy's point spacings offered (cm), and the default: as publish.py's.
+export const SPACINGS = [2, 3, 5, 8, 10];
+export const SPACING = 5;
+
 // Small files first, so most of the work left is the one big file.
 const ORDER: PublishPartT[] = ['thumb', 'view', 'mesh', 'small', 'raw'];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -82,7 +86,9 @@ function facts(d: ScanDetailT, m: ManifestT) {
 
 class Publisher {
 	scanId = $state(''); // the local scan's library id
-	percent = $state(3);
+	// The point spacing asked for (cm), which names the copies on the server: the manifest's is the
+	// one used, coarser if this one kept too many points.
+	spacing = $state(SPACING);
 	stage = $state<StageT>('idle');
 	build = $state.raw<PublishBuildT | null>(null);
 	sent = $state(0);
@@ -91,7 +97,7 @@ class Publisher {
 	error = $state<string | null>(null);
 	published = $state<string | null>(null); // the online scan's id, once done
 
-	#run = 0; // which prepare() is current: the scan or percentage may change before it ends
+	#run = 0; // which prepare() is current: the scan or spacing may change before it ends
 	#task: { cancel(): boolean } | null = null;
 	#cancelled = false;
 	#target: { docId: string; folder: string } | null = null;
@@ -101,26 +107,26 @@ class Publisher {
 		return this.build?.manifest ?? null;
 	}
 
-	// Make the copies (or find them made) for a scan at a percentage.
-	async prepare(scanId: string, percent: number) {
+	// Make the copies (or find them made) for a scan at a point spacing.
+	async prepare(scanId: string, spacing: number) {
 		const run = ++this.#run;
 		const current = () => run === this.#run;
-		if (scanId !== this.scanId || percent !== this.percent) this.#forget(); // other files
+		if (scanId !== this.scanId || spacing !== this.spacing) this.#forget(); // other files
 		this.scanId = scanId;
-		this.percent = percent;
+		this.spacing = spacing;
 		this.stage = 'preparing';
 		this.error = null;
 		this.build = null;
 		try {
 			let b = await apiJson<PublishBuildT>(`library/${scanId}/publish`, {
 				method: 'POST',
-				json: { percent }
+				json: { spacing }
 			});
 			while (current() && (b.state === 'queued' || b.state === 'running')) {
 				this.build = b;
 				await sleep(500);
 				if (current())
-					b = await apiJson<PublishBuildT>(`library/${scanId}/publish?percent=${percent}`);
+					b = await apiJson<PublishBuildT>(`library/${scanId}/publish?spacing=${spacing}`);
 			}
 			if (!current()) return;
 			this.build = b;
@@ -138,7 +144,7 @@ class Publisher {
 
 	async cancelPrepare() {
 		this.#run++;
-		await api(`library/${this.scanId}/publish/cancel?percent=${this.percent}`, {
+		await api(`library/${this.scanId}/publish/cancel?spacing=${this.spacing}`, {
 			method: 'POST'
 		}).catch(() => {});
 		this.stage = 'idle';
@@ -173,7 +179,7 @@ class Publisher {
 				if (this.#cancelled) throw new Error('Cancelled');
 				this.current = f.name;
 				let blob = await (
-					await api(`library/${this.scanId}/publish/${f.name}?percent=${m.percent}`)
+					await api(`library/${this.scanId}/publish/${f.name}?spacing=${this.spacing}`)
 				).blob();
 				const pic = part === 'thumb' ? await webp(blob) : null;
 				if (pic) {
@@ -220,7 +226,7 @@ class Publisher {
 				updatedAt: fs.serverTimestamp(),
 				points: m.points,
 				smallPoints: m.smallPoints,
-				percent: m.percent,
+				spacing: m.spacing,
 				view: m.view,
 				mesh: m.mesh,
 				files,

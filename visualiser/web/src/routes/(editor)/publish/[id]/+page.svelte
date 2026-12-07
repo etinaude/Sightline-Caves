@@ -18,14 +18,16 @@
 	import { fmtSize } from '#lib/files.ts';
 	import { configured, NOT_SET_UP } from '#lib/firebase.ts';
 	import { savedId } from '#lib/library.svelte.ts';
-	import { publisher, type FormT } from '#lib/publish.svelte.ts';
+	import { publisher, SPACING, SPACINGS, type FormT } from '#lib/publish.svelte.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import { openedTab, type TabT } from '#lib/tabs.ts';
 	import { tools } from '#lib/tools.svelte.ts';
-	import type { AlertT, CloudScanT, ScanDetailT } from '#lib/types/types.ts';
+	import type { AlertT, CloudScanT, ManifestT, ScanDetailT } from '#lib/types/types.ts';
 	import { view } from '#lib/view.svelte.ts';
+	import { defaultSlider } from '#lib/viewer/viewer.ts';
 
-	const PERCENTS = [1, 2, 3, 5, 10];
+	// Fewer points than this look coarse online (each is drawn bigger, so not sparse).
+	const FEW = 10_000;
 	const PARTS = [
 		{ part: 'small', label: 'Small copy' },
 		{ part: 'raw', label: 'Every point' },
@@ -63,6 +65,16 @@
 		if (s) return { saved: savedId(s.dir), name: s.dir.split('/').pop() ?? '' };
 		return session.changed ? { saved: null, name: '' } : null;
 	});
+	// The spacing shown as chosen: the one used once the copies are made.
+	let spacing = $derived(m ? m.spacing : publisher.scanId === id ? publisher.spacing : SPACING);
+	let counts = $derived(new Map(m?.options.map((o) => [o.spacing, o.points]) ?? []));
+	let tooMany = $derived(m ? m.options.filter((o) => o.points > m.smallMax) : []);
+	let capNote = $derived(m ? overNote(m, publisher.spacing) : null);
+	let coarse = $derived(
+		m !== null &&
+			m.smallPoints < FEW &&
+			m.options.some((o) => o.spacing < m.spacing && o.points > m.smallPoints)
+	);
 	let canPublish = $derived(
 		account.owner && Boolean(m) && form.name.trim() !== '' && !uploading && !preparing
 	);
@@ -104,9 +116,13 @@
 				false,
 				d.markers_list.map((mk, i) => ({ id: i + 1, name: mk.name, note: mk.note ?? '', p: mk.p }))
 			);
-			const percent = publisher.scanId === scanId ? publisher.percent : (before?.percent ?? 3);
+			// The copies made earlier in this tab, at the spacing they were made at, or the one it was
+			// published at.
+			chosen = publisher.scanId === scanId;
+			spacingFrom = before?.id ?? null;
+			const cm = chosen ? publisher.spacing : startSpacing(before);
 			if (publisher.scanId !== scanId || publisher.stage === 'idle' || publisher.stage === 'failed')
-				publisher.prepare(scanId, PERCENTS.includes(percent) ? percent : 3);
+				publisher.prepare(scanId, SPACINGS.includes(cm) ? cm : SPACING);
 		} catch (err) {
 			error = { title: "Couldn't open this scan", text: message(err) };
 		}
@@ -132,29 +148,54 @@
 		if (form.name === detail.name) fill(detail, before);
 	});
 
+	// The spacing a scan was published at (older scans have a percentage instead: the default).
+	const startSpacing = (s: CloudScanT | undefined) =>
+		s?.spacing && SPACINGS.includes(s.spacing) ? s.spacing : SPACING;
+
+	// Likewise start again from the spacing it was published at, unless one was chosen.
+	let chosen = false; // a spacing was chosen here (or earlier in this tab)
+	let spacingFrom: string | null = null;
+	$effect(() => {
+		if (!detail || !before || spacingFrom === before.id) return;
+		spacingFrom = before.id;
+		const cm = startSpacing(before);
+		if (chosen || cm === publisher.spacing || cm === m?.spacing) return;
+		if (publisher.stage === 'preparing' || publisher.stage === 'ready') untrack(() => restart(cm));
+	});
+
+	async function restart(cm: number) {
+		if (publisher.stage === 'preparing') await publisher.cancelPrepare();
+		if (publisher.scanId === id && !chosen) publisher.prepare(id, cm);
+	}
+
 	// Show the thinned copy as it will be seen online.
 	$effect(() => {
 		const manifest = m;
 		if (!manifest || !detail) return;
-		const key = `${id}:${manifest.percent}:${manifest.smallPoints}`;
+		const asked = publisher.spacing; // the copies are named by the spacing asked for
+		const key = `${id}:${asked}:${manifest.spacing}:${manifest.smallPoints}`;
 		if (key === shownFor) return;
 		shownFor = key;
-		preview(id, manifest.percent);
+		preview(id, asked);
 	});
 
-	async function preview(scanId: string, percent: number) {
+	async function preview(scanId: string, asked: number) {
 		const manifest = m;
 		if (!manifest) return;
 		previewError = null;
 		try {
-			const at = (f: string) => tokenUrl(`library/${scanId}/publish/${f}?percent=${percent}`);
+			const at = (f: string) => tokenUrl(`library/${scanId}/publish/${f}?spacing=${asked}`);
 			const points = await fetchFile(at('view.bin.gz'), true);
 			if (scanId !== id) return;
-			view.show({ ...manifest.view, labels: form.labels }, points, view.header !== null);
+			// Another spacing keeps the camera, but its points are drawn the size the website draws
+			// them, from this copy's own spacing.
+			const again = view.header !== null;
+			view.pointSize = defaultSlider(manifest.view.spacing);
+			view.show({ ...manifest.view, labels: form.labels }, points, again);
 			view.setRemoved(null);
 			if (manifest.mesh) {
 				view.setMesh(manifest.mesh, await fetchFile(at('mesh.bin.gz'), true));
-				view.setShow('walls');
+				if (!again) view.setShow('walls'); // as the website opens it
 			} else view.clearMesh();
 		} catch (err) {
 			previewError = message(err);
@@ -169,9 +210,38 @@
 		});
 	});
 
-	function choosePercent(p: number) {
-		if (p === publisher.percent && publisher.stage !== 'failed') return;
-		publisher.prepare(id, p);
+	function chooseSpacing(cm: number) {
+		if ((cm === publisher.spacing || cm === m?.spacing) && publisher.stage !== 'failed') return;
+		chosen = true;
+		if (view.showing === 'walls') view.setShow('points'); // the spacing changes the points
+		publisher.prepare(id, cm);
+	}
+
+	// Why some spacings can't be had: they'd keep more points than the viewer handles well. Said
+	// when the spacing asked for was one of them, so a coarser one was used.
+	function overNote(m: ManifestT, asked: number): string | null {
+		const most = `${m.smallMax / 1e6} M`;
+		const over = (cm: number) => `${cm} cm would keep ${pointsText(counts.get(cm) ?? 0)}`;
+		const last = SPACINGS[SPACINGS.length - 1];
+		if (m.spacing > last)
+			return `Even ${over(last)}, too many for the viewer (${most} at most), so it's ${m.spacing} cm.`;
+		if (m.spacing !== asked && counts.has(asked))
+			return `${over(asked)}, too many for the viewer (${most} at most), so it's ${m.spacing} cm.`;
+		if (!tooMany.length) return null;
+		const names = tooMany.map((o) => o.spacing);
+		const list =
+			names.length === 1 ? `${names[0]}` : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+		return `${list} cm would keep over ${most} points, too many for the viewer.`;
+	}
+
+	// "13,131", "1.8 M".
+	const short = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n.toLocaleString());
+
+	// A spacing's button: how many points it keeps, once the copies say.
+	function optionTitle(cm: number): string | undefined {
+		const n = counts.get(cm);
+		if (n === undefined || !m) return undefined;
+		return n > m.smallMax ? `${pointsText(n)}: too many for the viewer` : pointsText(n);
 	}
 
 	function publish() {
@@ -243,16 +313,20 @@
 
 		<section>
 			<h2>Points shown online</h2>
-			<Segmented
-				label="Share of the points in the small copy"
-				options={PERCENTS.map((p) => ({
-					value: String(p),
-					label: `${p}%`,
-					disabled: preparing || uploading
-				}))}
-				value={String(publisher.scanId === id ? publisher.percent : 3)}
-				onselect={(v) => choosePercent(Number(v))}
-			/>
+			<div class="spacings">
+				<Segmented
+					label="Point spacing"
+					options={SPACINGS.map((cm) => ({
+						value: String(cm),
+						label: `${cm} cm`,
+						title: optionTitle(cm),
+						disabled: preparing || uploading || (counts.get(cm) ?? 0) > (m?.smallMax ?? Infinity)
+					}))}
+					value={String(spacing)}
+					onselect={(v) => chooseSpacing(Number(v))}
+				/>
+			</div>
+			<p class="hint">Points closer than this are thinned out.</p>
 			{#if preparing}
 				<Progress
 					progress={publisher.build?.progress ?? 0}
@@ -262,12 +336,22 @@
 				/>
 				<div class="buttons"><button onclick={() => publisher.cancelPrepare()}>Cancel</button></div>
 			{:else if m}
-				<p class="hint">{pointsText(m.smallPoints)} of {m.points.toLocaleString()}</p>
+				<p class="hint">Keeps {short(m.smallPoints)} of {short(m.points)} points</p>
+				{#if capNote}
+					<!-- A warning only when the spacing asked for couldn't be had. -->
+					<p class={m.spacing === publisher.spacing ? 'hint' : 'note warn'}>{capNote}</p>
+				{/if}
+				{#if coarse}
+					<p class="note">
+						Only {m.smallPoints.toLocaleString()} points: it may look coarse online. A closer spacing
+						keeps more.
+					</p>
+				{/if}
 				{#if previewError}<Alert title="Couldn't show it" text={previewError} small />{/if}
 			{:else if publisher.scanId === id && publisher.stage === 'failed' && !uploading}
 				<Alert title="Couldn't make the copies" text={publisher.error ?? ''} small />
 				<div class="buttons">
-					<button onclick={() => publisher.prepare(id, publisher.percent)}>Try again</button>
+					<button onclick={() => publisher.prepare(id, publisher.spacing)}>Try again</button>
 				</div>
 			{/if}
 		</section>
@@ -417,6 +501,12 @@
 
 	.warn {
 		color: $warn;
+	}
+
+	// Five spacings on one line.
+	.spacings :global(button) {
+		padding-inline: 4px;
+		white-space: nowrap;
 	}
 
 	.field {

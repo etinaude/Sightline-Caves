@@ -193,11 +193,16 @@ export type PublishFileT = {
 
 export type PublishPartT = 'raw' | 'small' | 'view' | 'mesh' | 'thumb';
 
+// How many points the small copy keeps at one of the spacings offered.
+export type SpacingOptionT = { spacing: number; points: number };
+
 export type ManifestT = {
-	format: 1;
-	percent: number;
+	format: number;
+	spacing: number; // cm: the one asked for, or coarser if that kept more than smallMax points
 	points: number;
 	smallPoints: number;
+	smallMax: number;
+	options: SpacingOptionT[];
 	view: ViewHeaderT;
 	mesh: MeshHeaderT | null;
 	files: Record<Exclude<PublishPartT, 'mesh'>, PublishFileT> & { mesh: PublishFileT | null };
@@ -221,7 +226,8 @@ export type CloudScanT = {
 	updatedAt: Date | null;
 	points: number;
 	smallPoints: number;
-	percent: number;
+	spacing?: number; // the small copy's point spacing (cm); missing on scans published before it
+	percent?: number; // those scans' share of the points instead (1-10)
 	levelled: boolean;
 	walls: WallsInfoT | null;
 	trims: number;

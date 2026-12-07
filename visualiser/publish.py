@@ -1,23 +1,25 @@
 """Publishing a saved scan: the two copies the online library keeps of it, made into one folder.
 
-Run as `publish.py prepare CLOUD OUT [--walls WALLS.ply] [--label L]... [--percent P] [--name N]`.
+Run as `publish.py prepare CLOUD OUT [--walls WALLS.ply] [--label L]... [--spacing CM] [--name N]`.
 It writes into OUT (only there):
 - raw.laz: every point. LAS 1.4, point format 6, 0.1 mm steps from an offset near the cloud's
   minimum. The intensity is rounded into the standard field, with an exact float copy in the
   extra-bytes field intensity_f; point_source_id is the scan each point came from (0 if the cloud
   doesn't say). A VLR (user_id cave-mapping, record 1) holds JSON {name, labels}.
-- small.laz: the small copy, to download. About P% of the points (3% by default), at least
-  150 000 (or all of them) and at most 2 000 000, thinned evenly: one real point kept per voxel,
-  the voxel size found by bisection. LAZ as raw.laz, but in 1 mm steps and with only the rounded
-  intensity (no intensity_f): about 5 bytes a point.
+- small.laz: the small copy, to download. Thinned as the merge thins (its output point spacing):
+  one real point kept per cube of side CM centimetres (5 by default), so every scan shows the same
+  detail. If that would keep more than 2 000 000 points, the next coarser of SPACINGS that doesn't
+  is used (past the last, the whole centimetre that fits). LAZ as raw.laz, but in 1 mm steps and
+  with only the rounded intensity (no intensity_f): about 5 bytes a point.
 - view.json and view.bin.gz: what the website's viewer shows: viewdata's format, made from the
   small copy (all of it, with the fit colours for a merge), gzipped. total is the raw count, shown
   the small one.
 - mesh.json and mesh.bin.gz, with --walls: the walls, at most 400 000 triangles, viewdata's mesh
   format, gzipped.
 - thumb.png: the picture from above.
-- manifest.json: the format (FORMAT), counts, view.json, mesh.json and each file's name, size and
-  content type.
+- manifest.json: the format (FORMAT), the spacing used, counts, how many points each of SPACINGS
+  would keep (options) and the most allowed (smallMax), view.json, mesh.json and each file's name,
+  size and content type.
 """
 
 import argparse
@@ -33,17 +35,16 @@ import numpy as np
 import cloudio
 import viewdata
 
-SMALL_MIN = 150_000     # points in the small copy, unless the scan has fewer
-SMALL_MAX = 2_000_000   # about 30 MB in the browser
-POOL = 20               # thin from at most this many times the target, picked at random
-TOLERANCE = 0.1         # the small copy is within 10% of the target count
-TRIES = 30              # voxel sizes tried at most
+SPACINGS = (2, 3, 5, 8, 10)  # the small copy's point spacings offered (cm)
+SPACING = 5             # the default (cm)
+SMALL_MAX = 2_000_000   # points in the small copy at most: about 30 MB in the browser
 MESH_MAX = 400_000      # triangles in the published walls
 CHUNK = 2_000_000       # points written to a LAZ file at a time
 SCALE = 0.0001          # metres per step in raw.laz
 SMALL_SCALE = 0.001     # metres per step in small.laz
-FORMAT = 2              # the manifest's format: bump when the files change (2: small.laz, was
-                        # small.ply), so the server makes cached copies again
+FORMAT = 3              # the manifest's format: bump when the files change (2: small.laz, was
+                        # small.ply; 3: thinned by spacing, was by share), so the server makes
+                        # cached copies again
 VLR_USER = 'cave-mapping'
 TYPES = {'.laz': 'application/vnd.laszip', '.gz': 'application/gzip', '.png': 'image/png'}
 
@@ -56,45 +57,31 @@ def _quiet(msg, progress=None):
     pass
 
 
-def target_count(n, percent):
-    return int(min(max(round(n * percent / 100), min(n, SMALL_MIN)), SMALL_MAX))
+def small_copy(xyz, spacing, log=_quiet):
+    """The small copy, thinned as the merge thins: (spacing used in cm, indices kept, options).
+    One real point (the first) is kept per cube of side `spacing` cm, so it's the same for the
+    same points every time. If that keeps more than SMALL_MAX points, the next coarser of
+    SPACINGS that doesn't is used, and past the last, the whole centimetre that fits. options
+    says how many points each of SPACINGS keeps, so the page can tell which are too many."""
+    counts = {}
 
+    def thin(cm, what='Thinning'):
+        keep = cloudio.thin(xyz, cm / 100)
+        counts[cm] = len(keep)
+        log(f'{what}: {len(keep):,} points at {cm} cm')
+        return keep
 
-def thin_to(xyz, target, seed=0, log=_quiet):
-    """Indices (sorted) of about `target` points, spread evenly: the first point in each voxel,
-    with the voxel size bisected until the count is within TOLERANCE of target (or the closest
-    found). Positions are kept as they are, not averaged."""
-    n = len(xyz)
-    if n <= target:
-        return np.arange(n)
-    pool = None
-    if n > POOL * target:
-        # A random subset first keeps it quick and small for maps of 100 million points.
-        pool = np.sort(np.random.default_rng(seed).choice(n, POOL * target, replace=False))
-        xyz = xyz[pool]
-    # Voxel sizes keeping too many (small) and too few (large) points: the bracket narrows on
-    # every try.
-    small, large = 1e-4, max(float(np.ptp(xyz, axis=0).max()), 1e-3) * 2
-    size = math.sqrt(small * large)
-    best = None
-    for _ in range(TRIES):
-        keep = cloudio.thin(xyz, size)
-        if best is None or abs(len(keep) - target) < abs(len(best) - target):
-            best = keep
-        log(f'Thinning: {len(keep):,} points at {size * 100:.2f} cm')
-        if abs(len(keep) - target) <= TOLERANCE * target:
-            break
-        if len(keep) > target:
-            small = size
-        else:
-            large = size
-        if large / small < 1.01:
-            break  # the count jumps past the target here (many identical points)
-        # On surfaces the count goes as 1 / size², so try where that says, if it's inside the
-        # bracket; else halve the bracket (in log scale).
-        guess = size * math.sqrt(len(keep) / target)
-        size = guess if small < guess < large else math.sqrt(small * large)
-    return best if pool is None else pool[best]
+    keep = thin(spacing)
+    while len(keep) > SMALL_MAX:
+        coarser = [cm for cm in SPACINGS if cm > spacing]
+        # On surfaces the count goes as 1 / spacing², so past the options go where that says.
+        spacing = coarser[0] if coarser else max(
+            spacing + 1, math.ceil(spacing * math.sqrt(len(keep) / SMALL_MAX)))
+        keep = thin(spacing)
+    options = [{'spacing': cm,
+                'points': int(counts[cm] if cm in counts else len(thin(cm, 'Counting')))}
+               for cm in SPACINGS]
+    return spacing, keep, options
 
 
 def write_laz(path, xyz, intensity, source, name, labels, scale=SCALE, exact_intensity=True,
@@ -171,13 +158,12 @@ def run_prepare(args, log):
     write_laz(os.path.join(out, 'raw.laz'), xyz, intensity, source, name, labels,
               log=lambda m, p=None: log(m, 0.2 + 0.35 * (p or 0)))
 
-    target = target_count(n, args.percent)
-    log(f'Thinning to about {target:,} points', 0.55)
-    keep = thin_to(xyz, target, log=lambda m, p=None: log(m, 0.6))
+    log(f'Thinning to one point per {args.spacing} cm', 0.55)
+    spacing, keep, options = small_copy(xyz, args.spacing, log=lambda m, p=None: log(m, 0.6))
     s_xyz = xyz[keep]
     s_inten = None if intensity is None else intensity[keep]
     s_source = None if source is None else source[keep]
-    log(f'Kept {len(keep):,} points', 0.65)
+    log(f'Kept {len(keep):,} points, one per {spacing} cm', 0.65)
     write_laz(os.path.join(out, 'small.laz'), s_xyz, s_inten, s_source, name, labels,
               scale=SMALL_SCALE, exact_intensity=False,
               log=lambda m, p=None: log(m, 0.65 + 0.05 * (p or 0)))
@@ -211,8 +197,8 @@ def run_prepare(args, log):
         return {'name': name, 'size': os.path.getsize(os.path.join(out, name)),
                 'contentType': TYPES[os.path.splitext(name)[1]], **extra}
     manifest = {
-        'format': FORMAT, 'percent': args.percent, 'points': n, 'smallPoints': int(len(keep)),
-        'view': view, 'mesh': mesh,
+        'format': FORMAT, 'spacing': spacing, 'points': n, 'smallPoints': int(len(keep)),
+        'smallMax': SMALL_MAX, 'options': options, 'view': view, 'mesh': mesh,
         'files': {'raw': entry('raw.laz', points=n), 'small': entry('small.laz',
                                                                     points=int(len(keep))),
                   'view': entry('view.bin.gz'), 'mesh': entry('mesh.bin.gz') if mesh else None,
@@ -221,7 +207,14 @@ def run_prepare(args, log):
     with open(os.path.join(out, 'manifest.json'), 'w') as f:
         json.dump(manifest, f)
     log('Ready', 0.99)
-    return {'points': n, 'smallPoints': int(len(keep))}
+    return {'points': n, 'smallPoints': int(len(keep)), 'spacing': spacing}
+
+
+def spacing_cm(text):
+    """--spacing: a whole number of centimetres from 1 to 100."""
+    if not (text.isascii() and text.isdigit()) or not 1 <= int(text) <= 100:
+        raise argparse.ArgumentTypeError('a whole number of centimetres from 1 to 100')
+    return int(text)
 
 
 def main(argv=None):
@@ -232,8 +225,8 @@ def main(argv=None):
     b.add_argument('out')
     b.add_argument('--walls', help='its walls mesh (PLY)')
     b.add_argument('--label', action='append', help='source scan names, in order')
-    b.add_argument('--percent', type=int, default=3, choices=range(1, 11), metavar='1-10',
-                   help='how much of the scan the small copy keeps (default 3)')
+    b.add_argument('--spacing', type=spacing_cm, default=SPACING, metavar='CM',
+                   help=f"the small copy's point spacing, whole cm 1-100 (default {SPACING})")
     b.add_argument('--name', help="the scan's name, kept in raw.laz and small.laz")
     b.add_argument('--json', action='store_true', help='progress as JSON lines')
     args = p.parse_args(argv)

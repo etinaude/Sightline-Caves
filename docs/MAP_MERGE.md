@@ -253,16 +253,23 @@ is saved (as a new scan, which is the one to publish) or not. It makes two copie
 | Copy | What | Format |
 |---|---|---|
 | Every point | All of the scan's points, for downloading (rarely) | LAZ (compressed LAS: a quarter of the size of `slam.sh`'s `map.pcd`; positions to 0.1 mm; exact intensity as an extra field; which source scan each point came from as `point_source_id`) |
-| Small copy | 1–10% of the points (3% by default, at least 150,000 and at most 2 million), evenly spread: one real point per few centimetres | What the viewer loads (`view.bin.gz`), and a LAZ to download (1 mm steps) |
+| Small copy | Thinned as the merge thins its output: one real point per cube of the point spacing chosen (2, 3, 5, 8 or 10 cm; 5 cm by default), so every scan shows the same detail whatever its size. At most 2 million points | What the viewer loads (`view.bin.gz`), and a LAZ to download (1 mm steps) |
 
-Why these formats: [WEBSITE.md, *The data*](WEBSITE.md#the-data).
+Why these formats and spacings: [WEBSITE.md, *The data*](WEBSITE.md#the-data).
 
-The page shows the small copy in 3D, so the percentage can be chosen by eye, with the size of
-everything to upload. Then name it, set the cave, notes and the names of the scans it was merged
-from, choose **Public** or **Hidden** (public by default), and **Publish**. The files go up
-first and the scan is listed only once they are all there; a failed or cancelled upload carries
-on where it stopped. Publishing a scan again replaces its online files (or, ticked, publishes a
-separate copy).
+The page shows the small copy in 3D, so the spacing can be chosen by eye, with how many points
+it keeps and the size of everything to upload; each spacing's tooltip says how many points it
+would keep. A scan published before starts at the spacing it was published at. Spacings that
+would keep more than 2 million points (what the viewer handles well; about 270 m of passage at
+5 cm) are greyed out, and the page says so. If the spacing asked for is one of them, the next
+that fits is used and the page says that too; past 10 cm, the whole centimetre that fits. Under
+10,000 points, it says the scan may look coarse online. Choosing a spacing switches the view from
+the walls to the points, which are what it changes.
+
+Then name it, set the cave, notes and the names of the scans it was merged from, choose
+**Public** or **Hidden** (public by default), and **Publish**. The files go up first and the scan
+is listed only once they are all there; a failed or cancelled upload carries on where it stopped.
+Publishing a scan again replaces its online files (or, ticked, publishes a separate copy).
 
 **Managing a published scan:** signed in, its page (here or on the website) has the tabs. View
 is what visitors see. **Edit** has:
@@ -371,6 +378,6 @@ scripts/test_map_merge.sh    # ~7 minutes
 markers), and the interface's finishing steps through its HTTP API; `test_web.py` covers how the
 built interface is served; `test_library.py` covers the Scans page's listing, its view files and
 thumbnails, the fit colouring, and that nothing writes in a read-only library folder;
-`test_publish.py` covers the copies made to publish (LAZ round trip, the small copy's size and
-spread) and their HTTP API. `bun run test` in `web/` runs the viewer's unit tests, and
+`test_publish.py` covers the copies made to publish (LAZ round trip, the small copy's thinning
+by spacing and its 2 million cap) and their HTTP API. `bun run test` in `web/` runs the viewer's unit tests, and
 `scripts/map_merge_firebase.sh test` the security rules (on the emulators).

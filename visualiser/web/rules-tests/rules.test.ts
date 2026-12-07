@@ -67,7 +67,7 @@ function scan(over: Record<string, unknown> = {}): Record<string, unknown> {
 		updatedAt: new Date(),
 		points: 4_123_456,
 		smallPoints: 150_000,
-		percent: 3,
+		spacing: 5,
 		levelled: true,
 		walls: { triangles: 1000 },
 		trims: 2,
@@ -137,6 +137,17 @@ describe.skipIf(!haveEmulators)('rules', () => {
 			await assertSucceeds(db(owner).doc('scans/pub').update({ public: false, notes: 'Wet' }));
 		});
 
+		test('a scan published before spacing (with percent) still reads and changes', async () => {
+			const old = scan({ name: 'Older one', percent: 3 });
+			delete old.spacing;
+			await env.withSecurityRulesDisabled((c) => db(c).doc('scans/old').set(old));
+			await assertSucceeds(db(anon).doc('scans/old').get());
+			await assertSucceeds(
+				db(owner).doc('scans/old').update({ name: 'Renamed', public: false, updatedAt: new Date() })
+			);
+			await assertSucceeds(db(owner).doc('scans/new').set(old));
+		});
+
 		test('the owner creates a document with only the required fields', async () => {
 			await assertSucceeds(
 				db(owner).doc('scans/min').set({ name: 'x', public: true, files: {}, view: {}, format: 1 })
@@ -194,6 +205,10 @@ describe.skipIf(!haveEmulators)('rules', () => {
 			['2001 markers', scan({ markers: Array(2001).fill({ name: 'm', note: '', p: [0, 0, 0] }) })],
 			['files that is a string', scan({ files: 'raw.laz' })],
 			['points that is a float', scan({ points: 1.5 })],
+			['a spacing that is a float', scan({ spacing: 2.5 })],
+			['a spacing that is a string', scan({ spacing: '5' })],
+			['a spacing of 0', scan({ spacing: 0 })],
+			['a percent that is a string', scan({ percent: '3' })],
 			['walls that is a string', scan({ walls: 'yes' })]
 		];
 		for (const [what, data] of invalid) {

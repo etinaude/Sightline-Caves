@@ -38,12 +38,12 @@ def tunnel(n, seed=0, offset=(1000.0, 2000.0, 300.0), scans=3):
     return xyz, intensity, source
 
 
-def prepare(tmp_path, xyz, intensity, source, labels=None, walls=None, percent=3, name='cave'):
+def prepare(tmp_path, xyz, intensity, source, labels=None, walls=None, spacing=5, name='cave'):
     """publish.py prepare on a PCD of these points; (out folder, the points as read back)."""
     cloud = str(tmp_path / 'in.pcd')
     cloudio.write_pcd(cloud, xyz, intensity, source)
     out = str(tmp_path / 'out')
-    args = argparse.Namespace(cloud=cloud, out=out, walls=walls, label=labels, percent=percent,
+    args = argparse.Namespace(cloud=cloud, out=out, walls=walls, label=labels, spacing=spacing,
                               name=name)
     publish.run_prepare(args, lambda msg, progress=None: None)
     return out, cloudio.read_cloud(cloud, with_source=True)
@@ -86,45 +86,91 @@ def test_raw_laz_without_intensity_or_source(tmp_path):
     o3d = cloudio.o3d()
     o3d.io.write_point_cloud(cloud, o3d.geometry.PointCloud(o3d.utility.Vector3dVector(xyz)))
     args = argparse.Namespace(cloud=cloud, out=str(tmp_path / 'out'), walls=None, label=None,
-                              percent=3, name=None)
+                              spacing=1, name=None)
     publish.run_prepare(args, lambda msg, progress=None: None)
     las = laspy.read(str(tmp_path / 'out' / 'raw.laz'))
     assert np.all(np.asarray(las.point_source_id) == 0) and np.all(np.asarray(las.intensity) == 0)
     vlr = next(v for v in las.header.vlrs if v.user_id == 'cave-mapping')
     assert json.loads(vlr.record_data) == {'name': 'plain', 'labels': ['plain.ply']}
     small, small_xyz = read_small(str(tmp_path / 'out' / 'small.laz'))
-    assert len(small_xyz) == 2000 and np.abs(small_xyz - xyz).max() < 0.0006
+    keep = cloudio.thin(xyz, 0.01)
+    assert len(small_xyz) == len(keep) and np.abs(small_xyz - xyz[keep]).max() < 0.0006
     assert np.all(np.asarray(small.point_source_id) == 0)
     assert np.all(np.asarray(small.intensity) == 0)
 
 
-@pytest.mark.parametrize('n, percent, target', [
-    (100_000, 3, 100_000), (149_999, 1, 149_999), (1_000_000, 3, 150_000),
-    (10_000_000, 3, 300_000), (10_000_000, 10, 1_000_000), (100_000_000, 3, 2_000_000)])
-def test_small_target(n, percent, target):
-    assert publish.target_count(n, percent) == target
+def cubes(xyz, spacing):
+    """The cube of side `spacing` (m) each point is in, as cloudio.thin sees them."""
+    return [tuple(c) for c in np.floor(xyz / spacing).astype(np.int64)]
 
 
-@pytest.mark.parametrize('n, target', [(5000, 6000), (60_000, 20_000), (200_000, 150_000),
-                                       (300_000, 4000)])  # the last thins a random 80 000 first
-def test_thinning_lands_near_the_target(n, target):
-    xyz = tunnel(n, seed=n)[0]
-    keep = publish.thin_to(xyz, target)
-    if n <= target:
-        assert len(keep) == n
-    else:
-        assert abs(len(keep) - target) <= 0.1 * target
-    assert np.all(np.diff(keep) > 0) and keep[-1] < n  # each point once, in order
+def test_small_copy_keeps_one_point_per_cube():
+    """The merge's thinning: the first point in each cube of side spacing, every cube kept."""
+    xyz = tunnel(60_000, seed=4)[0]
+    spacing, keep, options = publish.small_copy(xyz, 5)
+    assert spacing == 5 and np.array_equal(keep, cloudio.thin(xyz, 0.05))
+    assert np.all(np.diff(keep) > 0) and keep[-1] < len(xyz)  # each point once, in order
+    kept = cubes(xyz[keep], 0.05)
+    assert len(set(kept)) == len(keep)  # one in each cube
+    assert set(kept) == set(cubes(xyz, 0.05))  # and none left out
+    first = {}
+    for i, c in enumerate(cubes(xyz, 0.05)):
+        first.setdefault(c, i)
+    assert sorted(first.values()) == keep.tolist()  # the first point there
+    # The same every time, and the count for each spacing offered.
+    again = publish.small_copy(xyz, 5)
+    assert again[0] == 5 and np.array_equal(again[1], keep) and again[2] == options
+    assert [o['spacing'] for o in options] == list(publish.SPACINGS)
+    assert options == [{'spacing': cm, 'points': len(cloudio.thin(xyz, cm / 100))}
+                       for cm in publish.SPACINGS]
+    assert options[publish.SPACINGS.index(5)]['points'] == len(keep)
+    assert all(a['points'] > b['points'] for a, b in zip(options, options[1:]))
 
 
-def test_small_copy_is_real_points_and_the_view_matches(tmp_path, monkeypatch):
-    monkeypatch.setattr(publish, 'SMALL_MIN', 3000)  # so 60 000 points are thinned
+def test_the_same_spacing_shows_the_same_detail_whatever_the_size():
+    """A percentage kept a share of the points, so a long passage was shown coarser than a short
+    one; a spacing keeps about as many points per metre on both."""
+    rng = np.random.default_rng(1)
+    short, long = [np.column_stack([rng.uniform(0, length, int(4000 * length)),
+                                    *rng.uniform(-1, 1, (2, int(4000 * length)))])
+                   for length in (10, 40)]
+    short[:, 2] = long[:, 2] = 0  # a floor: points on a surface, as a scan's are
+    per_metre = [len(publish.small_copy(xyz, 3)[1]) / length
+                 for xyz, length in ((short, 10), (long, 40))]
+    assert abs(per_metre[0] / per_metre[1] - 1) < 0.05, per_metre
+
+
+def test_too_many_points_take_the_next_spacing(monkeypatch):
+    """A spacing keeping more than SMALL_MAX points gives way to the next one that doesn't, and
+    the options say which are too many."""
+    xyz = tunnel(60_000, seed=5)[0]
+    counts = {cm: len(cloudio.thin(xyz, cm / 100)) for cm in publish.SPACINGS}
+    monkeypatch.setattr(publish, 'SMALL_MAX', (counts[3] + counts[5]) // 2)
+    spacing, keep, options = publish.small_copy(xyz, 2)
+    assert spacing == 5 and np.array_equal(keep, cloudio.thin(xyz, 0.05))
+    assert [o['spacing'] for o in options if o['points'] > publish.SMALL_MAX] == [2, 3]
+    # Asking for one that fits gives it.
+    assert publish.small_copy(xyz, 8)[0] == 8
+
+
+def test_past_the_last_spacing_it_takes_the_whole_centimetre_that_fits(monkeypatch):
+    xyz = tunnel(60_000, seed=6)[0]
+    last = publish.SPACINGS[-1]
+    monkeypatch.setattr(publish, 'SMALL_MAX', len(cloudio.thin(xyz, last / 100)) // 3)
+    spacing, keep, options = publish.small_copy(xyz, 3)
+    assert spacing > last and isinstance(spacing, int)
+    assert len(keep) <= publish.SMALL_MAX
+    assert np.array_equal(keep, cloudio.thin(xyz, spacing / 100))
+    assert all(o['points'] > publish.SMALL_MAX for o in options)
+
+
+def test_small_copy_is_real_points_and_the_view_matches(tmp_path):
     xyz, intensity, source = tunnel(60_000)
-    out, (xyz, intensity, source) = prepare(tmp_path, xyz, intensity, source, percent=10,
+    out, (xyz, intensity, source) = prepare(tmp_path, xyz, intensity, source, spacing=8,
                                             labels=['a', 'b', 'c'], name='Big room')
     small, small_xyz = read_small(os.path.join(out, 'small.laz'))
     n = len(small_xyz)
-    assert abs(n - 6000) <= 600
+    assert n == len(cloudio.thin(xyz, 0.08)) and n < 0.7 * 60_000
     # Real points, each once, in 1 mm steps, with their rounded intensity and their scan.
     near, d2 = cloudio.knn(xyz, small_xyz, 1)
     near = near[:, 0]
@@ -145,10 +191,9 @@ def test_small_copy_is_real_points_and_the_view_matches(tmp_path, monkeypatch):
     assert np.array_equal(np.frombuffer(data, np.uint8, n, n * 13), source[near])
 
 
-def test_small_copy_is_a_third_of_a_ply(tmp_path, monkeypatch):
+def test_small_copy_is_a_third_of_a_ply(tmp_path):
     """About 5 bytes a point, where the float PLY it replaced took 17."""
-    monkeypatch.setattr(publish, 'SMALL_MIN', 3000)
-    out = prepare(tmp_path, *tunnel(100_000), percent=10)[0]
+    out = prepare(tmp_path, *tunnel(100_000), spacing=5)[0]
     manifest = json.load(open(os.path.join(out, 'manifest.json')))
     per_point = manifest['files']['small']['size'] / manifest['smallPoints']
     assert per_point < 17 / 2, per_point
@@ -176,10 +221,15 @@ def test_walls_are_decimated_to_the_cap(tmp_path, monkeypatch):
 
 
 def test_manifest_describes_the_files(tmp_path):
-    out = prepare(tmp_path, *tunnel(5000), percent=4)[0]
+    out, (xyz, _, _) = prepare(tmp_path, *tunnel(5000), spacing=4)
     manifest = json.load(open(os.path.join(out, 'manifest.json')))
-    assert manifest['format'] == publish.FORMAT == 2 and manifest['percent'] == 4
-    assert manifest['points'] == manifest['smallPoints'] == 5000  # below the floor: all of it
+    assert manifest['format'] == publish.FORMAT == 3 and manifest['spacing'] == 4
+    small = len(cloudio.thin(xyz, 0.04))
+    assert manifest['points'] == 5000 and manifest['smallPoints'] == small < 5000
+    assert manifest['smallMax'] == publish.SMALL_MAX == 2_000_000
+    assert manifest['options'] == [{'spacing': cm, 'points': len(cloudio.thin(xyz, cm / 100))}
+                                   for cm in (2, 3, 5, 8, 10)]
+    assert 'percent' not in manifest
     assert manifest['view'] == json.load(open(os.path.join(out, 'view.json')))
     assert manifest['mesh'] is None and manifest['files']['mesh'] is None
     assert sorted(os.listdir(out)) == ['manifest.json', 'raw.laz', 'small.laz', 'thumb.png',
@@ -192,22 +242,26 @@ def test_manifest_describes_the_files(tmp_path):
         assert f['size'] == os.path.getsize(os.path.join(out, f['name']))
         assert f['contentType'] == ctype
     assert manifest['files']['raw']['points'] == 5000
-    assert manifest['files']['small']['points'] == 5000
+    assert manifest['files']['small']['points'] == small
 
 
 def test_command_line_reports_progress_as_json(tmp_path):
     cloud = str(tmp_path / 'in.pcd')
     cloudio.write_pcd(cloud, *tunnel(3000))
     script = os.path.join(os.path.dirname(HERE), 'publish.py')
-    run = subprocess.run([sys.executable, script, 'prepare', '--json', '--percent=2', cloud,
+    run = subprocess.run([sys.executable, script, 'prepare', '--json', '--spacing=1', cloud,
                           str(tmp_path / 'out')], capture_output=True, text=True, timeout=120)
     assert run.returncode == 0, run.stdout + run.stderr
     events = [json.loads(line) for line in run.stdout.splitlines()]
     assert all('log' in e or 'done' in e for e in events) and any('progress' in e for e in events)
-    assert events[-1] == {'done': {'points': 3000, 'smallPoints': 3000}}
-    bad = subprocess.run([sys.executable, script, 'prepare', '--percent=11', cloud,
-                          str(tmp_path / 'out2')], capture_output=True, text=True, timeout=60)
-    assert bad.returncode == 2 and not os.path.exists(tmp_path / 'out2')
+    small = len(cloudio.thin(cloudio.read_cloud(cloud)[0], 0.01))
+    assert events[-1] == {'done': {'points': 3000, 'smallPoints': small, 'spacing': 1}}
+    for i, bad in enumerate(('0', '101', '2.5', '-3', 'x', '\u00b3')):
+        run = subprocess.run([sys.executable, script, 'prepare', f'--spacing={bad}', cloud,
+                              str(tmp_path / f'bad{i}')], capture_output=True, text=True,
+                             timeout=60)
+        assert run.returncode == 2 and not os.path.exists(tmp_path / f'bad{i}'), bad
+        assert 'whole number of centimetres' in run.stderr
     missing = subprocess.run([sys.executable, script, 'prepare', '--json', cloud + '.no',
                               str(tmp_path / 'out3')], capture_output=True, text=True, timeout=60)
     assert missing.returncode == 1 and 'error' in json.loads(missing.stdout.splitlines()[-1])
@@ -237,10 +291,10 @@ def api(app, path, method='GET', body=None, token=True):
         return e.code, e.headers, e.read()
 
 
-def wait_published(app, scan_id, percent, timeout=120):
+def wait_published(app, scan_id, spacing, timeout=120):
     end = time.time() + timeout
     while time.time() < end:
-        state = json.loads(api(app, f'library/{scan_id}/publish?percent={percent}')[2])
+        state = json.loads(api(app, f'library/{scan_id}/publish?spacing={spacing}')[2])
         if state['state'] not in ('queued', 'running'):
             return state
         time.sleep(0.2)
@@ -259,13 +313,14 @@ def test_server_prepares_and_serves_the_copies(site, scans):
     root = scans[0]
     big = listing(site)['big_room']
     base = f'library/{big["id"]}/publish'
-    assert json.loads(api(site, f'{base}?percent=5')[2]) == {'state': 'none'}
-    status, _, body = api(site, base, 'POST', {'percent': 5})
+    assert json.loads(api(site, f'{base}?spacing=3')[2]) == {'state': 'none'}
+    status, _, body = api(site, base, 'POST', {'spacing': 3})
     assert status == 200 and json.loads(body)['state'] in ('queued', 'running', 'done')
-    state = wait_published(site, big['id'], 5)
+    state = wait_published(site, big['id'], 3)
     assert state['state'] == 'done', state
     manifest = state['manifest']
-    assert manifest['percent'] == 5 and manifest['points'] == manifest['smallPoints'] == 3000
+    assert manifest['spacing'] == 3 and manifest['points'] == 3000
+    assert 0 < manifest['smallPoints'] <= 3000
     assert manifest['view']['labels'] == ['a.pcd', 'b.pcd'] and manifest['mesh']['triangles'] == 4
     types = {'raw.laz': 'application/vnd.laszip', 'small.laz': 'application/vnd.laszip',
              'view.json': 'application/json', 'view.bin.gz': 'application/gzip',
@@ -273,7 +328,7 @@ def test_server_prepares_and_serves_the_copies(site, scans):
              'thumb.png': 'image/png', 'manifest.json': 'application/json'}
     got = {}
     for name, ctype in types.items():
-        status, headers, data = api(site, f'{base}/{name}?percent=5')
+        status, headers, data = api(site, f'{base}/{name}?spacing=3')
         assert status == 200 and headers['Content-Type'] == ctype, name
         assert headers['Cache-Control'] == 'no-store'
         got[name] = data
@@ -286,77 +341,83 @@ def test_server_prepares_and_serves_the_copies(site, scans):
     vlr = next(v for v in las.header.vlrs if v.user_id == 'cave-mapping')
     assert json.loads(vlr.record_data) == {'name': 'big_room', 'labels': ['a.pcd', 'b.pcd']}
     small = laspy.read(io.BytesIO(got['small.laz']))
-    assert small.header.point_count == 3000 and np.all(small.header.scales == 0.001)
-    assert api(site, f'{base}/small.ply?percent=5')[0] == 404  # the old format's, not made
+    assert small.header.point_count == manifest['smallPoints']
+    assert np.all(small.header.scales == 0.001)
+    assert api(site, f'{base}/small.ply?spacing=3')[0] == 404  # the old format's, not made
     # Asked again, it's ready at once; the copies are outside out_root.
-    again = json.loads(api(site, base, 'POST', {'percent': 5})[2])
+    again = json.loads(api(site, base, 'POST', {'spacing': 3})[2])
     assert again['state'] == 'done' and again['manifest'] == manifest
     assert not os.path.realpath(site.publish_cache).startswith(os.path.realpath(root))
     assert os.path.dirname(site.publish_cache) == os.path.dirname(site.library.cache)
-    # Another percentage is another set of copies, not made yet.
-    assert json.loads(api(site, f'{base}?percent=7')[2]) == {'state': 'none'}
-    assert api(site, f'{base}/raw.laz?percent=7')[0] == 404
-    assert api(site, f'{base}/cancel?percent=7', 'POST')[0] == 200
+    # Another spacing is another set of copies, not made yet.
+    assert json.loads(api(site, f'{base}?spacing=8')[2]) == {'state': 'none'}
+    assert api(site, f'{base}/raw.laz?spacing=8')[0] == 404
+    assert api(site, f'{base}/cancel?spacing=8', 'POST')[0] == 200
 
 
 def test_server_publish_without_walls(site):
     merge = listing(site)['merged_20261201_100000']
     base = f'library/{merge["id"]}/publish'
     assert json.loads(api(site, base, 'POST', {})[2])['state'] in ('queued', 'running')
-    state = wait_published(site, merge['id'], 3)  # the default
+    state = wait_published(site, merge['id'], publish.SPACING)  # the default
     assert state['state'] == 'done' and state['manifest']['mesh'] is None
+    assert state['manifest']['spacing'] == publish.SPACING == 5
     assert state['manifest']['files']['mesh'] is None
     status, _, body = api(site, f'{base}/mesh.json')
     assert status == 404 and json.loads(body)['error'] == 'No walls to publish'
-    assert api(site, f'{base}/view.bin.gz?percent=3')[0] == 200
+    assert api(site, f'{base}/view.bin.gz?spacing=5')[0] == 200
 
 
 def test_old_copies_are_made_again(site):
-    """Copies made by an older publish.py (small.ply, manifest format 1) aren't served as current:
-    the next publish makes them again."""
+    """Copies made by an older publish.py (small.ply, manifest format 1; a percentage, format 2)
+    aren't served as current: the next publish makes them again."""
     merge = listing(site)['merged_20261201_100000']
     scan = site.library.get(merge['id'])
-    old = os.path.join(site.publish_cache, f'{scan.key}-p3')  # the folder name before format 2
+    older = [os.path.join(site.publish_cache, f'{scan.key}-p3'),  # the names before format 2
+             os.path.join(site.publish_cache, f'{scan.key}-f2-p3')]  # and before format 3
     current = site._publish_folder(scan, 3)
-    assert old != current and f'-f{publish.FORMAT}-' in current
-    for folder in (old, current):  # current: as if publish.py's format moved on alone
+    assert current.endswith(f'-f{publish.FORMAT}-s3') and current not in older
+    for folder in older + [current]:  # current: as if publish.py's format moved on alone
         os.makedirs(folder)
         with open(os.path.join(folder, 'manifest.json'), 'w') as f:
             json.dump({'format': 1, 'files': {'small': {'name': 'small.ply'}}}, f)
         with open(os.path.join(folder, 'small.ply'), 'wb') as f:
             f.write(b'ply\n')
     base = f'library/{merge["id"]}/publish'
-    assert json.loads(api(site, f'{base}?percent=3')[2]) == {'state': 'none'}
-    assert api(site, f'{base}/small.ply?percent=3')[0] == 404
-    assert api(site, f'{base}/manifest.json?percent=3')[0] == 404
-    assert json.loads(api(site, base, 'POST', {'percent': 3})[2])['state'] in ('queued',
+    assert json.loads(api(site, f'{base}?spacing=3')[2]) == {'state': 'none'}
+    assert api(site, f'{base}/small.ply?spacing=3')[0] == 404
+    assert api(site, f'{base}/manifest.json?spacing=3')[0] == 404
+    assert json.loads(api(site, base, 'POST', {'spacing': 3})[2])['state'] in ('queued',
                                                                               'running')
     state = wait_published(site, merge['id'], 3)
     assert state['state'] == 'done' and state['manifest']['format'] == publish.FORMAT
     assert state['manifest']['files']['small']['name'] == 'small.laz'
     assert sorted(os.listdir(current)) == ['manifest.json', 'raw.laz', 'small.laz', 'thumb.png',
                                            'view.bin.gz', 'view.json']
-    assert api(site, f'{base}/small.laz?percent=3')[0] == 200
-    assert os.path.isfile(os.path.join(old, 'small.ply'))  # left for the cache's pruning
+    assert api(site, f'{base}/small.laz?spacing=3')[0] == 200
+    for folder in older:  # left for the cache's pruning
+        assert os.path.isfile(os.path.join(folder, 'small.ply'))
 
 
 def test_server_refuses_bad_requests(site):
     big = listing(site)['big_room']
     base = f'library/{big["id"]}/publish'
-    for percent in (0, 11, '3', 2.5, True, None, [3]):
-        status, _, body = api(site, base, 'POST', {'percent': percent})
-        assert status == 400, percent
-        assert json.loads(body)['error'] == 'Percent must be a whole number from 1 to 10'
-    for query in ('percent=abc', 'percent=0', 'percent=-1', 'percent=3.0'):
+    for spacing in (0, 101, '3', 2.5, True, None, [3]):
+        status, _, body = api(site, base, 'POST', {'spacing': spacing})
+        assert status == 400, spacing
+        assert json.loads(body)['error'] == ('Spacing must be a whole number of centimetres from '
+                                             '1 to 100')
+    for query in ('spacing=abc', 'spacing=0', 'spacing=-1', 'spacing=3.0', 'spacing=101',
+                  'spacing=%C2%B3'):
         assert api(site, f'{base}?{query}')[0] == 400, query
     for name in ('secret.txt', '..%2Fview.json', 'mesh.bin', 'view.bin'):
-        status, _, body = api(site, f'{base}/{name}?percent=3')
+        status, _, body = api(site, f'{base}/{name}?spacing=3')
         assert status == 404 and json.loads(body)['error'], name
-    assert api(site, f'{base}/raw.laz?percent=3')[0] == 404  # not made
+    assert api(site, f'{base}/raw.laz?spacing=3')[0] == 404  # not made
     assert api(site, base, token=False)[0] == 403
     assert api(site, base, 'PUT')[0] == 404
     fake = library.make_id('../elsewhere')
-    assert api(site, f'library/{fake}/publish', 'POST', {'percent': 3})[0] == 404
+    assert api(site, f'library/{fake}/publish', 'POST', {'spacing': 3})[0] == 404
 
 
 def test_serve_opens_localhost(monkeypatch, tmp_path, capsys):

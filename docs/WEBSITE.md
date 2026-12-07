@@ -183,6 +183,32 @@ to unpack it. PLY and PCD are bigger and have to be parsed. The small copy is al
 download, as LAZ cut down to 1 mm steps: a third of the size of PLY, and it opens in
 CloudCompare, QGIS and PDAL (scans published before this are PLY, and still offered as that).
 
+**How thin the small copy is**: it's thinned as the merge thins its output (*Output point
+spacing*): one real point, with its intensity, scan and fit, per cube of the spacing chosen on
+the Publish page. A spacing shows the same detail on every scan, small or large; a share of the
+points, as before, showed a long scan coarser than a short one. Measured on a synthetic 100 m
+passage merged at 2 cm (3.6 M points) and on the real map:
+
+| Spacing | 100 m passage | Its `view.bin.gz` | Its small LAZ | Real map (94,692) |
+|---|---|---|---|---|
+| 2 cm | 3.6 M points | 47 MB | 23 MB | 33,967 points |
+| 3 cm | 1.9 M | 25 MB | 12 MB | 22,756 |
+| **5 cm** | **737 k** | **9.8 MB** | **4.8 MB** | **13,131** |
+| 8 cm | 285 k | 3.8 MB | 1.8 MB | 7,144 |
+| 10 cm | 179 k | 2.4 MB | 1.2 MB | 5,059 |
+
+5 cm is the default. Looked at in the viewer, the passage's walls keep their texture (ridges a
+few centimetres deep) at 5 cm and lose it by 8 cm; 3 cm is sharper, but two and a half times the
+download. The viewer draws a copy's points 1.6 times its spacing across, so a coarser copy looks
+blobbier, not emptier: the real map looks as solid at 5 cm as at 2 cm. Under 10,000 points the
+Publish page says the scan may look coarse online.
+
+The viewer handles about 2 million points well (about 30 MB in the browser), so the small copy
+keeps at most that: at 5 cm that's about 270 m of passage, at 10 cm about 1.1 km. Spacings that
+would keep more aren't offered, and past 10 cm the whole centimetre that fits is used. The scan's
+document keeps the spacing used, `spacing`, in whole centimetres (scans published before it have
+`percent`, the share of the points kept, instead).
+
 **The pictures** in the list are WebP, at most 640 × 400: several times smaller than PNG, which
 matters with a page of them.
 
