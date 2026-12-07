@@ -108,7 +108,8 @@ Wiring, network setup and troubleshooting: [docs/LIVOX_MID360S.md](docs/LIVOX_MI
 - **New scan**: drop the `map.pcd` of several sessions and press _Merge_. They are aligned by
   shape, and files that aren't the same place, or don't overlap enough, are refused.
 - **View**: orbit or fly through, with plan and elevation views, measuring, height cuts,
-  cross-sections, and colouring by height, intensity, scan or where the scans disagree.
+  cross-sections, and colouring by height, intensity, scan or where the scans disagree. _Play
+  the scan_ unveils the map in the order it was recorded.
 - **Info**: the scan's name, cave and notes, the cave's entrance on a map, a photo of it, a
   description, tags such as through trip, wet, tight squeezes or good starter cave, and files to
   download (a survey, a trip report). Editable signed in, read-only otherwise and online. Online,

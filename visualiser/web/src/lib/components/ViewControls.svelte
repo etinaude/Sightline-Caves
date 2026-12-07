@@ -1,7 +1,7 @@
 <script lang="ts">
 	// How the map is drawn: 3D, plan or elevation; points or walls; colours and their legend
-	// (the height bar is height's); depth shading, point info, and flying through. The website
-	// colours by height or intensity only (MODES).
+	// (the height bar is height's); depth shading, point info, flying through, and playing the
+	// scan as it was recorded. The website colours by height or intensity only (MODES).
 	import Segmented from '#lib/components/Segmented.svelte';
 	import { tip } from '#lib/keys.ts';
 	import type { ViewHeaderT } from '#lib/types/types.ts';
@@ -17,6 +17,16 @@
 	});
 	let fit = $derived(header.fit ?? null);
 	const cm = (v: number | null) => (v === null ? '—' : `${v.toFixed(1)} cm`);
+	// Playing the scan: from the start, on from where it was stopped, or again.
+	let playLabel = $derived(
+		view.playing
+			? 'Pause'
+			: view.reveal === null
+				? 'Play the scan'
+				: view.reveal >= 1
+					? 'Play again'
+					: 'Play on'
+	);
 	let colours = $derived(
 		[
 			{ value: 'height' as const, label: 'Height' },
@@ -160,7 +170,29 @@
 		<button onclick={() => view.startFlying()} title={tip('fly')}>
 			{view.flying ? 'Flying (Esc stops)' : 'Fly through'}
 		</button>
+		<button
+			aria-pressed={view.playing}
+			onclick={() => (view.playing ? view.pause() : view.play())}
+			title="The map as it was made: its points appear in the order they were recorded, the newest brighter"
+		>
+			{playLabel}
+		</button>
 	</div>
+	{#if view.reveal !== null}
+		<div class="replay">
+			<input
+				type="range"
+				min="0"
+				max="1"
+				step="0.001"
+				value={view.reveal}
+				aria-label="How much of the scan is shown, in the order it was recorded"
+				oninput={(e) => view.scrub(e.currentTarget.valueAsNumber)}
+			/>
+			<span class="hint">{Math.round(view.reveal * 100)}%</span>
+			<button onclick={() => view.showAll()}>Show all</button>
+		</div>
+	{/if}
 	<p class="hint stats">{stats}</p>
 </section>
 
@@ -178,6 +210,24 @@
 
 	.stats {
 		margin-top: 10px;
+	}
+
+	.replay {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin-top: 8px;
+
+		input {
+			flex: 1;
+			min-width: 0;
+		}
+
+		.hint {
+			width: 3em;
+			text-align: right;
+			font-variant-numeric: tabular-nums;
+		}
 	}
 
 	.ramp {

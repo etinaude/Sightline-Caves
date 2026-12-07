@@ -62,6 +62,7 @@ const PICK = 15; // device pixels around the cursor searched for a point
 const LOOK = Math.tan(Math.PI / 6); // orthographic points drawn as big as perspective ones
 const GO_NEAR = 6; // metres from a marker or spot the camera comes to
 const START = new THREE.Vector3(0.55, 0.6, 0.6).normalize(); // the reset view's direction
+const FRESH = 0.03; // playing the scan: the share of its points shown brighter, as just recorded
 
 export class Viewer {
 	heights: [number, number] = [0, 1]; // what the colour ramp spans, above the start
@@ -333,6 +334,7 @@ export class Viewer {
 		this.points = new THREE.Points(geometry, pointsMaterial(this.u, this.planes));
 		this.map.add(this.points);
 		this.data = { pos, intensity, source };
+		this.u.uFresh.value = 0; // every point, as a new map is shown
 
 		const ext = header.max.map((v, i) => v - header.min[i]);
 		this.radius = Math.max(0.5, Math.hypot(...ext) / 2);
@@ -447,6 +449,19 @@ export class Viewer {
 		if (this.points) this.points.visible = what !== 'walls';
 		if (this.mesh) this.mesh.visible = what !== 'points';
 		if (this.removed) this.removed.visible = this.showRemoved;
+		this.dirty = true;
+	}
+
+	// Playing the scan as it was made: only the first `share` of the points, which are in the
+	// order they were recorded (SLAM saves them so, and every step since keeps it), the newest of
+	// them brighter; null shows them all.
+	setReveal(share: number | null) {
+		if (!this.points) return;
+		const n = this.points.geometry.getAttribute('position').count;
+		const count = share === null ? n : Math.round(Math.min(1, Math.max(0, share)) * n);
+		this.points.geometry.setDrawRange(0, share === null ? Infinity : count);
+		this.u.uReveal.value = count;
+		this.u.uFresh.value = share === null || count >= n ? 0 : Math.max(1, n * FRESH);
 		this.dirty = true;
 	}
 

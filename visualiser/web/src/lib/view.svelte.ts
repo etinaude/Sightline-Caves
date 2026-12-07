@@ -28,6 +28,7 @@ export const MODES: ColourModeT[] = EDITOR
 	? ['height', 'scan', 'intensity', 'fit']
 	: ['height', 'intensity'];
 const PROJECTIONS: ProjectionT[] = ['3d', 'plan', 'elevation'];
+const PLAY_SECONDS = 15; // playing a scan, start to end
 
 class View {
 	viewer: Viewer | null = null;
@@ -51,6 +52,8 @@ class View {
 	fitMax = $state(0.05); // metres at the top of the fit colours
 	frameNo = $state(0); // frames drawn: the overlay and scale bar follow it
 	scale = $state<number | null>(null); // metres per CSS px, in plan and elevation only
+	reveal = $state<number | null>(null); // playing the scan: the share shown (null: all of it)
+	playing = $state(false);
 
 	onClick: ((hit: PickT | null) => void) | null = null; // the active tool's (tools.svelte.ts)
 	#hoverFor = { readout: false, tool: false };
@@ -58,6 +61,7 @@ class View {
 	#lastLabels = '';
 	#leftInset = 0;
 	#hashTimer: ReturnType<typeof setTimeout> | undefined;
+	#playFrame = 0;
 
 	attach(canvas: HTMLCanvasElement, onError: (title: string, text: string) => void) {
 		try {
@@ -81,6 +85,8 @@ class View {
 	}
 
 	detach() {
+		this.pause();
+		this.reveal = null;
 		this.viewer?.dispose();
 		this.viewer = null;
 		this.header = this.frame = this.hover = null;
@@ -101,6 +107,8 @@ class View {
 	show(header: ViewHeaderT, buf: ArrayBuffer, keepView: boolean) {
 		const viewer = this.viewer;
 		if (!viewer) return;
+		this.pause(); // other points: shown whole
+		this.reveal = null;
 		keepView = keepView && this.header !== null;
 		if (!keepView) this.pointSize = defaultSlider(header.spacing);
 		const many = header.labels.length > 1;
@@ -184,6 +192,51 @@ class View {
 	setLeftInset(px: number) {
 		this.#leftInset = px;
 		this.viewer?.setLeftInset(px);
+	}
+
+	// ------------------------------------------------------------ playing the scan
+
+	// The map unveiled as it was recorded: its points appear in the order they were saved (as SLAM
+	// recorded them, scan after scan; a merge's one session after another), over PLAY_SECONDS.
+	// `reveal` is the share shown, or null for all of it.
+	play() {
+		if (!this.viewer || !this.header) return;
+		if (this.hasMesh && this.showing === 'walls') this.setShow('points'); // it's the points
+		let share = this.reveal === null || this.reveal >= 1 ? 0 : this.reveal;
+		let last = performance.now();
+		this.playing = true;
+		const step = (now: number) => {
+			if (!this.playing) return;
+			share = Math.min(1, share + (now - last) / 1000 / PLAY_SECONDS);
+			last = now;
+			this.#reveal(share);
+			if (share < 1) this.#playFrame = requestAnimationFrame(step);
+			else this.playing = false;
+		};
+		this.#reveal(share);
+		this.#playFrame = requestAnimationFrame(step);
+	}
+
+	pause() {
+		this.playing = false;
+		cancelAnimationFrame(this.#playFrame);
+	}
+
+	// Dragged to a moment of it: stays there until played or shown whole.
+	scrub(share: number) {
+		this.pause();
+		if (this.hasMesh && this.showing === 'walls') this.setShow('points');
+		this.#reveal(share);
+	}
+
+	showAll() {
+		this.pause();
+		this.#reveal(null);
+	}
+
+	#reveal(share: number | null) {
+		this.reveal = share;
+		this.viewer?.setReveal(share);
 	}
 
 	// ------------------------------------------------------------ the camera

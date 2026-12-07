@@ -52,6 +52,14 @@ because a FAST-LIO map repeats every surface many times. Use 0 to keep every poi
   to orbit around it.
 - **Fly through** (F): mouse to look, W A S D to move, E / Q to go up and down, Shift to go
   faster, scroll to change speed, Esc to stop.
+- **Play the scan:** the map unveils as it was recorded, over 15 seconds, the newest points
+  brighter; the slider under it goes to any moment, and *Show all* ends it. There are no
+  timestamps in the files, but the points are in the order they were recorded: FAST-LIO saves
+  the map scan after scan, a merge puts its sessions one after another (in the list's order),
+  and every step since (thinning, trimming, saving, the viewer's and the website's copies) keeps
+  that order. So a walk along a passage fills in along it, while a room scanned from its middle
+  appears almost at once and then fills in. Points from other software may be in any order. On
+  the website too.
 - **3D, Plan (P) and Elevation (E):** plan looks straight down and elevation from the side, both
   without perspective and with a scale bar. The axes in the corner turn the view to look along
   an axis when clicked.

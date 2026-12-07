@@ -69,11 +69,18 @@ attribute float source;
 attribute float fit;
 uniform vec4 uFixed;       // a fixed colour when alpha > 0: the trimmed points
 uniform float uSizeMul;
+uniform float uReveal;     // playing the scan: how many points are drawn (the draw range's)
+uniform float uFresh;      // and how many of the newest of those show brighter (0: none)
 varying vec3 vColour;
 ${COLOUR}
 ${POINT_SIZE}
 void main() {
   vColour = uFixed.a > 0.0 ? uFixed.rgb : colourOf(position, intensity, source, fit);
+  if (uFresh > 0.0 && uFixed.a == 0.0) {
+    // Points are in the order they were recorded, so the last drawn are the newest.
+    float age = clamp((uReveal - float(gl_VertexID)) / uFresh, 0.0, 1.0);
+    vColour = mix(vec3(0.80, 1.00, 0.96), vColour, age * age);
+  }
   vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mvPosition;
   gl_PointSize = pointSize(mvPosition) * uSizeMul;
@@ -154,7 +161,9 @@ export function sharedUniforms() {
 		uPaletteSize: { value: PALETTE.length },
 		uSize: { value: 0.03 },
 		uScale: { value: 500 },
-		uOrtho: { value: 0 }
+		uOrtho: { value: 0 },
+		uReveal: { value: 0 },
+		uFresh: { value: 0 }
 	};
 }
 
