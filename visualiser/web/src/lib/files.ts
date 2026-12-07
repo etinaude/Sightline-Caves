@@ -69,10 +69,12 @@ export function defaultName() {
 	);
 }
 
-// The name a download is saved under: the scan's name, ASCII for old browsers, exact for others.
-export function disposition(name: string, file: string) {
-	const ext = file.slice(file.indexOf('.'));
-	const full = `${name}${ext}`;
+// The name a download is saved under: the scan's name, with the file's extension.
+export const disposition = (name: string, file: string) =>
+	saveAs(`${name}${file.slice(file.indexOf('.'))}`);
+
+// A download saved under this name: ASCII for old browsers, exact for others.
+export function saveAs(full: string) {
 	const ascii = full.replace(/[^A-Za-z0-9 ._()-]/g, '_');
 	return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(full)}`;
 }

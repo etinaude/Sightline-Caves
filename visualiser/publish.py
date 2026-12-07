@@ -1,16 +1,19 @@
 """Publishing a saved scan: the two copies the online library keeps of it, made into one folder.
 
-Run as `publish.py prepare CLOUD OUT [--walls WALLS.ply] [--label L]... [--spacing CM] [--name N]`.
-It writes into OUT (only there):
+Run as `publish.py prepare CLOUD OUT [--walls WALLS.ply] [--label L]... [--spacing CM] [--name N]
+[--raw-from RAW.laz]`. It writes into OUT (only there):
 - raw.laz: every point. LAS 1.4, point format 6, 0.1 mm steps from an offset near the cloud's
   minimum. The intensity is rounded into the standard field, with an exact float copy in the
   extra-bytes field intensity_f; point_source_id is the scan each point came from (0 if the cloud
-  doesn't say). A VLR (user_id cave-mapping, record 1) holds JSON {name, labels}.
+  doesn't say). A VLR (user_id cave-mapping, record 1) holds JSON {name, labels}. With --raw-from,
+  that file (the same scan's raw.laz, made for another spacing) is linked or copied instead, as
+  every point is the same whatever the spacing: trying spacings is then quick.
 - small.laz: the small copy, to download. Thinned as the merge thins (its output point spacing):
-  one real point kept per cube of side CM centimetres (5 by default), so every scan shows the same
-  detail. If that would keep more than 2 000 000 points, the next coarser of SPACINGS that doesn't
-  is used (past the last, the whole centimetre that fits). LAZ as raw.laz, but in 1 mm steps and
-  with only the rounded intensity (no intensity_f): about 5 bytes a point.
+  one real point kept per cube of side CM centimetres (5 by default; 0.5 to 100, to the
+  millimetre), so every scan shows the same detail. If that would keep more than 2 000 000 points,
+  the next coarser of SPACINGS that doesn't is used (past the last, the whole centimetre that
+  fits). LAZ as raw.laz, but in 1 mm steps and with only the rounded intensity (no intensity_f):
+  about 5 bytes a point.
 - view.json and view.bin.gz: what the website's viewer shows: viewdata's format, made from the
   small copy (all of it, with the fit colours for a merge), gzipped. total is the raw count, shown
   the small one.
@@ -18,8 +21,8 @@ It writes into OUT (only there):
   format, gzipped.
 - thumb.png: the picture from above.
 - manifest.json: the format (FORMAT), the spacing used, counts, how many points each of SPACINGS
-  would keep (options) and the most allowed (smallMax), view.json, mesh.json and each file's name,
-  size and content type.
+  and the spacing asked for would keep (options, for the page to estimate others from) and the
+  most allowed (smallMax), view.json, mesh.json and each file's name, size and content type.
 """
 
 import argparse
@@ -27,6 +30,8 @@ import gzip
 import json
 import math
 import os
+import re
+import shutil
 import signal
 import sys
 
@@ -35,8 +40,9 @@ import numpy as np
 import cloudio
 import viewdata
 
-SPACINGS = (2, 3, 5, 8, 10)  # the small copy's point spacings offered (cm)
+SPACINGS = (2, 3, 5, 8, 10)  # the small copy's point spacings counted for the page (cm)
 SPACING = 5             # the default (cm)
+SPACING_RANGE = (0.5, 100)  # cm, to the millimetre
 SMALL_MAX = 2_000_000   # points in the small copy at most: about 30 MB in the browser
 MESH_MAX = 400_000      # triangles in the published walls
 CHUNK = 2_000_000       # points written to a LAZ file at a time
@@ -57,13 +63,32 @@ def _quiet(msg, progress=None):
     pass
 
 
+def parse_spacing(value):
+    """A point spacing in centimetres, from the page (a number) or the command line (text): 0.5
+    to 100, to the millimetre. A whole number comes back as an int (5, not 5.0), so it names the
+    same copies however it was written. None if it isn't one."""
+    if isinstance(value, str):
+        if not re.fullmatch(r'[0-9]{1,3}(\.[0-9]{1,6})?', value):
+            return None
+        value = float(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    mm = round(value * 10)
+    low, high = SPACING_RANGE
+    if abs(value * 10 - mm) > 1e-6 or not low * 10 <= mm <= high * 10:
+        return None
+    return mm // 10 if mm % 10 == 0 else mm / 10
+
+
 def small_copy(xyz, spacing, log=_quiet):
     """The small copy, thinned as the merge thins: (spacing used in cm, indices kept, options).
     One real point (the first) is kept per cube of side `spacing` cm, so it's the same for the
     same points every time. If that keeps more than SMALL_MAX points, the next coarser of
     SPACINGS that doesn't is used, and past the last, the whole centimetre that fits. options
-    says how many points each of SPACINGS keeps, so the page can tell which are too many."""
+    says how many points each of SPACINGS and the spacing asked for keep, so the page can tell
+    which are too many and estimate the rest."""
     counts = {}
+    asked = spacing
 
     def thin(cm, what='Thinning'):
         keep = cloudio.thin(xyz, cm / 100)
@@ -80,7 +105,7 @@ def small_copy(xyz, spacing, log=_quiet):
         keep = thin(spacing)
     options = [{'spacing': cm,
                 'points': int(counts[cm] if cm in counts else len(thin(cm, 'Counting')))}
-               for cm in SPACINGS]
+               for cm in sorted({*SPACINGS, asked})]
     return spacing, keep, options
 
 
@@ -125,6 +150,23 @@ def write_laz(path, xyz, intensity, source, name, labels, scale=SCALE, exact_int
         raise PublishError(f"Couldn't write {what}: {e}") from e
 
 
+def reuse(src, dest):
+    """src (a raw.laz made for another spacing) as dest: linked, or copied where it can't be.
+    False if neither worked (it may have just been pruned): then it's written again."""
+    try:
+        try:
+            os.link(src, dest)
+        except OSError:
+            shutil.copyfile(src, dest)
+        return True
+    except OSError:
+        try:
+            os.remove(dest)
+        except OSError:
+            pass
+        return False
+
+
 def write_gz(path, data):
     with open(path, 'wb') as f:
         f.write(gzip.compress(data, compresslevel=6, mtime=0))
@@ -155,8 +197,12 @@ def run_prepare(args, log):
     name = args.name or os.path.splitext(os.path.basename(args.cloud))[0]
     os.makedirs(out, exist_ok=True)
 
-    write_laz(os.path.join(out, 'raw.laz'), xyz, intensity, source, name, labels,
-              log=lambda m, p=None: log(m, 0.2 + 0.35 * (p or 0)))
+    raw = os.path.join(out, 'raw.laz')
+    if getattr(args, 'raw_from', None) and reuse(args.raw_from, raw):
+        log('Every point: as made for another spacing', 0.55)
+    else:
+        write_laz(raw, xyz, intensity, source, name, labels,
+                  log=lambda m, p=None: log(m, 0.2 + 0.35 * (p or 0)))
 
     log(f'Thinning to one point per {args.spacing} cm', 0.55)
     spacing, keep, options = small_copy(xyz, args.spacing, log=lambda m, p=None: log(m, 0.6))
@@ -211,10 +257,11 @@ def run_prepare(args, log):
 
 
 def spacing_cm(text):
-    """--spacing: a whole number of centimetres from 1 to 100."""
-    if not (text.isascii() and text.isdigit()) or not 1 <= int(text) <= 100:
-        raise argparse.ArgumentTypeError('a whole number of centimetres from 1 to 100')
-    return int(text)
+    """--spacing: centimetres from 0.5 to 100, to the millimetre."""
+    value = parse_spacing(text)
+    if value is None:
+        raise argparse.ArgumentTypeError('centimetres from 0.5 to 100, to the millimetre')
+    return value
 
 
 def main(argv=None):
@@ -226,7 +273,9 @@ def main(argv=None):
     b.add_argument('--walls', help='its walls mesh (PLY)')
     b.add_argument('--label', action='append', help='source scan names, in order')
     b.add_argument('--spacing', type=spacing_cm, default=SPACING, metavar='CM',
-                   help=f"the small copy's point spacing, whole cm 1-100 (default {SPACING})")
+                   help=f"the small copy's point spacing, cm 0.5-100 to the mm (default {SPACING})")
+    b.add_argument('--raw-from', metavar='RAW.laz',
+                   help='raw.laz made for another spacing of the same cloud, to reuse')
     b.add_argument('--name', help="the scan's name, kept in raw.laz and small.laz")
     b.add_argument('--json', action='store_true', help='progress as JSON lines')
     args = p.parse_args(argv)

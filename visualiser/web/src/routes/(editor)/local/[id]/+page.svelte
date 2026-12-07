@@ -1,11 +1,11 @@
 <script lang="ts">
 	// One scan on this computer in the 3D viewer: every way of looking at it (colours, cuts,
 	// measuring, plans). The first time, its view files are made on the server (kept in a cache
-	// outside the library folder). Signed in as the owner, the panel has four tabs: View; Info
-	// (about the cave: its entrance, a photo, tags; kept in the scan's folder); Edit (trim, walls,
-	// levelling and markers, saved as a new scan beside it: the scan itself is never changed); and
-	// Publish, the Publish page, to put it in the online library. Signed out, View, and Info when
-	// it has some.
+	// outside the library folder). Signed in as the owner, the panel has four tabs: View; Info (its
+	// name, cave and notes, and about the cave: its entrance, a photo, tags, files; kept in the
+	// scan's folder); Edit (trim, walls, levelling and markers, saved as a new scan beside it: the
+	// scan itself is never changed); and Publish, the Publish page, to put it in the online
+	// library. Signed out, View, and Info (read-only) when it has some.
 	import { page } from '$app/state';
 	import { onDestroy, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -24,7 +24,7 @@
 	import Viewport from '#lib/components/Viewport.svelte';
 	import { fmtSize } from '#lib/files.ts';
 	import { configured } from '#lib/firebase.ts';
-	import { hasInfo } from '#lib/info.ts';
+	import { hasLocalInfo } from '#lib/info.ts';
 	import { KIND_LABEL, when } from '#lib/library.svelte.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import { NO_PUBLISHING, openedTab, tabFromUrl, type TabIdT, type TabT } from '#lib/tabs.ts';
@@ -80,7 +80,7 @@
 						title: configured ? undefined : NO_PUBLISHING
 					}
 				]
-			: detail && hasInfo(detail.info, Boolean(detail.info_photo))
+			: detail && hasLocalInfo(detail)
 				? [
 						{ id: 'view', label: 'View' },
 						{ id: 'info', label: 'Info' }
@@ -234,7 +234,6 @@
 			<p class="hint">
 				{[KIND_LABEL[detail.kind], detail.cave, when(detail)].filter(Boolean).join(' · ')}
 			</p>
-			{#if detail.notes}<p class="notes">{detail.notes}</p>{/if}
 			{#if detail.problem}<p class="problem">{detail.problem}</p>{/if}
 		{/if}
 	</section>
@@ -267,7 +266,7 @@
 				{detail}
 				editable={account.editing}
 				published={configured ? published : undefined}
-				onchange={(s) => detail && (detail = { ...detail, ...s, tags: s.info?.tags ?? [] })}
+				onchange={(s) => detail && (detail = { ...detail, ...s })}
 			/>
 		{/if}
 	{:else if detail}
@@ -350,11 +349,6 @@
 			text-overflow: ellipsis;
 			white-space: nowrap;
 		}
-	}
-
-	.notes {
-		margin: 8px 0 0;
-		white-space: pre-wrap;
 	}
 
 	.problem {

@@ -230,6 +230,36 @@ describe('zipPlan', () => {
 		expect(names).toContain('entrance.jpg');
 	});
 
+	test('the files added to its Info, in files/, before the walls and points', () => {
+		const p = zipPlan(
+			scan({
+				attachments: [
+					file('Survey.pdf', 3),
+					file('../up/and out.txt', 4), // a folder in the name: made safe
+					file('survey.PDF', 5), // the same name to some systems: once
+					{ name: 'no link', size: 1 }, // not a file: left out
+					'junk'
+				]
+			}),
+			null
+		);
+		const names = p.entries.map((e) => e.name.split('/').slice(1).join('/'));
+		expect(names.filter((n) => n.startsWith('files/'))).toEqual([
+			'files/Survey.pdf',
+			'files/_up_and out.txt'
+		]);
+		expect(names.indexOf('files/Survey.pdf')).toBeLessThan(names.indexOf('Cave 1 walls.ply'));
+		expect(p.entries.find((e) => e.name.endsWith('files/Survey.pdf'))).toMatchObject({
+			what: 'the files',
+			size: 3,
+			url: 'https://files.test/Survey.pdf'
+		});
+		expect(contents(p)).toContain('the files added to its Info');
+		expect(zipPlan(scan({ attachments: 'junk' }), null).entries.length).toBe(
+			zipPlan(scan(), null).entries.length
+		);
+	});
+
 	test('old scans: a PLY small copy, and a full copy the owner replaced', () => {
 		const p = zipPlan(
 			scan({
@@ -374,6 +404,23 @@ describe('README', () => {
 		const r = readme(s, names({ info: 'info.json' }), null, now);
 		expect(r).toContain('rounded to about 1 km');
 		for (const line of r.split('\n')) expect(line.length).toBeLessThanOrEqual(80);
+	});
+
+	test('the files added to its Info, by name', () => {
+		const s = scan({ attachments: [file('Survey.pdf', 3), file('Notes.txt', 4)] });
+		const r = readme(s, names({ attachments: 'files/' }), null, now);
+		expect(r).toContain('files/               2 files added to its Info, as they were:');
+		expect(r).toContain('Survey.pdf');
+		expect(r).toContain('Notes.txt');
+		for (const line of r.split('\n')) expect(line.length).toBeLessThanOrEqual(80);
+		const one = readme(
+			scan({ attachments: [file('a.pdf', 1)] }),
+			names({ attachments: 'files/' }),
+			null,
+			now
+		);
+		expect(one).toContain('A file added to its Info');
+		expect(readme(s, names(), null, now)).not.toContain('files/');
 	});
 
 	test('the Info and the entrance', () => {

@@ -109,13 +109,15 @@ Wiring, network setup and troubleshooting: [docs/LIVOX_MID360S.md](docs/LIVOX_MI
   shape, and files that aren't the same place, or don't overlap enough, are refused.
 - **View**: orbit or fly through, with plan and elevation views, measuring, height cuts,
   cross-sections, and colouring by height, intensity, scan or where the scans disagree.
-- **Info**: the cave's entrance on a map, a photo of it, a description, and tags such as wet,
-  tight squeezes, private land or good starter cave. Online, the entrance shows to about 1 km
-  unless you choose otherwise.
+- **Info**: the scan's name, cave and notes, the cave's entrance on a map, a photo of it, a
+  description, tags such as through trip, wet, tight squeezes or good starter cave, and files to
+  download (a survey, a trip report). Editable signed in, read-only otherwise and online. Online,
+  the entrance shows to about 1 km unless you choose otherwise.
 - **Edit**: trim stray points, build walls (a surface mesh), level, add markers, and save to
   `~/cave_maps/<name>/`.
-- **Publish**: upload a scan to the online library, thinned to the point spacing you choose,
-  then rename, hide, replace or delete it later.
+- **Publish**: upload a scan to the online library, thinned to the point spacing you choose (a
+  slider, or typed to the millimetre), then hide, replace or delete it later, and send changes
+  to its Info with _Update online info_.
 
 Signed in as the owner (avatar, top right), each scan's panel has View, Info, Edit and Publish
 tabs.

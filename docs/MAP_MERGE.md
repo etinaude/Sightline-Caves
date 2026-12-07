@@ -100,7 +100,8 @@ beside the heading, takes back the latest step, and nothing is written until you
 
 **The tabs:** signed in, the panel of a map page has four tabs. **View** has every way of
 looking at the map (colours, tools, the read-only markers, what's known about the scan and its
-files); **Info** the cave's entrance, photo, description and tags ([below](#the-info-tab));
+files); **Info** its name, cave and notes, and the cave's entrance, photo, description, tags and
+files ([below](#the-info-tab));
 **Edit** the steps here and the markers to add, rename and delete; **Publish** opens the Publish
 page (below). On the New scan page Edit comes first, View opens once there's a map, and Info and
 Publish once it's saved. The tab open is kept in the address (`#tab=edit`). Outside Edit,
@@ -153,8 +154,9 @@ coarser, up to 800k points, rather than slower.
 | `report.json` | The scans it came from, the merge report, each trim's counts, the walls' settings, the levelling, the markers, and the cave and notes if given |
 
 When the map was levelled, the saved files are turned (about the map's origin, the first file's
-start) so that up is +z; `report.json` keeps the rotation. **Cave** and **Notes** are optional;
-the Scans page groups scans by cave. *See it on the Scans page* opens the saved scan there.
+start) so that up is +z; `report.json` keeps the rotation. The cave and notes are set in the
+saved scan's Info tab (a scan saved from an edit keeps its own); the Scans page groups scans by
+cave. *See it on the Scans page* opens the saved scan there.
 
 The steps also run from a terminal: `visualiser/finish.py trim|walls|save --help`, using
 `~/livox/venv/bin/python`.
@@ -225,7 +227,7 @@ edits). **Save as a new scan** writes the result into the library folder under a
 scan's own, with `_2`, `_3`…, suggested), with the earlier trims carried into its report, and
 its Info. **The scan itself is never changed.** Signed out, scans are view-only, and the server
 never writes in a scan's folder (so a read-only folder or USB drive works). The one exception is
-the Info tab's two files, written only when you save info while signed in. Without an online library
+the Info tab's files, written only when you save info while signed in. Without an online library
 (`web/.env` not set up) there is nothing to sign in to, so scans open for editing anyway.
 
 **New scan:** the card with a plus, first under *On this computer* when signed in, opens the
@@ -241,19 +243,24 @@ Changing a scan's files makes them again.
 
 ## The Info tab
 
-A scan's **Info** tab is about the cave rather than the scan: where its entrance is, a photo of
-it, a description, and tags. Signed in it's a form; signed out (and on the website) it shows what
-was saved, and visitors only get the tab when there's something in it.
+A scan's **Info** tab says what the scan is and what's known about the cave: its name, cave and
+notes, where the entrance is, a photo of it, a description, tags, and files to download. Signed in
+it's a form; signed out (and on the website) it shows the same, read-only, and visitors only get
+the tab when there's something in it.
 
+- **Details:** the **Name** (left empty, the name it was saved as), the **Cave** (the Scans page
+  groups scans by it) and **Notes** about this scan (the trip, who, the kit). They start as the
+  scan was saved, and once changed here, this is where they come from.
 - **Photo of the entrance:** drop an image on the box or **Choose a photo…**. The browser makes a
   copy at most 1600 px across, as WebP (JPEG where the browser can't write WebP), which also
   leaves out the camera's details, its GPS position included.
-- **Tags:** thirteen, in three groups: *Hazards* (wet, sumps or swims, flood risk, vertical, tight
-  squeezes, loose rock, bad air), *Access* (private land, gated, bats, long or remote) and *Good to
-  know* (good starter cave, fragile formations). Each has an icon, and says more on hover. The
-  Scans page shows them on the cards, and its search finds them.
-- **Description:** how to find the entrance, what's inside, who to ask. The notes under a scan's
-  title stay about that scan (when, who, how it went); the description is about the cave.
+- **Tags:** twenty-two, in four groups: *The cave* (through trip, big chambers, crawls, sea cave,
+  ice, mine, show cave, archaeology, active dig), *Hazards* (wet, sumps or swims, flood risk,
+  vertical, tight squeezes, loose rock, bad air), *Access* (private land, gated, bats, long or
+  remote) and *Good to know* (good starter cave, fragile formations). Each has an icon, and says
+  more on hover. The Scans page shows them on the cards, and its search finds them.
+- **Description:** how to find the entrance, what's inside, who to ask. The notes stay about this
+  scan (when, who, how it went); the description is about the cave.
 - **Entrance:** click the map to put the entrance there, or drag the pin, or type or paste a
   position into *Latitude, longitude*: decimal degrees (`51.23456, -2.34567`), with N/S/E/W, in
   degrees, minutes and seconds (`51°14'26"N 2°37'43"W`), or a link from OpenStreetMap, Google Maps
@@ -261,30 +268,39 @@ was saved, and visitors only get the tab when there's something in it.
   **Exact**, **About 1 km** (the default: rounded to 0.01°, shown as a circle) or **Not online**.
   The map is OpenStreetMap, or OpenTopoMap for contours (top right), credited in its corner. Its
   tiles come from the internet: offline the map says so, and the rest of the tab works.
+- **Files:** **Add files…** (or drop them on the section) keeps any files with the scan, as they
+  are: a survey, a PDF, a trip report. Each is listed with its size and a link to download it,
+  and × removes it. Up to 100, of at most 500 MB each; a name that some system couldn't save is
+  made safe (`trip:1.txt` becomes `trip_1.txt`), and one taken already gets a number. Nothing is
+  done with them but keeping them and letting people download them.
 
 **Save info** writes it; **Undo changes** goes back to what was saved. What's typed stays while you
 look at another tab or page, and closing or reloading the window asks first. A scan saved with **Save as a new scan**
 takes its Info with it.
 
-**Where it's kept:** `info.json` and `entrance.webp` (or `.jpg`) in the scan's folder:
+**Where it's kept:** `info.json`, `entrance.webp` (or `.jpg`) and an `attachments` folder for the
+files, in the scan's folder:
 
 ```json
-{ "description": "…", "tags": ["wet", "starter"], "entrance": { "lat": 51.23456, "lon": -2.34567, "alt": 190 },
+{ "name": "Big Room", "cave": "Migovec", "notes": "…", "description": "…", "tags": ["wet", "starter"],
+  "entrance": { "lat": 51.23456, "lon": -2.34567, "alt": 190 },
   "photo": "entrance.webp", "entrance_online": "approximate" }
 ```
 
-This is the only time the server writes in a scan's folder, and only these two files, when you
-save info signed in. They're written whole (to a temporary file, then renamed), and the folder's
+`name`, `cave` and `notes` are there once changed in the tab; until then they come from
+`report.json` (an empty cave or notes means none; an empty name, the name it was saved as). This
+is the only time the server writes in a scan's folder, and only these files, when you save info
+signed in. They're written whole (to a temporary file, then renamed), and the folder's
 modified time is kept, so the list's order doesn't change. A read-only folder says so and nothing
 is written; a loose cloud file sharing its folder with others has no Info of its own (move it
 into a folder of its own first).
 
-**Online:** publishing takes the Info with it (the Publish page says what goes: the photo, the
-tags, the description, the entrance and how exactly). For a scan that's already published, the
-Info tab says whether the online copy shows the info as saved here, and **Update online info**
-sends just that, without publishing the scan again. On the website, and on a published scan's
-page in the editor, Info is read-only, even for the owner: it's changed on the scan it was
-published from.
+**Online:** publishing takes the Info with it (the Publish page says what goes: the name, cave,
+notes, photo, tags, description, files, the entrance and how exactly). For a scan that's already
+published, the Info tab says whether the online copy shows the info as saved here, and **Update
+online info** sends just that (uploading only the files that changed), without publishing the
+scan again. On the website, and on a published scan's page in the editor, Info is read-only, even
+for the owner: it's changed on the scan it was published from.
 
 ## Publishing and managing the online library
 
@@ -305,31 +321,36 @@ is saved (as a new scan, which is the one to publish) or not. It makes two copie
 | Copy | What | Format |
 |---|---|---|
 | Every point | All of the scan's points, for downloading (rarely) | LAZ (compressed LAS: a quarter of the size of `slam.sh`'s `map.pcd`; positions to 0.1 mm; exact intensity as an extra field; which source scan each point came from as `point_source_id`) |
-| Small copy | Thinned as the merge thins its output: one real point per cube of the point spacing chosen (2, 3, 5, 8 or 10 cm; 5 cm by default), so every scan shows the same detail whatever its size. At most 2 million points | What the viewer loads (`view.bin.gz`), and a LAZ to download (1 mm steps) |
+| Small copy | Thinned as the merge thins its output: one real point per cube of the point spacing chosen (any from 0.5 to 100 cm, to the millimetre; 5 cm by default), so every scan shows the same detail whatever its size. At most 2 million points | What the viewer loads (`view.bin.gz`), and a LAZ to download (1 mm steps) |
 
 Why these formats and spacings: [WEBSITE.md, *The data*](WEBSITE.md#the-data).
 
 The page shows the small copy in 3D, so the spacing can be chosen by eye, with how many points
-it keeps and the size of everything to upload; each spacing's tooltip says how many points it
-would keep. A scan published before starts at the spacing it was published at. Spacings that
-would keep more than 2 million points (what the viewer handles well; about 270 m of passage at
-5 cm) are greyed out, and the page says so. If the spacing asked for is one of them, the next
-that fits is used and the page says that too; past 10 cm, the whole centimetre that fits. Under
-10,000 points, it says the scan may look coarse online. Choosing a spacing switches the view from
-the walls to the points, which are what it changes.
+it keeps and the size of everything to upload. **Points shown online** is a slider (0.5 to 20 cm)
+and a box to type any spacing to the millimetre (up to 100 cm). As it's slid or typed, the page
+says about how many points it would keep (from the counts at 2, 3, 5, 8 and 10 cm and the last
+one made); the copies are made when the slider is let go, or on Enter or leaving the box. Every
+point's copy doesn't depend on the spacing, so it's made once and shared between them. A scan
+published before starts at the spacing it was published at. If the spacing would keep more than
+2 million points (what the viewer handles well; about 270 m of passage at 5 cm), the next of
+those five that fits is used and the page says so; past 10 cm, the whole centimetre that fits.
+Under 10,000 points, it says the scan may look coarse online. Choosing a spacing switches the
+view from the walls to the points, which are what it changes.
 
-Then name it, set the cave, notes and the names of the scans it was merged from, choose
-**Public** or **Hidden** (public by default), and **Publish**. The files go up first and the scan
+The page shows the name, cave and what else goes from its Info, with a link to change them
+there. Then set the names of the scans it was merged from, choose **Public** or **Hidden**
+(public by default), and **Publish**. The files go up first and the scan
 is listed only once they are all there; a failed or cancelled upload carries on where it stopped.
 Publishing a scan again replaces its online files (or, ticked, publishes a separate copy).
 
 **Managing a published scan:** signed in, its page (here or on the website) has the tabs. View
 is what visitors see. On every tab, **Download scan** at the bottom of the panel saves a zip of
 everything about the scan: every point and the small copy (LAZ), the walls (PLY), the markers,
-its details (JSON), its Info and a README ([WEBSITE.md, *The download*](WEBSITE.md#the-download)). **Edit** has:
+its details (JSON), its Info, the files added to it, and a README ([WEBSITE.md, *The download*](WEBSITE.md#the-download)). **Edit** has:
 
-- The name, cave, notes and the names of the scans it was merged from: **Save changes** (what's
-  typed stays while you look at another tab).
+- The names of the scans it was merged from: **Save changes** (what's typed stays while you
+  look at another tab). The name, cave and notes are its Info's: changed on the scan it was
+  published from, then sent with **Update online info**.
 - **Files**, each with its size and a link. *Every point*, *Walls* and the *Picture* can be
   deleted (to save space, or to drop walls that came out badly); the small copy and the viewer's
   points always stay. **Replace the full copy…** (or **Add the full copy…**) uploads another LAZ,
@@ -412,8 +433,8 @@ bun run format       # Prettier
 | `src/lib/tools.svelte.ts` | The tools that take clicks: measure, markers, level, cross-section |
 | `src/lib/library.svelte.ts` | The scans on this computer: search, filters, sort |
 | `src/lib/cloud.svelte.ts` | The online library: listing, changing and deleting published scans |
-| `src/lib/publish.svelte.ts` | Publishing: making the copies, uploading them, writing the scan's details |
-| `src/lib/info.ts`, `info.svelte.ts` | The Info tab: the tags and their icons, reading positions, what goes online (shared with the website); the editor's unsaved info, the photo's copy, and updating it online |
+| `src/lib/publish.svelte.ts`, `spacing.ts` | Publishing: making the copies, uploading them, writing the scan's details; the spacing's range and the estimate of the points it keeps |
+| `src/lib/info.ts`, `info.svelte.ts` | The Info tab: the tags and their icons, reading positions, the files' names, what goes online (shared with the website); the editor's unsaved info, the photo's copy, the files added, and updating it online |
 | `src/lib/download.ts` | A published scan's download: the zip, its README and JSON, made in the browser |
 | `src/lib/account.svelte.ts`, `firebase.ts` | Google sign-in and whether it's the owner (remembered for offline use); Firebase, loaded when first needed |
 | `src/lib/keys.ts` | The keyboard shortcuts (one table for the keys, the ? list and the tooltips) |
@@ -436,8 +457,10 @@ markers), and the interface's finishing steps through its HTTP API; `test_web.py
 built interface is served; `test_library.py` covers the Scans page's listing, its view files and
 thumbnails, the fit colouring, and that nothing writes in a read-only library folder;
 `test_publish.py` covers the copies made to publish (LAZ round trip, the small copy's thinning
-by spacing and its 2 million cap) and their HTTP API; `test_info.py` covers the Info tab's files
-(saving, the photo, a read-only folder, loose clouds, and that the folder's time and a new
-scan's copy are right). `bun run test` in `web/` runs the viewer's unit tests and the Info tab's
-(reading positions, what goes online) and the download's, and
+by spacing, to the millimetre, and its 2 million cap, every point's copy shared between spacings)
+and their HTTP API; `test_info.py` covers the Info tab's files (saving, the name, cave and notes,
+the photo, the files added, a read-only folder, loose clouds, and that the folder's time and a
+new scan's copy are right). `bun run test` in `web/` runs the viewer's unit tests and the Info
+tab's (reading positions, the files' names, what goes online), the spacing's estimate and the
+download's, and
 `scripts/map_merge_firebase.sh test` the security rules (on the emulators).

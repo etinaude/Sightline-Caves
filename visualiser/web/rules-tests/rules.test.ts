@@ -159,6 +159,35 @@ describe.skipIf(!haveEmulators)('rules', () => {
 			await assertSucceeds(db(owner).doc('scans/new').set(old));
 		});
 
+		test('a spacing to the millimetre, and the files added to its Info', async () => {
+			const file = (name: string) => ({ name, path: `scans/a/u/files/${name}`, size: 9 });
+			await assertSucceeds(
+				db(owner)
+					.doc('scans/a')
+					.set(scan({ spacing: 2.5, attachments: [] }))
+			);
+			await assertSucceeds(
+				db(owner)
+					.doc('scans/b')
+					.set(scan({ spacing: 0.5 }))
+			);
+			await assertSucceeds(
+				db(owner)
+					.doc('scans/c')
+					.set(scan({ spacing: 100 }))
+			);
+			await assertSucceeds(
+				db(owner)
+					.doc('scans/a')
+					.update({ attachments: [file('Survey.pdf'), file('notes.txt')], notes: 'Wet' })
+			);
+			await assertFails(
+				db(stranger)
+					.doc('scans/pub')
+					.update({ attachments: [file('x.pdf')] })
+			);
+		});
+
 		test('the owner creates a document with only the required fields', async () => {
 			await assertSucceeds(
 				db(owner).doc('scans/min').set({ name: 'x', public: true, files: {}, view: {}, format: 1 })
@@ -257,9 +286,12 @@ describe.skipIf(!haveEmulators)('rules', () => {
 			['2001 markers', scan({ markers: Array(2001).fill({ name: 'm', note: '', p: [0, 0, 0] }) })],
 			['files that is a string', scan({ files: 'raw.laz' })],
 			['points that is a float', scan({ points: 1.5 })],
-			['a spacing that is a float', scan({ spacing: 2.5 })],
 			['a spacing that is a string', scan({ spacing: '5' })],
 			['a spacing of 0', scan({ spacing: 0 })],
+			['a spacing of 0.4 cm', scan({ spacing: 0.4 })],
+			['a spacing of 101 cm', scan({ spacing: 101 })],
+			['attachments that is a string', scan({ attachments: 'survey.pdf' })],
+			['101 attachments', scan({ attachments: Array(101).fill({ path: 'x', size: 1 }) })],
 			['a percent that is a string', scan({ percent: '3' })],
 			['walls that is a string', scan({ walls: 'yes' })],
 			['info that is a string', scan({ info: 'wet' })],
@@ -384,6 +416,25 @@ describe.skipIf(!haveEmulators)('rules', () => {
 			]) {
 				await assertFails(ref(owner, path).put(bytes()));
 			}
+		});
+
+		test("the files added to a scan's Info: any safe name, the owner's alone", async () => {
+			for (const name of ['Survey 2026.pdf', 'notes', 'Café (2).txt', 'x'.repeat(120)]) {
+				await assertSucceeds(ref(owner, `scans/s6/u1/files/${name}`).put(bytes()));
+			}
+			await assertSucceeds(ref(owner, 'scans/s6/u1/files/notes').getMetadata());
+			await assertSucceeds(ref(owner, 'scans/s6/u1/files/notes').delete());
+			const listed = await assertSucceeds(ref(owner, 'scans/s6/u1').listAll());
+			expect(listed.prefixes.map((p) => p.name)).toEqual(['files']);
+			await assertFails(ref(stranger, 'scans/s6/u1/files/a.pdf').put(bytes()));
+			await assertFails(ref(anon, 'scans/s6/u1/files/a.pdf').put(bytes()));
+			await assertFails(ref(anon, 'scans/s6/u1/files/Survey 2026.pdf').getMetadata());
+			await assertFails(ref(stranger, 'scans/s6/u1/files/Survey 2026.pdf').delete());
+			for (const name of ['.hidden', 'trailing.', 'trailing ', 'a:b.pdf', 'a|b', 'x'.repeat(481)]) {
+				await assertFails(ref(owner, `scans/s6/u1/files/${name}`).put(bytes()));
+			}
+			await assertFails(ref(owner, 'scans/s6/u1/files/deeper/a.pdf').put(bytes()));
+			await assertFails(ref(owner, 'scans/s6/files/a.pdf').put(bytes()));
 		});
 
 		test('the owner deletes; others cannot', async () => {

@@ -1,7 +1,8 @@
 <script lang="ts">
 	// The owner's changes to a published scan, on the website or in the editor. Its Edit tab
-	// (part 'edit'): what it's called (and the scans it was merged from), its files (replace the
-	// full copy, delete the ones it can do without) and its picture. Its Publish tab ('publish'):
+	// (part 'edit'): the names of the scans it was merged from, its files (replace the full copy,
+	// delete the ones it can do without) and its picture. (Its name, cave and notes are its Info,
+	// changed in the editor where it came from.) Its Publish tab ('publish'):
 	// who sees it, where it came from, and deleting it. Each change is saved to the
 	// online library at once (the security rules let only the owner). Pictures are stored as WebP,
 	// which is several times smaller than PNG, so a long list of scans loads quickly.
@@ -55,7 +56,7 @@
 	const THUMB = { width: 640, height: 400 }; // the largest picture kept (the cards are 16:10)
 	const SITE = (import.meta.env.VITE_SITE_URL ?? '').replace(/\/+$/, '');
 
-	let form = $state({ name: '', cave: '', notes: '', labels: [] as string[] });
+	let form = $state({ labels: [] as string[] });
 	let formFor = ''; // the scan the form was filled from
 	let busy = $state<string | null>(null); // what's being saved
 	let error = $state<string | null>(null);
@@ -76,27 +77,12 @@
 	});
 
 	function reset() {
-		form = {
-			name: scan.name,
-			cave: scan.cave ?? '',
-			notes: scan.notes ?? '',
-			labels: [...scan.labels]
-		};
+		form = { labels: [...scan.labels] };
 		error = null;
 	}
 
-	let edits = $derived({
-		name: form.name.trim(),
-		cave: form.cave.trim() || null,
-		notes: form.notes.trim() || null,
-		labels: form.labels.map((l, i) => l.trim() || scan.labels[i])
-	});
-	let dirty = $derived(
-		edits.name !== scan.name ||
-			edits.cave !== scan.cave ||
-			edits.notes !== scan.notes ||
-			edits.labels.join('\n') !== scan.labels.join('\n')
-	);
+	let edits = $derived({ labels: form.labels.map((l, i) => l.trim() || scan.labels[i]) });
+	let dirty = $derived(edits.labels.join('\n') !== scan.labels.join('\n'));
 	// The local scan it was published from, when it's on this computer.
 	let source = $derived(
 		EDITOR && scan.source ? library.scans.find((s) => s.folder === scan.source?.folder) : undefined
@@ -123,7 +109,6 @@
 
 	const save = () =>
 		run('details', async () => {
-			if (!edits.name) throw new Error('It needs a name.');
 			await cloud.update(scan.id, edits);
 			onchange({ ...scan, ...edits });
 			saved = true;
@@ -272,22 +257,10 @@
 </script>
 
 {#if part === 'edit'}
-	<section>
-		<h2>Details</h2>
-		<label class="field">
-			Name
-			<input type="text" maxlength="200" bind:value={form.name} />
-		</label>
-		<label class="field">
-			Cave
-			<input type="text" maxlength="200" placeholder="optional" bind:value={form.cave} />
-		</label>
-		<label class="field">
-			Notes
-			<textarea rows="3" maxlength="5000" placeholder="optional" bind:value={form.notes}></textarea>
-		</label>
-		{#if form.labels.length > 1}
-			<p class="sub">Merged from</p>
+	{#if form.labels.length > 1}
+		<section>
+			<h2>Merged from</h2>
+			<p class="hint gap">The scans' names, as the legend shows them.</p>
 			{#each form.labels as _, i (i)}
 				<input
 					type="text"
@@ -297,15 +270,15 @@
 					bind:value={form.labels[i]}
 				/>
 			{/each}
-		{/if}
-		<div class="buttons">
-			<button class="primary" disabled={!dirty || busy !== null} onclick={save}>
-				{busy === 'details' ? 'Saving…' : 'Save changes'}
-			</button>
-			<button disabled={!dirty || busy !== null} onclick={reset}>Undo changes</button>
-			{#if saved && !dirty}<span class="ok">Saved</span>{/if}
-		</div>
-	</section>
+			<div class="buttons">
+				<button class="primary" disabled={!dirty || busy !== null} onclick={save}>
+					{busy === 'details' ? 'Saving…' : 'Save changes'}
+				</button>
+				<button disabled={!dirty || busy !== null} onclick={reset}>Undo changes</button>
+				{#if saved && !dirty}<span class="ok">Saved</span>{/if}
+			</div>
+		</section>
+	{/if}
 
 	<section>
 		<h2>Picture</h2>
@@ -414,20 +387,6 @@
 <style lang="scss">
 	@use 'variables' as *;
 	@use 'mixins' as *;
-
-	.field {
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-		margin-top: 10px;
-		font-size: 13px;
-		color: $muted;
-
-		input,
-		textarea {
-			color: $text;
-		}
-	}
 
 	.sub {
 		margin: 12px 0 4px;

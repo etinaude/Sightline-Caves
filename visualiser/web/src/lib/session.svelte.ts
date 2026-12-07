@@ -45,8 +45,10 @@ class Session {
 	trimStrength = $state('normal');
 	wallsDetail = $state('normal');
 	finalName = $state('');
-	cave = $state(''); // kept between saves: the next scan is often of the same cave
-	notes = $state('');
+	// The cave and notes of the library scan being edited, carried into the new scan's report
+	// (its Info tab, copied over by the server, has the rest).
+	cave = '';
+	notes = '';
 
 	log = $state(''); // the merge's
 	mergeBar = $state(0);
@@ -481,8 +483,8 @@ class Session {
 		this.runStep('save', {
 			name,
 			level: view.level,
-			cave: this.cave.trim(),
-			notes: this.notes.trim(),
+			cave: this.source ? this.cave : '',
+			notes: this.source ? this.notes : '',
 			markers: tools.markers.map((m) => ({ name: m.name, note: m.note, p: m.p }))
 		});
 	}

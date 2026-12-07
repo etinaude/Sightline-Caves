@@ -165,17 +165,11 @@
 				Save
 			</button>
 		</div>
-		<div class="more">
-			<label>
-				Cave
-				<input type="text" maxlength="80" placeholder="optional" bind:value={session.cave} />
-			</label>
-			<label>
-				Notes
-				<textarea rows="2" maxlength="2000" placeholder="optional" bind:value={session.notes}
-				></textarea>
-			</label>
-		</div>
+		<p class="hint">
+			{session.source
+				? 'It keeps this scan’s Info (cave, notes, photo, files…), named as saved.'
+				: 'Its cave, notes and the rest go in its Info tab, once saved.'}
+		</p>
 		{#if job.saved}
 			<p class="ok">Saved <span class="path">{job.saved.dir}</span></p>
 			<div class="buttons">
@@ -224,26 +218,9 @@
 		}
 	}
 
-	.step.save .more {
-		display: grid;
-		gap: 6px;
-		margin-top: 8px;
-
-		label {
-			display: grid;
-			gap: 3px;
-			margin: 0;
-			font-size: 12.5px;
-		}
-
-		input,
-		textarea {
-			width: 100%;
-		}
-
-		textarea {
-			resize: vertical;
-		}
+	.step.save .hint {
+		margin: 6px 0 0;
+		font-size: 12.5px;
 	}
 
 	.step-row {

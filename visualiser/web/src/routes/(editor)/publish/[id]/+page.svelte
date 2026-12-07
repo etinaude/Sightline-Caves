@@ -1,7 +1,8 @@
 <script lang="ts">
 	// Publish a scan on this computer to the online library (the owner, signed in). Its two copies
 	// are made here first: every point as LAZ (for downloading), and a thinned copy for the viewer,
-	// shown in 3D so it can be checked. Then the owner names it, says who sees it, and publishes;
+	// shown in 3D so it can be checked; the point spacing is slid or typed. Then the owner says who
+	// sees it, and publishes, with what its Info tab says (its name, cave, notes and the rest);
 	// nothing is listed online until every file is up. It's the scan's Publish tab: View and Edit
 	// go back to its page (an edit in hand carries on there).
 	import { page } from '$app/state';
@@ -19,7 +20,16 @@
 	import { fmtSize } from '#lib/files.ts';
 	import { configured, NOT_SET_UP } from '#lib/firebase.ts';
 	import { savedId } from '#lib/library.svelte.ts';
-	import { publisher, SPACING, SPACINGS, type FormT } from '#lib/publish.svelte.ts';
+	import { publisher, type FormT } from '#lib/publish.svelte.ts';
+	import {
+		cmText,
+		estimate,
+		SLIDER_MAX,
+		SPACING,
+		SPACING_MAX,
+		SPACING_MIN,
+		toSpacing
+	} from '#lib/spacing.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import { openedTab, type TabT } from '#lib/tabs.ts';
 	import { tools } from '#lib/tools.svelte.ts';
@@ -42,9 +52,14 @@
 	let detail = $state.raw<ScanDetailT | null>(null);
 	let error = $state.raw<AlertT | null>(null);
 	let previewError = $state<string | null>(null);
-	let form = $state<FormT>({ name: '', cave: '', notes: '', labels: [], public: true });
+	let form = $state<FormT>({ labels: [], public: true });
+	let touched = false; // the form was changed here (so isn't filled again)
 	let separate = $state(false); // publish as a new scan even though it was published before
 	let shownFor = ''; // the manifest the preview is of
+	let slid = $state<number | null>(null); // a spacing slid or typed, not yet asked for
+	let typed = $state(''); // the spacing box's text
+	let typing = false; // the box has focus: what's typed there stays as typed
+	let asking: ReturnType<typeof setTimeout> | undefined;
 
 	let id = $derived(page.params.id ?? '');
 	let m = $derived(publisher.scanId === id ? publisher.manifest : null);
@@ -67,19 +82,36 @@
 		if (s) return { saved: savedId(s.dir), name: s.dir.split('/').pop() ?? '' };
 		return session.changed ? { saved: null, name: '' } : null;
 	});
-	// The spacing shown as chosen: the one used once the copies are made.
+	// The spacing shown as chosen: the one used once the copies are made; and as slid meanwhile.
 	let spacing = $derived(m ? m.spacing : publisher.scanId === id ? publisher.spacing : SPACING);
+	let shownSpacing = $derived(slid ?? spacing);
 	let counts = $derived(new Map(m?.options.map((o) => [o.spacing, o.points]) ?? []));
-	let tooMany = $derived(m ? m.options.filter((o) => o.points > m.smallMax) : []);
 	let capNote = $derived(m ? overNote(m, publisher.spacing) : null);
+	// The counts made last, kept while other copies are made, to estimate from as it's slid.
+	let options = $state.raw<{ list: ManifestT['options']; points: number; max: number } | null>(
+		null
+	);
+	// The spacing to say about how many points it keeps: as slid or typed, or while it's made.
+	let estimating = $derived(slid ?? (preparing ? publisher.spacing : null));
+	let guess = $derived(
+		estimating !== null && options ? estimate(options.list, estimating, options.points) : null
+	);
 	let coarse = $derived(
 		m !== null &&
 			m.smallPoints < FEW &&
 			m.options.some((o) => o.spacing < m.spacing && o.points > m.smallPoints)
 	);
-	let canPublish = $derived(
-		account.owner && Boolean(m) && form.name.trim() !== '' && !uploading && !preparing
-	);
+	let canPublish = $derived(account.owner && Boolean(m) && !uploading && !preparing);
+
+	$effect(() => {
+		if (m) options = { list: m.options, points: m.points, max: m.smallMax };
+	});
+
+	// The box shows the spacing, but not over what's being typed in it.
+	$effect(() => {
+		const text = String(Number(shownSpacing.toFixed(1)));
+		if (!typing) typed = text;
+	});
 
 	$effect(() => account.start());
 
@@ -98,6 +130,9 @@
 	async function open(scanId: string) {
 		detail = null;
 		error = null;
+		slid = null;
+		options = null;
+		touched = false;
 		if (!configured) {
 			error = { title: "Can't publish", text: NOT_SET_UP };
 			return;
@@ -124,35 +159,32 @@
 			spacingFrom = before?.id ?? null;
 			const cm = chosen ? publisher.spacing : startSpacing(before);
 			if (publisher.scanId !== scanId || publisher.stage === 'idle' || publisher.stage === 'failed')
-				publisher.prepare(scanId, SPACINGS.includes(cm) ? cm : SPACING);
+				publisher.prepare(scanId, cm);
 		} catch (err) {
 			error = { title: "Couldn't open this scan", text: message(err) };
 		}
 	}
 
-	// The form starts from what was published before (it may have been edited online since), or
-	// from the scan's own report.
+	// The form starts from what was published before (the merged scans' names may have been
+	// changed online since), or from the scan's own report. The rest is its Info's.
 	function fill(d: ScanDetailT, published: CloudScanT | null) {
 		form = {
-			name: published?.name ?? d.name,
-			cave: published?.cave ?? d.cave ?? '',
-			notes: published?.notes ?? d.notes ?? '',
 			labels: [...(published?.labels.length === d.labels.length ? published.labels : d.labels)],
 			public: published?.public ?? true
 		};
 	}
 
-	// Fill again once the online list arrives, unless something was typed already.
+	// Fill again once the online list arrives, unless something was changed already.
 	let filledFrom: string | null = null;
 	$effect(() => {
 		if (!detail || !before || filledFrom === before.id) return;
 		filledFrom = before.id;
-		if (form.name === detail.name) fill(detail, before);
+		if (!touched) fill(detail, before);
 	});
 
 	// The spacing a scan was published at (older scans have a percentage instead: the default).
 	const startSpacing = (s: CloudScanT | undefined) =>
-		s?.spacing && SPACINGS.includes(s.spacing) ? s.spacing : SPACING;
+		s?.spacing && toSpacing(s.spacing) === s.spacing ? s.spacing : SPACING;
 
 	// Likewise start again from the spacing it was published at, unless one was chosen.
 	let chosen = false; // a spacing was chosen here (or earlier in this tab)
@@ -212,39 +244,61 @@
 		});
 	});
 
-	function chooseSpacing(cm: number) {
+	// Make the copies at another spacing; any being made at the one before stop.
+	async function chooseSpacing(cm: number) {
 		if ((cm === publisher.spacing || cm === m?.spacing) && publisher.stage !== 'failed') return;
 		chosen = true;
 		if (view.showing === 'walls') view.setShow('points'); // the spacing changes the points
+		if (publisher.stage === 'preparing') await publisher.cancelPrepare();
 		publisher.prepare(id, cm);
 	}
 
-	// Why some spacings can't be had: they'd keep more points than the viewer handles well. Said
-	// when the spacing asked for was one of them, so a coarser one was used.
+	// Slid or typed: shown at once, with about how many points it keeps; asked for once it rests
+	// (let go, or stopped typing), as each one is a new set of copies to make.
+	function slide(cm: number, wait = 0) {
+		const s = toSpacing(cm);
+		if (s === null) return;
+		slid = s;
+		clearTimeout(asking);
+		asking = setTimeout(ask, wait);
+	}
+
+	function ask() {
+		clearTimeout(asking);
+		if (slid === null) return;
+		const cm = slid;
+		chooseSpacing(cm).finally(() => {
+			if (slid === cm) slid = null;
+		});
+	}
+
+	function typedSpacing(final: boolean) {
+		const cm = toSpacing(parseFloat(typed.replace(',', '.')));
+		if (cm === null) {
+			if (final) typed = String(Number(shownSpacing.toFixed(1))); // back to what it is
+			return;
+		}
+		if (final) {
+			slide(cm);
+			typed = String(cm);
+		} else slid = cm; // the estimate follows the typing; Enter or leaving the box asks
+	}
+
+	// Why the spacing asked for wasn't used, or which are too close: they'd keep more points than
+	// the viewer handles well.
 	function overNote(m: ManifestT, asked: number): string | null {
 		const most = `${m.smallMax / 1e6} M`;
-		const over = (cm: number) => `${cm} cm would keep ${pointsText(counts.get(cm) ?? 0)}`;
-		const last = SPACINGS[SPACINGS.length - 1];
-		if (m.spacing > last)
-			return `Even ${over(last)}, too many for the viewer (${most} at most), so it's ${m.spacing} cm.`;
-		if (m.spacing !== asked && counts.has(asked))
-			return `${over(asked)}, too many for the viewer (${most} at most), so it's ${m.spacing} cm.`;
-		if (!tooMany.length) return null;
-		const names = tooMany.map((o) => o.spacing);
-		const list =
-			names.length === 1 ? `${names[0]}` : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-		return `${list} cm would keep over ${most} points, too many for the viewer.`;
+		if (m.spacing !== asked) {
+			const n = counts.get(asked);
+			return `${cmText(asked)} would keep ${n ? pointsText(n) : 'too many points'}, more than the viewer takes (${most} at most), so it's ${cmText(m.spacing)}.`;
+		}
+		const over = m.options.filter((o) => o.points > m.smallMax).map((o) => o.spacing);
+		if (!over.length) return null;
+		return `${cmText(Math.max(...over))} or closer would keep over ${most} points, too many for the viewer.`;
 	}
 
 	// "13,131", "1.8 M".
 	const short = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n.toLocaleString());
-
-	// A spacing's button: how many points it keeps, once the copies say.
-	function optionTitle(cm: number): string | undefined {
-		const n = counts.get(cm);
-		if (n === undefined || !m) return undefined;
-		return n > m.smallMax ? `${pointsText(n)}: too many for the viewer` : pointsText(n);
-	}
 
 	function publish() {
 		if (!detail) return;
@@ -314,21 +368,56 @@
 		{/if}
 
 		<section>
-			<h2>Points shown online</h2>
-			<div class="spacings">
-				<Segmented
-					label="Point spacing"
-					options={SPACINGS.map((cm) => ({
-						value: String(cm),
-						label: `${cm} cm`,
-						title: optionTitle(cm),
-						disabled: preparing || uploading || (counts.get(cm) ?? 0) > (m?.smallMax ?? Infinity)
-					}))}
-					value={String(spacing)}
-					onselect={(v) => chooseSpacing(Number(v))}
+			<h2 id="spacing-label">Points shown online</h2>
+			<div class="spacing">
+				<input
+					type="range"
+					min={SPACING_MIN}
+					max={SLIDER_MAX}
+					step="0.5"
+					aria-labelledby="spacing-label"
+					aria-valuetext="One point every {cmText(shownSpacing)}"
+					disabled={uploading}
+					value={Math.min(shownSpacing, SLIDER_MAX)}
+					oninput={(e) => (slid = toSpacing(e.currentTarget.valueAsNumber))}
+					onchange={(e) => slide(e.currentTarget.valueAsNumber, 400)}
 				/>
+				<label class="cm">
+					<input
+						type="text"
+						inputmode="decimal"
+						aria-label="Point spacing in centimetres"
+						title="{SPACING_MIN} to {SPACING_MAX} cm, to the millimetre"
+						disabled={uploading}
+						bind:value={typed}
+						onfocus={() => (typing = true)}
+						oninput={() => typedSpacing(false)}
+						onkeydown={(e) => {
+							if (e.key === 'Enter') typedSpacing(true);
+							if (e.key === 'Escape') {
+								slid = null;
+								typed = String(Number(spacing.toFixed(1)));
+							}
+						}}
+						onblur={() => {
+							typing = false;
+							typedSpacing(true);
+						}}
+					/>
+					cm
+				</label>
 			</div>
-			<p class="hint">Points closer than this are thinned out.</p>
+			<p class="hint">
+				One point kept every {cmText(shownSpacing)}: points closer than that are thinned out. Slide,
+				or type it to the millimetre ({SPACING_MIN} to {SPACING_MAX} cm).
+			</p>
+			{#if guess !== null && options && estimating !== m?.spacing}
+				<p class={guess > options.max ? 'note warn' : 'hint'}>
+					About {short(guess)} points{guess > options.max
+						? `: more than the viewer takes (${options.max / 1e6} M), so a coarser spacing would be used`
+						: ''}.
+				</p>
+			{/if}
 			{#if preparing}
 				<Progress
 					progress={publisher.build?.progress ?? 0}
@@ -337,7 +426,7 @@
 						: (publisher.build?.log ?? 'Starting…')}
 				/>
 				<div class="buttons"><button onclick={() => publisher.cancelPrepare()}>Cancel</button></div>
-			{:else if m}
+			{:else if m && (slid ?? m.spacing) === m.spacing}
 				<p class="hint">Keeps {short(m.smallPoints)} of {short(m.points)} points</p>
 				{#if capNote}
 					<!-- A warning only when the spacing asked for couldn't be had. -->
@@ -371,29 +460,7 @@
 					Publish as a separate new scan instead
 				</label>
 			{/if}
-			<label class="field">
-				Name
-				<input type="text" maxlength="200" bind:value={form.name} disabled={uploading} />
-			</label>
-			<label class="field">
-				Cave
-				<input
-					type="text"
-					maxlength="200"
-					placeholder="optional"
-					bind:value={form.cave}
-					disabled={uploading}
-				/>
-			</label>
-			<label class="field">
-				Notes
-				<textarea
-					rows="3"
-					maxlength="5000"
-					placeholder="optional"
-					bind:value={form.notes}
-					disabled={uploading}></textarea>
-			</label>
+			<InfoSummary {detail} />
 			{#if form.labels.length > 1}
 				<p class="sub">Merged from</p>
 				{#each form.labels as _, i (i)}
@@ -403,11 +470,11 @@
 						maxlength="120"
 						aria-label="Name of scan {i + 1}"
 						bind:value={form.labels[i]}
+						oninput={() => (touched = true)}
 						disabled={uploading}
 					/>
 				{/each}
 			{/if}
-			<InfoSummary {detail} />
 			<p class="sub">Who sees it</p>
 			<Segmented
 				label="Who sees it"
@@ -416,7 +483,10 @@
 					{ value: 'hidden', label: 'Hidden', title: 'Only you see it', disabled: uploading }
 				]}
 				value={form.public ? 'public' : 'hidden'}
-				onselect={(v) => (form.public = v === 'public')}
+				onselect={(v) => {
+					form.public = v === 'public';
+					touched = true;
+				}}
 			/>
 		</section>
 
@@ -506,24 +576,36 @@
 		color: $warn;
 	}
 
-	// Five spacings on one line.
-	.spacings :global(button) {
-		padding-inline: 4px;
-		white-space: nowrap;
+	// The slider, and the box to type it in beside it.
+	.spacing {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+
+		input[type='range'] {
+			flex: 1;
+			min-width: 0;
+		}
+
+		.cm {
+			display: flex;
+			align-items: center;
+			gap: 5px;
+			font-size: 13px;
+			color: $muted;
+
+			input {
+				width: 58px;
+				padding: 4px 6px;
+				text-align: right;
+				font-variant-numeric: tabular-nums;
+				color: $text;
+			}
+		}
 	}
 
-	.field {
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
-		margin-top: 10px;
-		font-size: 13px;
-		color: $muted;
-
-		input,
-		textarea {
-			color: $text;
-		}
+	.spacing + .hint {
+		margin-top: 6px;
 	}
 
 	.check {

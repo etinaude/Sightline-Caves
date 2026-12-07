@@ -1,9 +1,12 @@
-// A scan's Info tab: about the cave rather than the scan (where the entrance is, a photo of it, a
-// description and tags such as wet or tight). The editor keeps it in the scan's folder (info.json
-// and the photo, written by server.py); publishing puts it in the scan's document (`info`, and the
-// photo as files.entrance). This module is shared by the editor and the website.
+// A scan's Info tab: what it's called, the cave and notes, and about the cave (where the entrance
+// is, a photo of it, a description, tags such as wet or tight, and files added to it). The editor
+// keeps it in the scan's folder (info.json, the photo and attachments/, written by server.py);
+// publishing puts it in the scan's document (name, cave, notes, `info`, the photo as
+// files.entrance and the files as `attachments`). This module is shared by the editor and the
+// website.
+import type { CloudScanT, ScanDetailT } from '#lib/types/types.ts';
 
-export type TagGroupT = 'hazard' | 'access' | 'good';
+export type TagGroupT = 'cave' | 'hazard' | 'access' | 'good';
 
 export type TagT = {
 	id: string; // stored in info.json and online: never change one
@@ -14,6 +17,7 @@ export type TagT = {
 };
 
 export const TAG_GROUPS: { id: TagGroupT; label: string }[] = [
+	{ id: 'cave', label: 'The cave' },
 	{ id: 'hazard', label: 'Hazards' },
 	{ id: 'access', label: 'Access' },
 	{ id: 'good', label: 'Good to know' }
@@ -22,6 +26,69 @@ export const TAG_GROUPS: { id: TagGroupT; label: string }[] = [
 // The tags, in the order they're shown. Ids are short slugs; a tag that later goes from this list
 // stays in the data but isn't shown.
 export const TAGS: TagT[] = [
+	{
+		id: 'through-trip',
+		label: 'Through trip',
+		tip: 'Two or more entrances: in at one, out at another',
+		group: 'cave',
+		icon: 'M3 20v-9a9 9 0 0 1 18 0v9M6 16h11M14 13l3 3-3 3'
+	},
+	{
+		id: 'chambers',
+		label: 'Big chambers',
+		tip: 'Large chambers or passages',
+		group: 'cave',
+		icon: 'M2 20h20M3 20C3 11 7 5 12 5s9 6 9 15M12 20v-3M12 15.2v.1'
+	},
+	{
+		id: 'crawls',
+		label: 'Crawls',
+		tip: 'Low passages: on hands and knees, or flat out',
+		group: 'cave',
+		icon: 'M2 8q10 4 20 0M2 19h20M6 17l2.5-3h5l2.5 3M17.5 13v.1'
+	},
+	{
+		id: 'sea-cave',
+		label: 'Sea cave',
+		tip: 'Cut by the sea: the tide decides when it can be entered',
+		group: 'cave',
+		icon: 'M4 16v-6a8 8 0 0 1 16 0v6M2 20q2.5-2 5 0t5 0 5 0 5 0'
+	},
+	{
+		id: 'ice',
+		label: 'Ice',
+		tip: 'Ice inside, all year or in winter',
+		group: 'cave',
+		icon: 'M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9M9.5 4.5 12 7l2.5-2.5M9.5 19.5 12 17l2.5 2.5'
+	},
+	{
+		id: 'mine',
+		label: 'Mine',
+		tip: 'Dug by people: a mine or a tunnel, not a natural cave',
+		group: 'cave',
+		icon: 'M4 20 15.5 8.5M8.5 5a12 12 0 0 1 10.5 10.5'
+	},
+	{
+		id: 'show-cave',
+		label: 'Show cave',
+		tip: 'Open to visitors, with paths and lights',
+		group: 'cave',
+		icon: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.4.3.5.7.5 1.1v1h6v-1c0-.4.1-.8.5-1.1A6 6 0 0 0 12 3Z'
+	},
+	{
+		id: 'archaeology',
+		label: 'Archaeology',
+		tip: 'Bones or remains: leave them where they lie',
+		group: 'cave',
+		icon: 'M8 8l8 8M8 8a2.2 2.2 0 1 0-3-1 2.2 2.2 0 1 0 1 3M16 16a2.2 2.2 0 1 0 3 1 2.2 2.2 0 1 0-1-3'
+	},
+	{
+		id: 'dig',
+		label: 'Active dig',
+		tip: 'Being dug to find more cave',
+		group: 'cave',
+		icon: 'M12 3v11M9 3h6M8 14h8v3a4 4 0 0 1-8 0Z'
+	},
 	{
 		id: 'wet',
 		label: 'Wet',
@@ -144,8 +211,12 @@ export type EntranceT = { lat: number; lon: number; alt: number | null };
 export type ShareT = 'exact' | 'approximate' | 'none';
 export const DEFAULT_SHARE: ShareT = 'approximate';
 
-// info.json in a scan's folder, as the server reads it.
+// info.json in a scan's folder, as the server reads it. A detail it doesn't set (name, cave,
+// notes) is null, and the scan's save gives it instead.
 export type InfoT = {
+	name: string | null;
+	cave: string | null;
+	notes: string | null;
 	description: string;
 	tags: string[];
 	entrance: EntranceT | null;
@@ -162,6 +233,9 @@ export type CloudInfoT = {
 };
 
 export const emptyInfo = (): InfoT => ({
+	name: null,
+	cave: null,
+	notes: null,
 	description: '',
 	tags: [],
 	entrance: null,
@@ -169,15 +243,77 @@ export const emptyInfo = (): InfoT => ({
 	entrance_online: DEFAULT_SHARE
 });
 
-// Whether there's anything to show.
+// Whether there's anything to show: the info, a photo, or `more` (notes, or files added).
 export function hasInfo(
 	info: Pick<CloudInfoT, 'description' | 'tags' | 'entrance'> | null | undefined,
-	photo = false
+	photo = false,
+	more = false
 ) {
 	return Boolean(
-		photo || info?.description?.trim() || knownTags(info?.tags).length || info?.entrance
+		photo || more || info?.description?.trim() || knownTags(info?.tags).length || info?.entrance
 	);
 }
+
+// Whether a published scan's Info tab has anything to show, or a local scan's.
+export const hasOnlineInfo = (s: Pick<CloudScanT, 'info' | 'notes' | 'attachments' | 'files'>) =>
+	hasInfo(s.info, Boolean(s.files.entrance), Boolean(s.notes || s.attachments?.length));
+
+export const hasLocalInfo = (
+	s: Pick<ScanDetailT, 'info' | 'notes' | 'info_photo' | 'info_files'>
+) => hasInfo(s.info, Boolean(s.info_photo), Boolean(s.notes || s.info_files.length));
+
+// ------------------------------------------------------------ files added to the Info
+
+export const FILE_MAX = 500 * 2 ** 20; // bytes in one file, as server.py takes (info.py)
+export const MAX_FILES = 100;
+const NAME_MAX = 120;
+
+// A name every system can save a file under, as server.py checks them (info.py's file_name): no
+// path or reserved characters, not hidden, no dots or spaces at the end, at most 120 characters
+// (the end cut from the name, keeping its extension).
+export function fileName(name: string): string {
+	let s = name
+		.normalize('NFC')
+		.replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g, '_')
+		.replace(/^[. ]+|[. ]+$/g, '');
+	const chars = [...s];
+	if (chars.length > NAME_MAX) {
+		const dot = s.lastIndexOf('.');
+		const ext = dot > 0 && s.length - dot <= 12 ? [...s.slice(dot)] : [];
+		s = [...chars.slice(0, NAME_MAX - ext.length), ...ext].join('').replace(/[. ]+$/, '');
+	}
+	if (!s) return 'file';
+	return /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(s) ? `_${s}`.slice(0, NAME_MAX) : s;
+}
+
+// The name, or "name (2).ext" and so on when one of `taken` has it already (ignoring case, as
+// some systems do).
+export function freeName(name: string, taken: readonly string[]): string {
+	const has = new Set(taken.map((t) => t.toLowerCase()));
+	if (!has.has(name.toLowerCase())) return name;
+	const dot = name.lastIndexOf('.');
+	const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+	for (let i = 2; ; i++) {
+		const next = fileName(`${stem.slice(0, NAME_MAX - ext.length - 6)} (${i})${ext}`);
+		if (!has.has(next.toLowerCase())) return next;
+	}
+}
+
+const TYPES: Record<string, string> = {
+	'.pdf': 'application/pdf',
+	'.txt': 'text/plain',
+	'.csv': 'text/csv',
+	'.json': 'application/json',
+	'.jpg': 'image/jpeg',
+	'.jpeg': 'image/jpeg',
+	'.png': 'image/png',
+	'.webp': 'image/webp',
+	'.zip': 'application/zip'
+};
+
+// What a file is, for Storage (the rest is just bytes): it's always downloaded, never shown.
+export const typeOf = (name: string) =>
+	TYPES[(name.match(/\.[^.]+$/)?.[0] ?? '').toLowerCase()] ?? 'application/octet-stream';
 
 // About a kilometre: 0.01° is 1.1 km north to south, and less east to west away from the equator.
 export const roughly = (e: EntranceT): EntranceT => ({

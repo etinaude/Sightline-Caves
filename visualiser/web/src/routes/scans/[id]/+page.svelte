@@ -1,8 +1,10 @@
 <script lang="ts">
 	// A published scan in the 3D viewer: its thinned copy, every way of looking at it, and one
 	// download of everything about it, a zip (the panel's footer). The owner, signed in, gets the
-	// View, Info, Edit and Publish tabs, to change it here (ScanEdit); visitors see View's, and
-	// Info when it has some (CloudInfo). Anyone can open a public scan; a hidden one only the owner.
+	// View, Info, Edit and Publish tabs, to change its files and who sees it here (ScanEdit);
+	// visitors see View's, and Info when it has some. Info (CloudInfo: its notes, the cave's
+	// description, files…) is read-only for everyone: it's changed in the editor, where the scan
+	// came from. Anyone can open a public scan; a hidden one only the owner.
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
 	import { account } from '#lib/account.svelte.ts';
@@ -20,7 +22,7 @@
 	import Viewport from '#lib/components/Viewport.svelte';
 	import { fmtSize } from '#lib/files.ts';
 	import { configured, fbMessage, NOT_SET_UP } from '#lib/firebase.ts';
-	import { hasInfo } from '#lib/info.ts';
+	import { hasOnlineInfo } from '#lib/info.ts';
 	import { openedTab, tabFromUrl, type TabIdT, type TabT } from '#lib/tabs.ts';
 	import { tools } from '#lib/tools.svelte.ts';
 	import type { AlertT, CloudScanT } from '#lib/types/types.ts';
@@ -45,7 +47,7 @@
 					{ id: 'edit', label: 'Edit' },
 					{ id: 'publish', label: 'Publish' }
 				]
-			: scan && hasInfo(scan.info, Boolean(scan.files.entrance))
+			: scan && hasOnlineInfo(scan)
 				? [
 						{ id: 'view', label: 'View' },
 						{ id: 'info', label: 'Info' }
@@ -170,7 +172,6 @@
 			<p class="hint">
 				{[scan.cave, scan.savedAt?.replace('T', ' ').slice(0, 16)].filter(Boolean).join(' · ')}
 			</p>
-			{#if scan.notes}<p class="notes">{scan.notes}</p>{/if}
 		{/if}
 	</section>
 
@@ -273,10 +274,5 @@
 			border-color: $warn;
 			color: $warn;
 		}
-	}
-
-	.notes {
-		margin: 8px 0 0;
-		white-space: pre-wrap;
 	}
 </style>

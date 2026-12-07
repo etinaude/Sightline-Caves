@@ -54,13 +54,14 @@ service cloud.firestore {
     }
 
     // Optional fields are read with get(key, default), the default being a value that passes.
-    // spacing is the small copy's point spacing in whole cm; scans published before it have
-    // percent instead, which stays allowed so they can still be changed.
+    // spacing is the small copy's point spacing in cm (0.5 to 100, to the mm); scans published
+    // before it have percent instead, which stays allowed so they can still be changed.
+    // attachments are the files added to its Info (each a file as in `files`).
     function valid(d) {
       return d.keys().hasOnly(['name', 'cave', 'notes', 'labels', 'public', 'savedAt',
                                'createdAt', 'updatedAt', 'points', 'smallPoints', 'spacing',
                                'percent', 'levelled', 'walls', 'trims', 'markers', 'merge', 'view',
-                               'mesh', 'source', 'files', 'info', 'format'])
+                               'mesh', 'source', 'files', 'info', 'attachments', 'format'])
         && d.keys().hasAll(['name', 'public', 'files', 'view', 'format'])
         && stringUpTo(d.name, 200) && d.name.size() >= 1
         && d.public is bool
@@ -76,7 +77,8 @@ service cloud.firestore {
         && d.get('updatedAt', request.time) is timestamp
         && d.get('points', 0) is int
         && d.get('smallPoints', 0) is int
-        && d.get('spacing', 1) is int && d.get('spacing', 1) >= 1
+        && d.get('spacing', 1) is number && d.get('spacing', 1) >= 0.5
+        && d.get('spacing', 1) <= 100
         && d.get('percent', 0) is number
         && d.get('levelled', false) is bool
         && d.get('trims', 0) is int
@@ -84,7 +86,8 @@ service cloud.firestore {
         && nullOrMap(d.get('merge', null))
         && nullOrMap(d.get('mesh', null))
         && d.get('source', {}) is map
-        && (d.get('info', null) == null || validInfo(d.info));
+        && (d.get('info', null) == null || validInfo(d.info))
+        && listUpTo(d.get('attachments', []), 100);
     }
 
     match /scans/{id} {

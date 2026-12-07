@@ -228,7 +228,7 @@ def test_manifest_describes_the_files(tmp_path):
     assert manifest['points'] == 5000 and manifest['smallPoints'] == small < 5000
     assert manifest['smallMax'] == publish.SMALL_MAX == 2_000_000
     assert manifest['options'] == [{'spacing': cm, 'points': len(cloudio.thin(xyz, cm / 100))}
-                                   for cm in (2, 3, 5, 8, 10)]
+                                   for cm in (2, 3, 4, 5, 8, 10)]  # and the one asked for
     assert 'percent' not in manifest
     assert manifest['view'] == json.load(open(os.path.join(out, 'view.json')))
     assert manifest['mesh'] is None and manifest['files']['mesh'] is None
@@ -256,15 +256,52 @@ def test_command_line_reports_progress_as_json(tmp_path):
     assert all('log' in e or 'done' in e for e in events) and any('progress' in e for e in events)
     small = len(cloudio.thin(cloudio.read_cloud(cloud)[0], 0.01))
     assert events[-1] == {'done': {'points': 3000, 'smallPoints': small, 'spacing': 1}}
-    for i, bad in enumerate(('0', '101', '2.5', '-3', 'x', '\u00b3')):
+    for i, bad in enumerate(('0', '0.4', '101', '2.55', '-3', 'x', '\u00b3', '\u0665', '1e1')):
         run = subprocess.run([sys.executable, script, 'prepare', f'--spacing={bad}', cloud,
                               str(tmp_path / f'bad{i}')], capture_output=True, text=True,
                              timeout=60)
         assert run.returncode == 2 and not os.path.exists(tmp_path / f'bad{i}'), bad
-        assert 'whole number of centimetres' in run.stderr
+        assert 'centimetres from 0.5 to 100' in run.stderr
     missing = subprocess.run([sys.executable, script, 'prepare', '--json', cloud + '.no',
                               str(tmp_path / 'out3')], capture_output=True, text=True, timeout=60)
     assert missing.returncode == 1 and 'error' in json.loads(missing.stdout.splitlines()[-1])
+
+
+def test_spacing_is_centimetres_to_the_millimetre():
+    """From the page (a number) or the query string and command line (text): a whole number
+    comes back as an int, so 5, 5.0 and '5' name the same copies."""
+    p = publish.parse_spacing
+    assert p(5) == p(5.0) == p('5') == p('5.0') == 5 and isinstance(p('5.0'), int)
+    assert p(2.5) == p('2.5') == 2.5 and p(0.5) == 0.5 and p(100) == 100 and p('12.3') == 12.3
+    for bad in (0, 0.4, 100.1, 2.55, -3, True, None, 'x', '', ' 5', '5 ', '\u0665',
+                float('nan'), float('inf'), [5]):
+        assert p(bad) is None, bad
+
+
+def test_a_spacing_between_the_counted_ones_is_counted_too():
+    xyz = tunnel(20_000, seed=7)[0]
+    spacing, keep, options = publish.small_copy(xyz, 2.5)
+    assert spacing == 2.5 and np.array_equal(keep, cloudio.thin(xyz, 0.025))
+    assert [o['spacing'] for o in options] == [2, 2.5, 3, 5, 8, 10]
+    assert options[1]['points'] == len(keep)
+
+
+def test_raw_from_reuses_every_point(tmp_path):
+    """--raw-from links (or copies) another spacing's raw.laz rather than writing it again."""
+    out, _ = prepare(tmp_path, *tunnel(5000), spacing=5)
+    raw = os.path.join(out, 'raw.laz')
+    other = str(tmp_path / 'other')
+    args = argparse.Namespace(cloud=str(tmp_path / 'in.pcd'), out=other, walls=None, label=None,
+                              spacing=2.5, name='cave', raw_from=raw)
+    publish.run_prepare(args, publish._quiet)
+    with open(raw, 'rb') as a, open(os.path.join(other, 'raw.laz'), 'rb') as b:
+        assert a.read() == b.read()
+    with open(os.path.join(other, 'manifest.json')) as f:
+        assert json.load(f)['spacing'] == 2.5
+    # Gone (pruned meanwhile): written again.
+    args.out, args.raw_from = str(tmp_path / 'third'), str(tmp_path / 'gone.laz')
+    publish.run_prepare(args, publish._quiet)
+    assert os.path.getsize(os.path.join(args.out, 'raw.laz')) == os.path.getsize(raw)
 
 
 def test_prune_keeps_the_newest_within_the_limit(tmp_path):
@@ -353,6 +390,19 @@ def test_server_prepares_and_serves_the_copies(site, scans):
     assert json.loads(api(site, f'{base}?spacing=8')[2]) == {'state': 'none'}
     assert api(site, f'{base}/raw.laz?spacing=8')[0] == 404
     assert api(site, f'{base}/cancel?spacing=8', 'POST')[0] == 200
+    # One to the millimetre: made reusing the raw.laz above (the same points); 2.50 is 2.5.
+    assert json.loads(api(site, base, 'POST', {'spacing': 2.5})[2])['state'] in (
+        'queued', 'running', 'done')
+    state = wait_published(site, big['id'], '2.50')
+    assert state['state'] == 'done' and state['manifest']['spacing'] == 2.5, state
+    assert api(site, f'{base}/raw.laz?spacing=2.5')[2] == got['raw.laz']
+    scan = site.library.get(big['id'])
+    linked = [os.stat(os.path.join(site._publish_folder(scan, cm), 'raw.laz')).st_ino
+              for cm in (3, 2.5)]
+    assert linked[0] == linked[1]
+    for bad in ('2.55', '0.4', '101', 'x'):
+        status, _, body = api(site, f'{base}?spacing={bad}')
+        assert status == 400 and 'to the millimetre' in json.loads(body)['error'], bad
 
 
 def test_server_publish_without_walls(site):
@@ -402,13 +452,13 @@ def test_old_copies_are_made_again(site):
 def test_server_refuses_bad_requests(site):
     big = listing(site)['big_room']
     base = f'library/{big["id"]}/publish'
-    for spacing in (0, 101, '3', 2.5, True, None, [3]):
+    for spacing in (0, 0.4, 101, '3', 2.55, True, None, [3]):
         status, _, body = api(site, base, 'POST', {'spacing': spacing})
         assert status == 400, spacing
-        assert json.loads(body)['error'] == ('Spacing must be a whole number of centimetres from '
-                                             '1 to 100')
-    for query in ('spacing=abc', 'spacing=0', 'spacing=-1', 'spacing=3.0', 'spacing=101',
-                  'spacing=%C2%B3'):
+        assert json.loads(body)['error'] == ('Spacing must be a number of centimetres from 0.5 '
+                                             'to 100, to the millimetre')
+    for query in ('spacing=abc', 'spacing=0', 'spacing=-1', 'spacing=3.05', 'spacing=101',
+                  'spacing=%C2%B3', 'spacing=1e1'):
         assert api(site, f'{base}?{query}')[0] == 400, query
     for name in ('secret.txt', '..%2Fview.json', 'mesh.bin', 'view.bin'):
         status, _, body = api(site, f'{base}/{name}?spacing=3')

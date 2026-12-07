@@ -84,7 +84,12 @@ class Scan:
         self.report = None
         self.markers = []
         self.problem = None
-        self.tags = []                         # the Info tab's tags, from info.json
+        self.info = None                       # the Info tab's info.json (info.py), if any
+        self.tags = []                         # its tags
+
+    def set_info(self, info):
+        self.info = info
+        self.tags = (info or {}).get('tags', [])
 
     @property
     def key(self):
@@ -98,12 +103,25 @@ class Scan:
             return None
         return hashlib.sha1('\0'.join(parts).encode()).hexdigest()[:24]
 
-    def name(self):
+    def saved_name(self):
+        """The name it was saved as (report.json's), or its folder's or file's."""
         r = self.report or {}
         name = os.path.basename(self.path)
         if self.kind == 'cloud':
             name = os.path.splitext(name)[0]
         return str(r.get('name') or name)
+
+    def name(self):
+        """The Info tab's name for it, or the saved one."""
+        return (self.info or {}).get('name') or self.saved_name()
+
+    def detail(self, key):
+        """Its cave or notes: the Info tab's once set there (if only to nothing), else the
+        save's (report.json)."""
+        mine = (self.info or {}).get(key)
+        if mine is not None:
+            return mine or None
+        return str((self.report or {}).get(key) or '').strip() or None
 
     def labels(self):
         """The source scans' names, in the order of the cloud's `source` field."""
@@ -151,8 +169,7 @@ class Scan:
         labels = self.labels()
         return {
             'id': self.id, 'kind': self.kind, 'folder': self.rel, 'name': self.name(),
-            'cave': str(r.get('cave') or '').strip() or None,
-            'notes': str(r.get('notes') or '').strip() or None,
+            'cave': self.detail('cave'), 'notes': self.detail('notes'),
             'saved': r.get('saved') or r.get('created'), 'modified': modified,
             'points': points, 'size': size, 'scans': len(labels) if self.report else None,
             'walls': bool(self.walls), 'levelled': bool(r.get('levelled')),
@@ -165,8 +182,9 @@ class Scan:
         }
 
     def details(self, cache):
-        return {**self.summary(cache), 'path': self.path, 'report': self.report,
-                'labels': self.labels(), 'markers_list': self.markers, 'files': self.files(),
+        return {**self.summary(cache), 'saved_name': self.saved_name(), 'path': self.path,
+                'report': self.report, 'labels': self.labels(), 'markers_list': self.markers,
+                'files': self.files(),
                 'level': {'up': [0, 0, 1], 'from': 'saved'} if (self.report or {}).get('levelled')
                 else None, **scaninfo.state(self)}
 
@@ -206,7 +224,7 @@ def classify(root, folder):
         scan.markers = [x for x in (m or {}).get('markers', []) if isinstance(x, dict)
                         and isinstance(x.get('p'), list) and len(x['p']) == 3]
         if scaninfo.FILE in has:
-            scan.tags = (scaninfo.read(folder) or {}).get('tags', [])
+            scan.set_info(scaninfo.read(folder))
         return scan
 
     # A final scan (finish.py save): report.json with its name, and <name>.pcd.

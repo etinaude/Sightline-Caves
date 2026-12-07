@@ -174,6 +174,7 @@ export type ScanReportT = ReportT & {
 };
 
 export type ScanDetailT = ScanT & {
+	saved_name: string; // the name it was saved as: its name when the Info tab gives none
 	path: string;
 	report: ScanReportT | null;
 	labels: string[];
@@ -183,14 +184,22 @@ export type ScanDetailT = ScanT & {
 	build: BuildT | null;
 } & InfoStateT;
 
-// A local scan's Info (server.py's /info, and part of its details): info.json, its photo, and
+// A file in a local scan's folder: its name, bytes, and when it was changed (ns).
+export type LocalFileT = { name: string; size: number; modified: number };
+
+// A local scan's Info (part of its details): info.json, its photo, the files added to it, and
 // whether they can be written (not in a read-only folder, nor for a loose file, `info_problem`).
 export type InfoStateT = {
 	info: InfoT | null;
-	info_photo: { name: string; size: number; modified: number } | null;
+	info_photo: LocalFileT | null;
+	info_files: LocalFileT[];
 	info_writable: boolean;
 	info_problem: string | null;
 };
+
+// What server.py's /info answers: the Info, and the scan's name, cave, notes and tags as it
+// now makes them.
+export type InfoAnswerT = InfoStateT & Pick<ScanT, 'name' | 'cave' | 'notes' | 'tags'>;
 
 // ------------------------------------------------------------ the online library (Firebase)
 
@@ -237,7 +246,7 @@ export type CloudScanT = {
 	updatedAt: Date | null;
 	points: number;
 	smallPoints: number;
-	spacing?: number; // the small copy's point spacing (cm); missing on scans published before it
+	spacing?: number; // the small copy's point spacing (cm, to the mm); missing on older scans
 	percent?: number; // those scans' share of the points instead (1-10)
 	levelled: boolean;
 	walls: WallsInfoT | null;
@@ -248,6 +257,7 @@ export type CloudScanT = {
 	mesh: MeshHeaderT | null;
 	source: { folder: string; kind: ScanKindT; key: string | null } | null;
 	info?: CloudInfoT | null; // the Info tab's; missing on scans published before it
+	attachments?: CloudFileT[] | null; // the files added in the Info tab, to download
 	// The owner can delete the full copy, the walls and the picture (ScanEdit); the viewer's points
 	// and the small copy always stay.
 	files: {

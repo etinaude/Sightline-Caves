@@ -1,19 +1,25 @@
 <script lang="ts">
-	// A scan's Info as everyone sees it (the website, and the editor signed out): the entrance
-	// photo, the tags, the description, and the entrance on a small map with its coordinates.
+	// A scan's Info as everyone sees it (the website, and the editor signed out): the notes, the
+	// entrance photo, the tags, the description, the entrance on a small map with its coordinates,
+	// and the files added, to download. (Its name and cave are the panel's title.)
 	import EntranceMap from '#lib/components/EntranceMap.svelte';
 	import Tag from '#lib/components/Tag.svelte';
+	import { fmtSize } from '#lib/files.ts';
 	import { fmtCoords, knownTags, osmLink, type CloudInfoT } from '#lib/info.ts';
 
 	let {
 		info,
 		photo = null,
 		approx = false,
+		notes = null,
+		files = [],
 		noEntrance
 	}: {
 		info: Pick<CloudInfoT, 'description' | 'tags' | 'entrance'> | null | undefined;
 		photo?: string | null; // its link
 		approx?: boolean; // the entrance is only roughly there (to about a kilometre)
+		notes?: string | null; // about the scan
+		files?: { name: string; size: number; href: string }[];
 		noEntrance: string; // what to say when there's no entrance to show
 	} = $props();
 
@@ -32,6 +38,13 @@
 		}
 	}
 </script>
+
+{#if notes}
+	<section>
+		<h2>Notes</h2>
+		<p class="text">{notes}</p>
+	</section>
+{/if}
 
 {#if photo}
 	<section class="photo">
@@ -79,8 +92,48 @@
 	{/if}
 </section>
 
+{#if files.length}
+	<section>
+		<h2>Files</h2>
+		<ul class="files">
+			{#each files as f (f.name)}
+				<li>
+					<a href={f.href} download={f.name} title="Download {f.name}">{f.name}</a>
+					<span>{fmtSize(f.size)}</span>
+				</li>
+			{/each}
+		</ul>
+	</section>
+{/if}
+
 <style lang="scss">
 	@use 'variables' as *;
+
+	ul.files {
+		list-style: none;
+		padding: 0;
+		margin: 0;
+
+		li {
+			display: flex;
+			justify-content: space-between;
+			gap: 8px;
+			padding: 2px 0;
+			font-size: 13px;
+		}
+
+		a {
+			color: $accent;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+
+		span {
+			color: $muted;
+			flex: none;
+		}
+	}
 
 	.photo {
 		a {

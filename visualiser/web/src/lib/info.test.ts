@@ -1,17 +1,24 @@
 import { describe, expect, test } from 'bun:test';
 import {
 	emptyInfo,
+	fileName,
 	fmtCoords,
+	freeName,
 	hasInfo,
+	hasLocalInfo,
+	hasOnlineInfo,
 	knownTags,
 	parseCoords,
 	roughly,
 	sameCloud,
 	sortTags,
+	TAG_GROUPS,
 	TAGS,
 	toCloud,
+	typeOf,
 	type InfoT
 } from './info.ts';
+import type { CloudScanT, ScanDetailT } from './types/types.ts';
 
 const at = (text: string) => {
 	const p = parseCoords(text);
@@ -69,6 +76,14 @@ describe('tags', () => {
 			expect(t.label && t.tip && t.icon).toBeTruthy();
 			expect(t.icon).toMatch(/^M[\d\s.,MmLlHhVvCcSsQqTtAaZz-]+$/);
 		}
+	});
+
+	test('each in a group shown, and each group with tags; the cave itself first', () => {
+		const groups = TAG_GROUPS.map((g) => g.id);
+		for (const t of TAGS) expect(groups).toContain(t.group);
+		for (const g of groups) expect(TAGS.some((t) => t.group === g)).toBe(true);
+		expect(groups[0]).toBe('cave');
+		expect(TAGS.filter((t) => t.group === 'cave').map((t) => t.id)).toContain('through-trip');
 	});
 
 	test('sorted in the list order, unknown ones kept at the end', () => {
@@ -129,5 +144,70 @@ describe('online info', () => {
 
 	test('formats coordinates', () => {
 		expect(fmtCoords({ lat: 51.2, lon: -2.3456789 })).toBe('51.20000, -2.34568');
+	});
+});
+
+describe('whether the Info tab has anything', () => {
+	const none = { description: '', tags: [], entrance: null };
+	const online = (over: Partial<CloudScanT> = {}) =>
+		({ info: none, notes: '', attachments: null, files: {}, ...over }) as CloudScanT;
+	const local = (over: Partial<ScanDetailT> = {}) =>
+		({ info: none, notes: '', info_photo: null, info_files: [], ...over }) as ScanDetailT;
+
+	test('online: the Info, the entrance photo, the notes or a file', () => {
+		expect(hasOnlineInfo(online())).toBe(false);
+		expect(hasOnlineInfo(online({ info: null }))).toBe(false);
+		expect(hasOnlineInfo(online({ notes: 'Wet' }))).toBe(true);
+		expect(hasOnlineInfo(online({ attachments: [] }))).toBe(false);
+		const f = { name: 'a.pdf', size: 1, contentType: '', path: '', url: '' };
+		expect(hasOnlineInfo(online({ attachments: [f] }))).toBe(true);
+		expect(hasOnlineInfo(online({ files: { entrance: f } as CloudScanT['files'] }))).toBe(true);
+		expect(hasOnlineInfo(online({ info: { ...none, tags: ['bats'] } }))).toBe(true);
+	});
+
+	test('here: the Info, its photo, the notes or a file', () => {
+		expect(hasLocalInfo(local())).toBe(false);
+		expect(hasLocalInfo(local({ notes: 'Wet' }))).toBe(true);
+		const f = { name: 'a.pdf', size: 1, modified: 0 };
+		expect(hasLocalInfo(local({ info_photo: { ...f, name: 'photo.jpg' } }))).toBe(true);
+		expect(hasLocalInfo(local({ info_files: [f] }))).toBe(true);
+	});
+});
+
+describe('files added to the Info', () => {
+	test('names any system can save, as info.py checks them', () => {
+		expect(fileName('Survey 2026.pdf')).toBe('Survey 2026.pdf');
+		expect(fileName('a/b\\c:d?.txt')).toBe('a_b_c_d_.txt');
+		expect(fileName('.hidden')).toBe('hidden');
+		expect(fileName('notes. ')).toBe('notes');
+		expect(fileName('...')).toBe('file');
+		expect(fileName('con.txt')).toBe('_con.txt');
+		expect(fileName('Con')).toBe('_Con');
+		expect(fileName('console.txt')).toBe('console.txt');
+		expect(fileName('Cafe\u0301.txt')).toBe('Caf\u00e9.txt'); // as one character
+	});
+
+	test('a long name is cut from its end, keeping the extension', () => {
+		const long = fileName(`${'x'.repeat(200)}.pdf`);
+		expect([...long].length).toBe(120);
+		expect(long).toEndWith('x.pdf');
+		expect([...fileName('🦇'.repeat(130))].length).toBe(120); // characters, not UTF-16 units
+	});
+
+	test('a name taken already gets a number, ignoring case', () => {
+		expect(freeName('a.pdf', [])).toBe('a.pdf');
+		expect(freeName('a.pdf', ['A.PDF'])).toBe('a (2).pdf');
+		expect(freeName('a.pdf', ['a.pdf', 'a (2).pdf'])).toBe('a (3).pdf');
+		expect(freeName('notes', ['notes'])).toBe('notes (2)');
+		const long = `${'x'.repeat(116)}.pdf`;
+		const next = freeName(long, [long]);
+		expect(next).toEndWith(' (2).pdf');
+		expect([...next].length).toBeLessThanOrEqual(120);
+	});
+
+	test('what a file is, for Storage', () => {
+		expect(typeOf('Survey.PDF')).toBe('application/pdf');
+		expect(typeOf('a.tar.gz')).toBe('application/octet-stream');
+		expect(typeOf('README')).toBe('application/octet-stream');
 	});
 });

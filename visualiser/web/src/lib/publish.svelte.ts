@@ -1,14 +1,16 @@
 // Publishing a scan from this computer to the online library. The local server prepares its two
 // copies (publish.py: every point as LAZ, and a thinned copy for the viewer), then the browser
-// uploads them to Storage and writes the scan's document last, so a scan is never listed before
-// all its files are there. A failed or cancelled upload can be retried: what was sent is kept.
-// The picture is turned into WebP on the way, which is several times smaller than the PNG made.
+// uploads them to Storage, with the Info tab's photo and files, and writes the scan's document
+// last (named and described as its Info says), so a scan is never listed before all its files
+// are there. A failed or cancelled upload can be retried: what was sent is kept. The picture is
+// turned into WebP on the way, which is several times smaller than the PNG made.
 import { api, apiJson, message } from '#lib/api.ts';
 import { disposition, toThumb } from '#lib/files.ts';
 import { cloud, removeOtherUploads } from '#lib/cloud.svelte.ts';
 import { fbMessage, fileStore, firebase } from '#lib/firebase.ts';
 import { toCloud } from '#lib/info.ts';
-import { uploadPhoto } from '#lib/info.svelte.ts';
+import { uploadAttachment, uploadPhoto } from '#lib/info.svelte.ts';
+import { SPACING } from '#lib/spacing.ts';
 import type {
 	CloudFileT,
 	CloudScanT,
@@ -18,19 +20,13 @@ import type {
 	ScanDetailT
 } from '#lib/types/types.ts';
 
+// What the Publish page asks (the name, cave and notes are the Info tab's).
 export type FormT = {
-	name: string;
-	cave: string;
-	notes: string;
 	labels: string[];
 	public: boolean;
 };
 
 export type StageT = 'idle' | 'preparing' | 'ready' | 'uploading' | 'done' | 'failed';
-
-// The small copy's point spacings offered (cm), and the default: as publish.py's.
-export const SPACINGS = [2, 3, 5, 8, 10];
-export const SPACING = 5;
 
 // Small files first, so most of the work left is the one big file.
 const ORDER: PublishPartT[] = ['thumb', 'view', 'mesh', 'small', 'raw'];
@@ -103,7 +99,7 @@ class Publisher {
 	#task: { cancel(): boolean } | null = null;
 	#cancelled = false;
 	#target: { docId: string; folder: string } | null = null;
-	#uploaded = new Map<PublishPartT | 'entrance', CloudFileT>();
+	#uploaded = new Map<string, CloudFileT>(); // by part, 'entrance', or `file:${name}:${size}`
 
 	get manifest(): ManifestT | null {
 		return this.build?.manifest ?? null;
@@ -172,7 +168,8 @@ class Publisher {
 			const parts = ORDER.filter((p) => m.files[p]);
 			const sizes = new Map(parts.map((p) => [p, this.#uploaded.get(p)?.size ?? m.files[p]!.size]));
 			const sum = (ps: PublishPartT[]) => ps.reduce((n, p) => n + sizes.get(p)!, 0);
-			this.total = sum(parts);
+			const added = detail.info_files.reduce((n, f) => n + f.size, 0); // the Info's files
+			this.total = sum(parts) + added;
 			for (const part of parts) {
 				let f = m.files[part]!;
 				const before = sum(parts.slice(0, parts.indexOf(part)));
@@ -188,7 +185,7 @@ class Publisher {
 					f = { ...f, name: pic.name, size: pic.blob.size, contentType: pic.blob.type };
 					blob = pic.blob;
 					sizes.set(part, f.size);
-					this.total = sum(parts);
+					this.total = sum(parts) + added;
 				}
 				const ref = st.ref(storage, `${folder}/${f.name}`);
 				const task = st.uploadBytesResumable(ref, blob, {
@@ -196,7 +193,7 @@ class Publisher {
 					cacheControl: 'public, max-age=31536000, immutable',
 					contentDisposition:
 						part === 'raw' || part === 'small'
-							? disposition(part === 'small' ? `${form.name} (small)` : form.name, f.name)
+							? disposition(part === 'small' ? `${detail.name} (small)` : detail.name, f.name)
 							: undefined
 				});
 				this.#task = task;
@@ -212,11 +209,32 @@ class Publisher {
 				const url = await st.getDownloadURL(ref);
 				this.#uploaded.set(part, { ...f, path: ref.fullPath, url });
 			}
-			// The Info tab's photo of the entrance goes with them.
+			// The Info tab's photo of the entrance, and its files, go with them.
 			const photo = detail.info_photo && detail.info?.photo;
 			if (photo && !this.#uploaded.has('entrance')) {
+				if (this.#cancelled) throw new Error('Cancelled');
 				this.current = photo;
 				this.#uploaded.set('entrance', await uploadPhoto(this.scanId, folder, photo));
+			}
+			let before = sum(parts);
+			for (const a of detail.info_files) {
+				const key = `file:${a.name}:${a.size}`;
+				this.sent = before;
+				if (!this.#uploaded.has(key)) {
+					if (this.#cancelled) throw new Error('Cancelled');
+					this.current = a.name;
+					const at = before;
+					const up = await uploadAttachment(
+						this.scanId,
+						folder,
+						a.name,
+						(bytes) => (this.sent = at + bytes),
+						(task) => (this.#task = task)
+					);
+					this.#task = null;
+					this.#uploaded.set(key, up);
+				}
+				before += a.size;
 			}
 			this.sent = this.total;
 			this.current = '';
@@ -224,9 +242,9 @@ class Publisher {
 				[...ORDER, 'entrance' as const].map((p) => [p, this.#uploaded.get(p) ?? null])
 			) as CloudScanT['files'];
 			const data = {
-				name: form.name.trim(),
-				cave: form.cave.trim() || null,
-				notes: form.notes.trim() || null,
+				name: detail.name,
+				cave: detail.cave ?? null,
+				notes: detail.notes ?? null,
 				labels: form.labels,
 				public: form.public,
 				...facts(detail, m),
@@ -239,6 +257,7 @@ class Publisher {
 				mesh: m.mesh,
 				files,
 				info: detail.info ? toCloud(detail.info) : undefined, // the Info tab's, as saved
+				attachments: detail.info_files.map((a) => this.#uploaded.get(`file:${a.name}:${a.size}`)!),
 				format: 1
 			};
 			await fs.setDoc(fs.doc(db, 'scans', docId), data);

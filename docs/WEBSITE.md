@@ -26,8 +26,10 @@ published from the editor (`scripts/map_merge.sh`, see
 ```
 
 A scan with [Info](MAP_MERGE.md#the-info-tab) has a second tab for visitors, **Info**: the
-cave's entrance on a map, a photo of it, a description and tags (wet, tight squeezes, private
-land, good starter cave…). Its entrance is shown only as exactly as the owner chose when saving
+scan's notes, the cave's entrance on a map, a photo of it, a description, tags (through trip, wet,
+tight squeezes, private land, good starter cave…) and files to download (a survey, a trip
+report…). It's read-only here, even for the owner: the name, cave, notes and the rest are changed
+in the editor's Info tab and sent with *Update online info*. Its entrance is shown only as exactly as the owner chose when saving
 it: within about 1 km (the default), exactly, or not at all. The map's tiles come from
 OpenStreetMap (or OpenTopoMap, for contours), credited in its corner, and load only when the tab
 is opened. They are free for light use under their tile policies; a busy site would need a tile
@@ -135,10 +137,13 @@ are deployed, so it never appears in the app.
   `meta/owner`, which only the owner may read. Anyone else is signed out again at once: signing
   in gives them nothing the rules would allow anyway.
 - Storage takes only the expected file names: `raw.*`, `small.*`, `view.bin.gz`, `mesh.bin.gz`,
-  `thumb.png` or `thumb.webp`, and `entrance.webp` or `entrance.jpg`. A rules change (as when
-  WebP pictures or the Info tab came in) needs `scripts/map_merge_firebase.sh deploy`.
+  `thumb.png` or `thumb.webp`, and `entrance.webp` or `entrance.jpg`; and, in a `files/` folder,
+  the files added to a scan's Info: any name without characters a system can't save, not hidden,
+  under 500 MB. A rules change (as when WebP pictures, the Info tab, or its files and spacings to
+  the millimetre came in) needs `scripts/map_merge_firebase.sh deploy`.
 - A scan's `info` is checked too: only its known fields, a description of up to 5000 characters,
-  up to 32 tags, and an entrance with a real latitude, longitude and altitude, or none. Unless the
+  up to 32 tags, and an entrance with a real latitude, longitude and altitude, or none; and its
+  `attachments`, at most 100. Unless the
   owner chose *Exact*, the editor rounds the entrance to 0.01° (about 1 km) and drops the
   altitude before it goes online, so the exact position never leaves the computer; the photo is
   a fresh copy, without the camera's details (GPS included).
@@ -219,10 +224,12 @@ blobbier, not emptier: the real map looks as solid at 5 cm as at 2 cm. Under 10,
 Publish page says the scan may look coarse online.
 
 The viewer handles about 2 million points well (about 30 MB in the browser), so the small copy
-keeps at most that: at 5 cm that's about 270 m of passage, at 10 cm about 1.1 km. Spacings that
-would keep more aren't offered, and past 10 cm the whole centimetre that fits is used. The scan's
-document keeps the spacing used, `spacing`, in whole centimetres (scans published before it have
-`percent`, the share of the points kept, instead).
+keeps at most that: at 5 cm that's about 270 m of passage, at 10 cm about 1.1 km. A spacing that
+would keep more gives way to the next of 2, 3, 5, 8 and 10 cm that fits, and past 10 cm to the
+whole centimetre that fits. Any spacing from 0.5 to 100 cm can be asked for, to the millimetre
+(a slider and a box on the Publish page). The scan's document keeps the spacing used, `spacing`,
+in centimetres (scans published before it have `percent`, the share of the points kept,
+instead).
 
 **The download.** *Download scan*, in the footer of a scan's panel (bottom left, on every tab, for
 everyone), saves one zip named after the scan. It holds one folder, with only what the scan has:
@@ -236,6 +243,7 @@ everyone), saves one zip named after the scan. It holds one folder, with only wh
 | `markers.json`, `markers.csv` | The markers, as a saved scan has them: name, x y z (the points' frame), note |
 | `scan.json` | Its details: name, cave, notes, the page's link, labels (a point's `point_source_id` indexes them), point counts, how the small copy was thinned, levelled, the merge's fit table, trims, walls, the number of markers, its bounds and dates |
 | `info.json`, `entrance.*` | Its Info (description, tags, the entrance in WGS84 degrees) and the entrance photo, when it has them |
+| `files/` | The files added to its Info, as they were uploaded (the README lists them) |
 | `picture.webp` | The picture from above |
 
 The website has no server, so the zip is made in the browser from the files in Storage, with
@@ -250,12 +258,15 @@ page asks first. The code is `src/lib/download.ts` and `components/DownloadButto
 **The pictures** in the list are WebP, at most 640 × 400: several times smaller than PNG, which
 matters with a page of them.
 
-**The Info** is a field of the scan's document, and its photo one of its files:
+**The Info** is a field of the scan's document, its photo one of its files, and the files
+added to it a list beside them (the name, cave and notes are the document's own fields, set from
+the Info):
 
 | Where | What |
 |---|---|
 | `scans/{id}.info` | `description`, `tags` (ids such as `wet`, `squeeze`, `starter`), `entrance` (`lat`, `lon`, `alt`, or null) and `entranceApprox` (true when rounded to about 1 km). Missing on scans published before the Info tab, and when a scan has none |
 | `scans/{id}.files.entrance` | The entrance photo, like the other files: `scans/{id}/{upload}/entrance.webp` (or `.jpg`), at most 1600 px across |
+| `scans/{id}.attachments` | The files added, each like the other files (`name`, `size`, `contentType`, `path`, `url`), in `scans/{id}/{upload}/files/`: downloaded under their own names, never shown in the page. *Update online info* uploads only the ones that changed, into a new upload folder, so they may be in more than one |
 
 **Next steps:**
 

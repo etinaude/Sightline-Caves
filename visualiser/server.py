@@ -41,7 +41,7 @@ import threading
 import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 import cloudio
 import info as scaninfo
@@ -538,13 +538,31 @@ class App:
             shutil.rmtree(folder, ignore_errors=True)
             labels = [f'--label={label}' for label in scan.labels()] if scan.report else []
             walls = [f'--walls={scan.walls}'] if scan.walls else []
+            raw = self._raw_made(scan, folder)
+            raw = [f'--raw-from={raw}'] if raw else []
             tmp = f'{folder}.part{os.getpid()}'
             cmd = [sys.executable, os.path.join(HERE, 'publish.py'), 'prepare', '--json',
-                   f'--spacing={spacing}', f'--name={scan.name()}', *walls, *labels, '--',
+                   f'--spacing={spacing}', f'--name={scan.name()}', *walls, *labels, *raw, '--',
                    scan.cloud, tmp]
             build = Build(key, cmd, tmp, folder, 0, 'publish', 'manifest.json')
             self._queue(build)
         return build
+
+    def _raw_made(self, scan, folder):
+        """raw.laz made already for another spacing of the same scan (the same cloud, so every
+        point is the same), for publish.py to reuse; None if there's none."""
+        prefix = os.path.basename(folder).rsplit('-s', 1)[0] + '-s'
+        try:
+            names = sorted(os.listdir(self.publish_cache))
+        except OSError:
+            return None
+        for name in names:
+            other = os.path.join(self.publish_cache, name)
+            raw = os.path.join(other, 'raw.laz')
+            if (name.startswith(prefix) and '.part' not in name and other != folder
+                    and os.path.isfile(raw) and self._manifest(other) is not None):
+                return raw
+        return None
 
     def publish_state(self, scan, spacing):
         """The preparation's status, with the manifest once it's made, or {'state': 'none'}."""
@@ -684,13 +702,20 @@ def _markers(value):
 
 
 def _spacing(value, text=False):
-    """The small copy's point spacing: whole centimetres from 1 to 100 (the page sends a JSON
-    number, the query string text)."""
-    if text and isinstance(value, str) and value.isascii() and value.isdigit():
-        value = int(value)
-    if type(value) is not int or not 1 <= value <= 100:
-        raise HttpError(400, 'Spacing must be a whole number of centimetres from 1 to 100')
-    return value
+    """The small copy's point spacing: centimetres from 0.5 to 100, to the millimetre (the page
+    sends a JSON number, the query string text)."""
+    spacing = publish.parse_spacing(value) if text or not isinstance(value, str) else None
+    if spacing is None:
+        raise HttpError(400, 'Spacing must be a number of centimetres from 0.5 to 100, to the '
+                             'millimetre')
+    return spacing
+
+
+def _attachment(name):
+    """Content-Disposition to save a file as name: an ASCII name for old browsers, and the real
+    one (RFC 6266), so any name fits in a header."""
+    plain = re.sub(r'[^\x20-\x7e]|["\\]', '_', name)
+    return f"attachment; filename=\"{plain}\"; filename*=UTF-8''{quote(name, safe='')}"
 
 
 def _text(value, most):
@@ -962,9 +987,8 @@ class Handler(BaseHTTPRequestHandler):
             path = lib.scan_file(scan, rest[1])
             if path is None:
                 raise HttpError(404, 'No such file in this scan')
-            name = rest[1].replace('"', '')
             return self._send_file(path, 'application/octet-stream',
-                                   [('Content-Disposition', f'attachment; filename="{name}"')])
+                                   [('Content-Disposition', _attachment(rest[1]))])
         if rest[:1] == ['publish']:
             return self._publish(scan, rest[1:], query, get)
         if rest[:1] == ['info']:
@@ -1001,14 +1025,21 @@ class Handler(BaseHTTPRequestHandler):
         raise HttpError(404, 'Not found')
 
     def _info(self, scan, rest, get):
-        """The Info tab's info.json and entrance photo, in the scan's own folder (info.py). The
-        page offers changing them only to whoever can edit (signed in, as for Edit)."""
+        """The Info tab's info.json, entrance photo and files, in the scan's own folder (info.py).
+        The page offers changing them only to whoever can edit (signed in, as for Edit). Each
+        answer is the Info as it now is, with the scan's name, cave, notes and tags that it sets."""
         def answer():
-            return self._send(200, scaninfo.state(scan))
+            if scan.kind != 'cloud':
+                scan.set_info(scaninfo.read(scan.dir))
+            return self._send(200, {**scaninfo.state(scan), 'name': scan.name(),
+                                    'cave': scan.detail('cave'), 'notes': scan.detail('notes'),
+                                    'tags': scan.tags})
         if rest == [] and get:
             return answer()
         why = scaninfo.problem(scan)
         try:
+            if len(rest) == 2 and rest[0] == 'files':
+                return self._info_file(scan, rest[1], why, answer)
             if rest == [] and self.command == 'PUT':
                 body = self._json_body()
                 if why:
@@ -1040,6 +1071,32 @@ class Handler(BaseHTTPRequestHandler):
                 return answer()
         except scaninfo.InfoError as e:
             raise HttpError(e.code, str(e))
+        raise HttpError(404, 'Not found')
+
+    def _info_file(self, scan, name, why, answer):
+        """One of the files added to the Info: downloaded, added (or replaced), or taken away."""
+        if self.command in ('GET', 'HEAD'):
+            path = None if why else scaninfo.file_path(scan.dir, name)
+            if path is None:
+                raise HttpError(404, 'No such file')
+            return self._send_file(path, 'application/octet-stream',
+                                   [('Content-Disposition', _attachment(name))])
+        if why:
+            raise scaninfo.InfoError(409, why)
+        if self.command == 'PUT':
+            try:
+                length = int(self.headers.get('Content-Length', ''))
+            except ValueError:
+                raise HttpError(411, 'Content-Length required')
+            try:
+                scaninfo.write_file(scan.dir, name, length, self.rfile.read)
+            except scaninfo.InfoError:
+                self.close_connection = True  # what's left of the body isn't read
+                raise
+            return answer()
+        if self.command == 'DELETE':
+            scaninfo.remove_file(scan.dir, name)
+            return answer()
         raise HttpError(404, 'Not found')
 
     def _json_body(self):

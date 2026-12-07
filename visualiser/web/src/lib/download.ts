@@ -1,7 +1,7 @@
 // A published scan as one zip, made in the browser from its files in Storage (the website has no
 // server of its own): the points (LAZ), the walls (PLY), the markers, its details (JSON), the
-// picture, its Info and entrance photo when it has them, and a short README saying what each file
-// is and how to open it. client-zip streams it: each file is fetched only when the zip gets to it,
+// picture, its Info, entrance photo and the files added to its Info (in files/) when it has them,
+// and a short README saying what each file is and how to open it. client-zip streams it: each file is fetched only when the zip gets to it,
 // and stored as it is (LAZ, WebP and JPEG are compressed already). Chrome and Edge write it
 // straight into the file picked; other browsers build it in memory, then download that.
 import { makeZip, predictLength } from 'client-zip';
@@ -41,6 +41,7 @@ export type NamesT = {
 	info: string | null;
 	entrance: string | null;
 	picture: string | null;
+	attachments?: string | null; // the folder of files added to its Info
 };
 
 const encode = (s: string) => new TextEncoder().encode(s);
@@ -88,6 +89,18 @@ export function infoOf(scan: CloudScanT): InfoT | null {
 		out.entrance = { lat: e.lat, lon: e.lon, alt: isNum(e.alt) ? e.alt : null };
 	if (out.entrance && r.entranceApprox === true) out.entranceApprox = true;
 	return Object.keys(out).length ? out : null;
+}
+
+// The files added to its Info, that really are files, each under a name with no folder in it.
+function attachmentsOf(scan: CloudScanT): CloudFileT[] {
+	const list = (scan as { attachments?: unknown }).attachments;
+	if (!Array.isArray(list)) return [];
+	const seen = new Set<string>();
+	return list
+		.map(fileOf)
+		.filter((f): f is CloudFileT => f !== null)
+		.map((f) => ({ ...f, name: f.name.replace(/[/\\]/g, '_').replace(/^\.+/, '') || 'file' }))
+		.filter((f) => !seen.has(f.name.toLowerCase()) && Boolean(seen.add(f.name.toLowerCase())));
 }
 
 // The walls' file, as long as the document says what's in it.
@@ -256,6 +269,13 @@ export function readme(
 		);
 	if (names.entrance) row(names.entrance, 'A photo of the entrance.');
 	if (names.picture) row(names.picture, 'The picture from above.');
+	const added = attachmentsOf(scan);
+	if (names.attachments && added.length)
+		row(
+			names.attachments,
+			`${added.length === 1 ? 'A file' : `${added.length} files`} added to its Info, as they were:`,
+			...added.map((f) => f.name)
+		);
 
 	out.push('', 'COORDINATES');
 	const parts = ['points', names.walls && 'walls', names.markers && 'markers'].filter(Boolean);
@@ -320,6 +340,7 @@ export function zipPlan(scan: CloudScanT, link: string | null, now = new Date())
 	const entrance = fileOf((scan.files as Record<string, unknown>).entrance);
 	const walls = wallsOf(scan);
 	const info = infoOf(scan);
+	const added = attachmentsOf(scan);
 	const marked = scan.markers.length > 0;
 	const names: NamesT = {
 		raw: raw && `${base}${extOf(raw.name)}`,
@@ -329,7 +350,8 @@ export function zipPlan(scan: CloudScanT, link: string | null, now = new Date())
 		markersCsv: marked ? 'markers.csv' : null,
 		info: info && 'info.json',
 		entrance: entrance && `entrance${extOf(entrance.name)}`,
-		picture: thumb && `picture${extOf(thumb.name)}`
+		picture: thumb && `picture${extOf(thumb.name)}`,
+		attachments: added.length ? 'files/' : null
 	};
 
 	const entries: EntryT[] = [];
@@ -350,6 +372,7 @@ export function zipPlan(scan: CloudScanT, link: string | null, now = new Date())
 	text(names.info, 'the Info', json(info));
 	fetched(names.picture, 'the picture', thumb);
 	fetched(names.entrance, 'the entrance photo', entrance);
+	for (const f of added) fetched(`files/${f.name}`, 'the files', f);
 	if (walls)
 		add(names.walls, 'the walls', {
 			url: walls.file.url,
@@ -371,6 +394,7 @@ export function contents(plan: ZipPlanT): string {
 		has('the markers') && 'the markers',
 		has('the Info') && 'the Info',
 		has('the entrance photo') && 'the entrance photo',
+		has('the files') && 'the files added to its Info',
 		has('the picture') && 'the picture'
 	].filter(Boolean);
 	return `A zip of ${parts.join(', ')}, the details, and a README on using them`;
