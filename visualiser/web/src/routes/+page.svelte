@@ -148,6 +148,7 @@
 									.filter(Boolean)
 									.join(' · ')}
 								badges={cloudBadges(s)}
+								tags={s.info?.tags}
 								flag={s.public ? null : 'Hidden'}
 								foot={account.owner}
 							>
@@ -245,6 +246,7 @@
 									.filter(Boolean)
 									.join(' · ')}
 								badges={localBadges(s)}
+								tags={s.tags}
 								problem={s.problem}
 								foot={Boolean(published) || (configured && s.viewable)}
 							>

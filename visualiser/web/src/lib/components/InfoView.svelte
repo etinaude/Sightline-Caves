@@ -1,0 +1,158 @@
+<script lang="ts">
+	// A scan's Info as everyone sees it (the website, and the editor signed out): the entrance
+	// photo, the tags, the description, and the entrance on a small map with its coordinates.
+	import EntranceMap from '#lib/components/EntranceMap.svelte';
+	import Tag from '#lib/components/Tag.svelte';
+	import { fmtCoords, knownTags, osmLink, type CloudInfoT } from '#lib/info.ts';
+
+	let {
+		info,
+		photo = null,
+		approx = false,
+		noEntrance
+	}: {
+		info: Pick<CloudInfoT, 'description' | 'tags' | 'entrance'> | null | undefined;
+		photo?: string | null; // its link
+		approx?: boolean; // the entrance is only roughly there (to about a kilometre)
+		noEntrance: string; // what to say when there's no entrance to show
+	} = $props();
+
+	let tags = $derived(knownTags(info?.tags));
+	let entrance = $derived(info?.entrance ?? null);
+	let copied = $state(false);
+
+	async function copy() {
+		if (!entrance) return;
+		try {
+			await navigator.clipboard.writeText(fmtCoords(entrance));
+			copied = true;
+			setTimeout(() => (copied = false), 1500);
+		} catch {
+			// No clipboard (an insecure page): the text can still be selected.
+		}
+	}
+</script>
+
+{#if photo}
+	<section class="photo">
+		<a href={photo} target="_blank" rel="noopener" title="The photo at full size">
+			<img src={photo} alt="The cave's entrance" />
+		</a>
+	</section>
+{/if}
+
+{#if tags.length}
+	<section>
+		<ul class="tags" aria-label="Tags">
+			{#each tags as t (t.id)}<li><Tag id={t.id} /></li>{/each}
+		</ul>
+	</section>
+{/if}
+
+{#if info?.description}
+	<section>
+		<h2>Description</h2>
+		<p class="text">{info.description}</p>
+	</section>
+{/if}
+
+<section>
+	<h2>Entrance</h2>
+	{#if entrance}
+		<EntranceMap pin={approx ? null : entrance} area={approx ? entrance : null} />
+		<p class="where">
+			{#if approx}
+				Within about 1 km of {fmtCoords(entrance, 2)}
+			{:else}
+				<button class="coords" title="Copy the coordinates" onclick={copy}>
+					{fmtCoords(entrance)}
+				</button>
+				{#if entrance.alt !== null}<span class="alt">{Math.round(entrance.alt)} m</span>{/if}
+				{#if copied}<span class="ok">Copied</span>{/if}
+			{/if}
+			<a href={osmLink(entrance, approx ? 13 : 16)} target="_blank" rel="noopener">
+				OpenStreetMap ↗
+			</a>
+		</p>
+	{:else}
+		<p class="hint">{noEntrance}</p>
+	{/if}
+</section>
+
+<style lang="scss">
+	@use 'variables' as *;
+
+	.photo {
+		a {
+			display: block;
+			border-radius: $radius;
+			overflow: hidden;
+			border: 1px solid $line;
+
+			&:focus-visible {
+				outline: 2px solid $accent;
+				outline-offset: 2px;
+			}
+		}
+
+		img {
+			display: block;
+			width: 100%;
+			max-height: 260px;
+			object-fit: cover;
+		}
+	}
+
+	.tags {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+
+	.text {
+		margin: 0;
+		white-space: pre-wrap;
+		line-height: 1.5;
+		overflow-wrap: anywhere;
+	}
+
+	.where {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 4px 10px;
+		margin: 8px 0 0;
+		font-size: 13px;
+
+		a {
+			color: $accent;
+			margin-left: auto;
+		}
+	}
+
+	.coords {
+		font: 12.5px $mono;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: $text;
+		cursor: copy;
+
+		&:hover:not(:disabled) {
+			background: none;
+			color: $accent-l;
+		}
+	}
+
+	.alt {
+		color: $muted;
+	}
+
+	.ok {
+		color: $ok;
+		font-size: 12.5px;
+	}
+</style>

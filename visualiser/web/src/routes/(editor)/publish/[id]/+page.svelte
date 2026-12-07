@@ -10,6 +10,7 @@
 	import { apiJson, message, tokenUrl } from '#lib/api.ts';
 	import { cloud, fetchFile, pointsText } from '#lib/cloud.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
+	import InfoSummary from '#lib/components/InfoSummary.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import Progress from '#lib/components/Progress.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
@@ -55,6 +56,7 @@
 	let done = $derived(publisher.scanId === id && publisher.stage === 'done');
 	let tabs = $derived<TabT[]>([
 		{ id: 'view', label: 'View', href: `/local/${id}` },
+		{ id: 'info', label: 'Info', href: `/local/${id}#tab=info` },
 		{ id: 'edit', label: 'Edit', href: `/local/${id}#tab=edit`, disabled: !account.editing },
 		{ id: 'publish', label: 'Publish' }
 	]);
@@ -405,6 +407,7 @@
 					/>
 				{/each}
 			{/if}
+			<InfoSummary {detail} />
 			<p class="sub">Who sees it</p>
 			<Segmented
 				label="Who sees it"

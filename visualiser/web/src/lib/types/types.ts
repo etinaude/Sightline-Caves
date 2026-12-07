@@ -1,4 +1,5 @@
 // What map_merge.sh's server sends (server.py's Job.status() and the files it serves).
+import type { CloudInfoT, InfoT } from '#lib/info.ts';
 
 export type TaskT = 'merge' | 'trim' | 'walls' | 'save';
 export type JobStateT = 'idle' | 'running' | 'done' | 'failed' | 'cancelled';
@@ -153,6 +154,7 @@ export type ScanT = {
 	key: string | null; // of those files: changes when the scan does
 	extent: [number, number, number] | null; // metres, once ready
 	building?: BuildStateT | null;
+	tags: string[]; // the Info tab's (info.json)
 };
 
 export type BuildT = {
@@ -179,6 +181,15 @@ export type ScanDetailT = ScanT & {
 	files: { name: string; size: number }[];
 	level: { up: [number, number, number]; from: 'points' | 'saved' } | null;
 	build: BuildT | null;
+} & InfoStateT;
+
+// A local scan's Info (server.py's /info, and part of its details): info.json, its photo, and
+// whether they can be written (not in a read-only folder, nor for a loose file, `info_problem`).
+export type InfoStateT = {
+	info: InfoT | null;
+	info_photo: { name: string; size: number; modified: number } | null;
+	info_writable: boolean;
+	info_problem: string | null;
 };
 
 // ------------------------------------------------------------ the online library (Firebase)
@@ -236,6 +247,7 @@ export type CloudScanT = {
 	view: ViewHeaderT;
 	mesh: MeshHeaderT | null;
 	source: { folder: string; kind: ScanKindT; key: string | null } | null;
+	info?: CloudInfoT | null; // the Info tab's; missing on scans published before it
 	// The owner can delete the full copy, the walls and the picture (ScanEdit); the viewer's points
 	// and the small copy always stay.
 	files: {
@@ -244,6 +256,7 @@ export type CloudScanT = {
 		raw: CloudFileT | null;
 		mesh: CloudFileT | null;
 		thumb: CloudFileT | null;
+		entrance?: CloudFileT | null; // the Info tab's photo
 	};
 	format: 1;
 };

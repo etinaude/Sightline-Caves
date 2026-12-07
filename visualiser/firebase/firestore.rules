@@ -34,6 +34,25 @@ service cloud.firestore {
       return v is list && v.size() <= max;
     }
 
+    function nullOrNumberIn(v, low, high) {
+      return v == null || (v is number && v >= low && v <= high);
+    }
+
+    // The Info tab's (about the cave): its description, tag ids, and the entrance as the owner
+    // chose to publish it (exact, rounded to about a kilometre, or null).
+    function validInfo(i) {
+      return i is map
+        && i.keys().hasOnly(['description', 'tags', 'entrance', 'entranceApprox'])
+        && stringUpTo(i.get('description', ''), 5000)
+        && listUpTo(i.get('tags', []), 32)
+        && i.get('entranceApprox', false) is bool
+        && (i.get('entrance', null) == null || (i.entrance is map
+          && i.entrance.keys().hasOnly(['lat', 'lon', 'alt'])
+          && i.entrance.lat is number && i.entrance.lat >= -90 && i.entrance.lat <= 90
+          && i.entrance.lon is number && i.entrance.lon >= -180 && i.entrance.lon <= 180
+          && nullOrNumberIn(i.entrance.get('alt', null), -1000, 9000)));
+    }
+
     // Optional fields are read with get(key, default), the default being a value that passes.
     // spacing is the small copy's point spacing in whole cm; scans published before it have
     // percent instead, which stays allowed so they can still be changed.
@@ -41,7 +60,7 @@ service cloud.firestore {
       return d.keys().hasOnly(['name', 'cave', 'notes', 'labels', 'public', 'savedAt',
                                'createdAt', 'updatedAt', 'points', 'smallPoints', 'spacing',
                                'percent', 'levelled', 'walls', 'trims', 'markers', 'merge', 'view',
-                               'mesh', 'source', 'files', 'format'])
+                               'mesh', 'source', 'files', 'info', 'format'])
         && d.keys().hasAll(['name', 'public', 'files', 'view', 'format'])
         && stringUpTo(d.name, 200) && d.name.size() >= 1
         && d.public is bool
@@ -64,7 +83,8 @@ service cloud.firestore {
         && nullOrMap(d.get('walls', null))
         && nullOrMap(d.get('merge', null))
         && nullOrMap(d.get('mesh', null))
-        && d.get('source', {}) is map;
+        && d.get('source', {}) is map
+        && (d.get('info', null) == null || validInfo(d.info));
     }
 
     match /scans/{id} {

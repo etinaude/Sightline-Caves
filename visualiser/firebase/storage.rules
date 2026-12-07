@@ -20,7 +20,7 @@ service firebase.storage {
     match /scans/{scanId}/{upload}/{file} {
       allow read, delete: if isOwner();
       allow create, update: if isOwner()
-        && file.matches('^(raw\\.(laz|las|pcd|ply)|small\\.(ply|pcd|laz)|view\\.bin\\.gz|mesh\\.bin\\.gz|thumb\\.(png|webp))$')
+        && file.matches('^(raw\\.(laz|las|pcd|ply)|small\\.(ply|pcd|laz)|view\\.bin\\.gz|mesh\\.bin\\.gz|thumb\\.(png|webp)|entrance\\.(webp|jpg))$')
         && request.resource.size < 20 * 1024 * 1024 * 1024;
     }
 

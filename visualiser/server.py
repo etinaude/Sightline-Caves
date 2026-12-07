@@ -10,10 +10,11 @@ stray points (a new stage of the map, which Undo drops), make walls (a mesh on t
 stage), and save the current stage, with its walls, as the final scan in a named folder.
 
 The Scans page lists the scans saved in out_root and opens them view-only (library.py): nothing
-it asks for writes there. Their view files are made in a cache folder by `viewdata.py build`
-subprocesses, one at a time and at low priority. A scan can also be opened to edit: a job like a
-merge's, whose one stage is the scan as saved (shown from its view files), finished with the same
-tools and saved, like any other, as a new scan in a new folder.
+it asks for writes there, but for a scan's Info (info.json and its entrance photo, info.py).
+Their view files are made in a cache folder by `viewdata.py build` subprocesses, one at a time
+and at low priority. A scan can also be opened to edit: a job like a merge's, whose one stage is
+the scan as saved (shown from its view files), finished with the same tools and saved, like any
+other, as a new scan in a new folder (its Info copied over).
 
 To publish a scan to the online library, `publish.py prepare` makes its two copies (raw.laz with
 every point, and small.laz, a thinned copy, with the view files the website shows made from it) in
@@ -43,6 +44,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import cloudio
+import info as scaninfo
 import library
 import publish
 
@@ -362,6 +364,11 @@ class App:
 
             def saved(done):
                 job.saved = done
+                # The cave's info goes with it (the Info tab's, as it is now).
+                try:
+                    scaninfo.copy(prior.get('info_dir'), done.get('dir'))
+                except OSError as e:
+                    job.log.append(f"Couldn't copy the info: {e}")
                 # Its thumbnail and view files, so it opens at once from the Scans page.
                 scan = next((s for s in self.library.refresh() if s.path == done.get('dir')),
                             None)
@@ -426,7 +433,8 @@ class App:
             job.source = {'id': scan.id, 'name': scan.name(), 'kind': scan.kind}
             job.prior = {'trims': list(trims) if isinstance(trims, list) else [],
                          'merged_folder': report.get('merged_folder') if final else None,
-                         'folder': scan.rel}
+                         'folder': scan.rel,
+                         'info_dir': None if scaninfo.problem(scan) else scan.dir}
         return job, self.suggest_name(scan)
 
     def suggest_name(self, scan):
@@ -903,8 +911,9 @@ class Handler(BaseHTTPRequestHandler):
         raise HttpError(404, 'Not found')
 
     def _library(self, rest, query, get):
-        """The Scans page. Nothing here writes inside out_root: prepare writes only to the view
-        cache, and edit makes a job (in the server's temporary folder) whose save is a new scan."""
+        """The Scans page. Nothing here writes inside out_root but a scan's Info (_info): prepare
+        writes only to the view cache, and edit makes a job (in the server's temporary folder)
+        whose save is a new scan."""
         app = self.app
         lib = app.library
         if rest == [] and get:
@@ -958,6 +967,8 @@ class Handler(BaseHTTPRequestHandler):
                                    [('Content-Disposition', f'attachment; filename="{name}"')])
         if rest[:1] == ['publish']:
             return self._publish(scan, rest[1:], query, get)
+        if rest[:1] == ['info']:
+            return self._info(scan, rest[1:], get)
         if rest == ['reveal'] and self.command == 'POST':
             subprocess.Popen(['xdg-open', scan.dir], stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -987,6 +998,48 @@ class Handler(BaseHTTPRequestHandler):
                                 else 'Not prepared yet')
             return self._send_file(path, MIME.get(os.path.splitext(path)[1],
                                                   'application/octet-stream'))
+        raise HttpError(404, 'Not found')
+
+    def _info(self, scan, rest, get):
+        """The Info tab's info.json and entrance photo, in the scan's own folder (info.py). The
+        page offers changing them only to whoever can edit (signed in, as for Edit)."""
+        def answer():
+            return self._send(200, scaninfo.state(scan))
+        if rest == [] and get:
+            return answer()
+        why = scaninfo.problem(scan)
+        try:
+            if rest == [] and self.command == 'PUT':
+                body = self._json_body()
+                if why:
+                    raise scaninfo.InfoError(409, why)
+                scaninfo.write(scan.dir, body)
+                return answer()
+            if rest == ['photo'] and get:
+                path = None if why else scaninfo.photo_path(scan.dir)
+                if path is None:
+                    raise HttpError(404, 'No photo')
+                return self._send_file(path, scaninfo.PHOTOS[os.path.basename(path)])
+            if rest == ['photo'] and self.command == 'PUT':
+                try:
+                    length = int(self.headers.get('Content-Length', ''))
+                except ValueError:
+                    raise HttpError(411, 'Content-Length required')
+                if length > scaninfo.PHOTO_MAX:
+                    raise HttpError(413, f'The photo is too big (at most '
+                                         f'{scaninfo.PHOTO_MAX >> 20} MB)')
+                data = self.rfile.read(length)
+                if why:
+                    raise scaninfo.InfoError(409, why)
+                scaninfo.write_photo(scan.dir, data)
+                return answer()
+            if rest == ['photo'] and self.command == 'DELETE':
+                if why:
+                    raise scaninfo.InfoError(409, why)
+                scaninfo.remove_photo(scan.dir)
+                return answer()
+        except scaninfo.InfoError as e:
+            raise HttpError(e.code, str(e))
         raise HttpError(404, 'Not found')
 
     def _json_body(self):

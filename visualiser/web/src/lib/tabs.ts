@@ -1,10 +1,11 @@
-// The map pages' panel tabs in admin mode (signed in to edit): View, Edit and Publish. The one
-// open is kept in the page's URL (#tab=…), so a reload or a link comes back to it. Visitors, and
-// anyone signed out, get only what View shows, without the tabs.
+// The map pages' panel tabs in admin mode (signed in to edit): View, Info, Edit and Publish. The
+// one open is kept in the page's URL (#tab=…), so a reload or a link comes back to it. Visitors,
+// and anyone signed out, get View and Info when the scan has info; otherwise only what View
+// shows, without the tabs.
 import { readHash, writeHash } from '#lib/hash.ts';
 import { tools } from '#lib/tools.svelte.ts';
 
-export type TabIdT = 'view' | 'edit' | 'publish';
+export type TabIdT = 'view' | 'info' | 'edit' | 'publish';
 export type TabT = {
 	id: TabIdT;
 	label: string;
@@ -16,7 +17,10 @@ export type TabT = {
 export const NO_PUBLISHING = 'Publishing needs the online library set up: see docs/WEBSITE.md';
 
 // The tab the URL asks for, when the page has it; else its first.
-export function tabFromUrl(fallback: TabIdT, has: TabIdT[] = ['view', 'edit', 'publish']): TabIdT {
+export function tabFromUrl(
+	fallback: TabIdT,
+	has: TabIdT[] = ['view', 'info', 'edit', 'publish']
+): TabIdT {
 	const t = readHash().get('tab') as TabIdT | null;
 	return t && has.includes(t) ? t : fallback;
 }

@@ -1,7 +1,10 @@
 <script lang="ts">
 	// One scan in the Scans page's lists (online or on this computer): its picture from above, name,
-	// facts and badges, opening it when there's something to show. Owner actions go below it.
+	// facts and badges, its Info tags as icons, opening it when there's something to show. Owner
+	// actions go below it.
 	import type { Snippet } from 'svelte';
+	import Tag from '#lib/components/Tag.svelte';
+	import { knownTags } from '#lib/info.ts';
 
 	let {
 		href,
@@ -12,6 +15,7 @@
 		when,
 		facts,
 		badges,
+		tags = [],
 		flag,
 		problem,
 		foot = true,
@@ -26,6 +30,7 @@
 		when: string;
 		facts: string;
 		badges: string[];
+		tags?: string[]; // the Info tab's
 		flag?: string | null; // a badge that stands out (Hidden)
 		problem?: string | null;
 		foot?: boolean; // whether to show children, below the card
@@ -53,6 +58,11 @@
 				<p class="badges">
 					{#if flag}<span class="badge flag">{flag}</span>{/if}
 					{#each badges as b (b)}<span class="badge">{b}</span>{/each}
+				</p>
+			{/if}
+			{#if knownTags(tags).length}
+				<p class="tags">
+					{#each knownTags(tags) as t (t.id)}<Tag id={t.id} compact />{/each}
 				</p>
 			{/if}
 			{#if problem}<p class="problem">{problem}</p>{/if}
@@ -185,6 +195,13 @@
 			color: $warn;
 			padding: 0 5px;
 		}
+	}
+
+	.tags {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 7px;
+		margin-top: 8px !important;
 	}
 
 	.problem {

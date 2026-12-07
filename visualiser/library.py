@@ -1,18 +1,19 @@
 """The scan library: the scans in out_root (~/cave_maps), listed for the Scans page and opened
 view-only, or by the server to edit (a job whose save is a new scan, never this one).
 
-Nothing here writes inside out_root. What the viewer needs (view.bin, mesh.bin, a thumbnail) is
-made by `viewdata.py build` into a cache folder outside it (~/.cache/cave-mapping/views), named by
-a hash of the files it was made from, so a changed file gets a new view and a read-only scan
-folder (a USB drive) works. The copies made to publish a scan (publish.py) go beside it, in
+Nothing here writes inside out_root (the one exception, a scan's Info, is info.py's, and only
+when the page asks). What the viewer needs (view.bin, mesh.bin, a thumbnail) is made by
+`viewdata.py build` into a cache folder outside it (~/.cache/cave-mapping/views), named by a hash
+of the files it was made from, so a changed file gets a new view and a read-only scan folder (a
+USB drive) works. The copies made to publish a scan (publish.py) go beside it, in
 ~/.cache/cave-mapping/publish.
 
 Each scan gets an opaque id from its path relative to out_root. The server resolves only ids from
 its own listing, and only paths whose realpath stays inside out_root: the browser never names a
 file.
 
-Only small reads: report.json, markers.json and the first 4 KB of a cloud's header. Point clouds
-are read by the cache build, never to list.
+Only small reads: report.json, markers.json, info.json and the first 4 KB of a cloud's header.
+Point clouds are read by the cache build, never to list.
 """
 
 import base64
@@ -23,6 +24,8 @@ import re
 import shutil
 import threading
 import time
+
+import info as scaninfo
 
 CLOUDS = ('.pcd', '.ply', '.xyz', '.xyzn', '.xyzrgb', '.pts')  # cloudio.EXTENSIONS, without numpy
 VIEW_FORMAT = 2         # bump when viewdata's output changes, so old caches are made again
@@ -81,6 +84,7 @@ class Scan:
         self.report = None
         self.markers = []
         self.problem = None
+        self.tags = []                         # the Info tab's tags, from info.json
 
     @property
     def key(self):
@@ -157,13 +161,14 @@ class Scan:
                     'rms_m': max(f.get('rms_m', 0) for f in fits)} if fits else None,
             'problem': self.problem, 'viewable': bool(self.cloud) and self.kind != 'saving',
             'ready': ready, 'key': key if ready else None, 'extent': extent,
+            'tags': self.tags,
         }
 
     def details(self, cache):
         return {**self.summary(cache), 'path': self.path, 'report': self.report,
                 'labels': self.labels(), 'markers_list': self.markers, 'files': self.files(),
                 'level': {'up': [0, 0, 1], 'from': 'saved'} if (self.report or {}).get('levelled')
-                else None}
+                else None, **scaninfo.state(self)}
 
 
 def _clouds(names):
@@ -200,6 +205,8 @@ def classify(root, folder):
         m = _read_json(os.path.join(folder, 'markers.json')) if 'markers.json' in has else None
         scan.markers = [x for x in (m or {}).get('markers', []) if isinstance(x, dict)
                         and isinstance(x.get('p'), list) and len(x['p']) == 3]
+        if scaninfo.FILE in has:
+            scan.tags = (scaninfo.read(folder) or {}).get('tags', [])
         return scan
 
     # A final scan (finish.py save): report.json with its name, and <name>.pcd.

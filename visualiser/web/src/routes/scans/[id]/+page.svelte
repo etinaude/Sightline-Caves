@@ -1,13 +1,14 @@
 <script lang="ts">
 	// A published scan in the 3D viewer: its thinned copy, every way of looking at it, and
 	// downloads of both copies (the thinned one, and every point). The owner, signed in, gets the
-	// View, Edit and Publish tabs, to change it here (ScanEdit); visitors see View's only. Anyone
-	// can open a public scan; a hidden one only the owner.
+	// View, Info, Edit and Publish tabs, to change it here (ScanEdit); visitors see View's, and
+	// Info when it has some (CloudInfo). Anyone can open a public scan; a hidden one only the owner.
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import { cloud, fetchFile, pointsText } from '#lib/cloud.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
+	import CloudInfo from '#lib/components/CloudInfo.svelte';
 	import Markers from '#lib/components/Markers.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import Progress from '#lib/components/Progress.svelte';
@@ -18,6 +19,7 @@
 	import Viewport from '#lib/components/Viewport.svelte';
 	import { fmtSize } from '#lib/files.ts';
 	import { configured, fbMessage, NOT_SET_UP } from '#lib/firebase.ts';
+	import { hasInfo } from '#lib/info.ts';
 	import { openedTab, tabFromUrl, type TabIdT, type TabT } from '#lib/tabs.ts';
 	import { tools } from '#lib/tools.svelte.ts';
 	import type { AlertT, CloudScanT } from '#lib/types/types.ts';
@@ -38,12 +40,18 @@
 		account.owner
 			? [
 					{ id: 'view', label: 'View' },
+					{ id: 'info', label: 'Info' },
 					{ id: 'edit', label: 'Edit' },
 					{ id: 'publish', label: 'Publish' }
 				]
-			: []
+			: scan && hasInfo(scan.info, Boolean(scan.files.entrance))
+				? [
+						{ id: 'view', label: 'View' },
+						{ id: 'info', label: 'Info' }
+					]
+				: []
 	);
-	let shownTab = $derived(tabs.length ? tab : 'view');
+	let shownTab = $derived(tabs.some((t) => t.id === tab) ? tab : 'view');
 	let toGet = $derived(scan ? scan.files.view.size + (scan.files.mesh?.size ?? 0) : 0);
 	// The small copy, and every point when it's there, labelled by their format.
 	let downloads = $derived.by(() => {
@@ -212,6 +220,10 @@
 				levelled={scan.levelled}
 			/>
 		{/if}
+	{/if}
+
+	{#if scan && shownTab === 'info'}
+		<CloudInfo {scan} />
 	{/if}
 
 	{#if scan && account.owner}

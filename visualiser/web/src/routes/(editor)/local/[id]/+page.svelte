@@ -1,9 +1,11 @@
 <script lang="ts">
 	// One scan on this computer in the 3D viewer: every way of looking at it (colours, cuts,
 	// measuring, plans). The first time, its view files are made on the server (kept in a cache
-	// outside the library folder). Signed in as the owner, the panel has three tabs: View; Edit
-	// (trim, walls, levelling and markers, saved as a new scan beside it: the scan itself is never
-	// changed); and Publish, the Publish page, to put it in the online library.
+	// outside the library folder). Signed in as the owner, the panel has four tabs: View; Info
+	// (about the cave: its entrance, a photo, tags; kept in the scan's folder); Edit (trim, walls,
+	// levelling and markers, saved as a new scan beside it: the scan itself is never changed); and
+	// Publish, the Publish page, to put it in the online library. Signed out, View, and Info when
+	// it has some.
 	import { page } from '$app/state';
 	import { onDestroy, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -12,6 +14,7 @@
 	import { cloud } from '#lib/cloud.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
 	import Finish from '#lib/components/Finish.svelte';
+	import LocalInfo from '#lib/components/LocalInfo.svelte';
 	import Markers from '#lib/components/Markers.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import Progress from '#lib/components/Progress.svelte';
@@ -21,6 +24,7 @@
 	import Viewport from '#lib/components/Viewport.svelte';
 	import { fmtSize } from '#lib/files.ts';
 	import { configured } from '#lib/firebase.ts';
+	import { hasInfo } from '#lib/info.ts';
 	import { KIND_LABEL, when } from '#lib/library.svelte.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import { NO_PUBLISHING, openedTab, tabFromUrl, type TabIdT, type TabT } from '#lib/tabs.ts';
@@ -38,7 +42,7 @@
 	let shown = $state<string | null>(null); // the scan whose view is showing
 	let editFor = $state<string | null>(null); // the scan an edit was started for
 	let opening = 0; // which open() is current: another scan may be opened before one finishes
-	let tab = $state<TabIdT>(tabFromUrl('view', ['view', 'edit']));
+	let tab = $state<TabIdT>(tabFromUrl('view', ['view', 'info', 'edit']));
 
 	let id = $derived(page.params.id ?? '');
 	let preparing = $derived(build?.state === 'queued' || build?.state === 'running');
@@ -61,6 +65,7 @@
 		account.editing
 			? [
 					{ id: 'view', label: 'View' },
+					{ id: 'info', label: 'Info' },
 					{
 						id: 'edit',
 						label: 'Edit',
@@ -75,9 +80,14 @@
 						title: configured ? undefined : NO_PUBLISHING
 					}
 				]
-			: []
+			: detail && hasInfo(detail.info, Boolean(detail.info_photo))
+				? [
+						{ id: 'view', label: 'View' },
+						{ id: 'info', label: 'Info' }
+					]
+				: []
 	);
-	let shownTab = $derived(tabs.length ? tab : 'view');
+	let shownTab = $derived(tabs.some((t) => t.id === tab) ? tab : 'view');
 
 	$effect(() => {
 		const scanId = id;
@@ -250,6 +260,15 @@
 			<Markers editable />
 		{:else if canEdit && !error}
 			<section><p class="hint">Opening it for editing…</p></section>
+		{/if}
+	{:else if shownTab === 'info'}
+		{#if detail}
+			<LocalInfo
+				{detail}
+				editable={account.editing}
+				published={configured ? published : undefined}
+				onchange={(s) => detail && (detail = { ...detail, ...s, tags: s.info?.tags ?? [] })}
+			/>
 		{/if}
 	{:else if detail}
 		{#if editing && session.changed}

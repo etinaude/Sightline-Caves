@@ -82,6 +82,17 @@ function scan(over: Record<string, unknown> = {}): Record<string, unknown> {
 	};
 }
 
+// The Info tab's part, as publishing writes it.
+function info(over: Record<string, unknown> = {}): Record<string, unknown> {
+	return {
+		description: 'A shakehole by the wall, then a crawl.',
+		tags: ['wet', 'squeeze'],
+		entrance: { lat: 51.23, lon: -2.35, alt: null },
+		entranceApprox: true,
+		...over
+	};
+}
+
 function without(key: string): Record<string, unknown> {
 	const d = scan();
 	delete d[key];
@@ -154,6 +165,47 @@ describe.skipIf(!haveEmulators)('rules', () => {
 			);
 		});
 
+		test("the owner writes a scan's info, and changes it alone", async () => {
+			await assertSucceeds(
+				db(owner)
+					.doc('scans/i1')
+					.set(scan({ info: info() }))
+			);
+			await assertSucceeds(
+				db(owner)
+					.doc('scans/i2')
+					.set(
+						scan({
+							info: info({
+								entrance: { lat: -33.9123456, lon: 18.4, alt: 1203.5 },
+								entranceApprox: false
+							})
+						})
+					)
+			);
+			await assertSucceeds(
+				db(owner)
+					.doc('scans/i3')
+					.set(scan({ info: info({ entrance: null }) }))
+			);
+			await assertSucceeds(
+				db(owner)
+					.doc('scans/i4')
+					.set(scan({ info: null }))
+			);
+			await assertSucceeds(
+				db(owner)
+					.doc('scans/pub')
+					.update({
+						info: info({ tags: [] }),
+						'files.entrance': { path: 'scans/pub/u2/entrance.webp', size: 9 },
+						updatedAt: new Date()
+					})
+			);
+			await assertFails(db(stranger).doc('scans/pub').update({ info: info() }));
+			await assertFails(db(anon).doc('scans/pub').update({ info: info() }));
+		});
+
 		test('a signed-in non-owner writes nothing', async () => {
 			await assertFails(db(stranger).doc('scans/new').set(scan()));
 			await assertFails(db(stranger).doc('scans/pub').update({ name: 'Mine now' }));
@@ -209,7 +261,25 @@ describe.skipIf(!haveEmulators)('rules', () => {
 			['a spacing that is a string', scan({ spacing: '5' })],
 			['a spacing of 0', scan({ spacing: 0 })],
 			['a percent that is a string', scan({ percent: '3' })],
-			['walls that is a string', scan({ walls: 'yes' })]
+			['walls that is a string', scan({ walls: 'yes' })],
+			['info that is a string', scan({ info: 'wet' })],
+			['info with an extra key', scan({ info: info({ photo: 'x.webp' }) })],
+			['5001 characters of description', scan({ info: info({ description: 'x'.repeat(5001) }) })],
+			['33 tags', scan({ info: info({ tags: Array(33).fill('wet') }) })],
+			['tags that is a string', scan({ info: info({ tags: 'wet' }) })],
+			['an entrance at latitude 91', scan({ info: info({ entrance: { lat: 91, lon: 0 } }) })],
+			['an entrance at longitude -181', scan({ info: info({ entrance: { lat: 0, lon: -181 } }) })],
+			['an entrance without a longitude', scan({ info: info({ entrance: { lat: 1 } }) })],
+			['an entrance that is a string', scan({ info: info({ entrance: '51.2, -2.3' }) })],
+			[
+				'an altitude that is a string',
+				scan({ info: info({ entrance: { lat: 1, lon: 2, alt: 'high' } }) })
+			],
+			[
+				'an entrance with an extra key',
+				scan({ info: info({ entrance: { lat: 1, lon: 2, alt: null, name: 'x' } }) })
+			],
+			['entranceApprox that is a string', scan({ info: info({ entranceApprox: 'yes' }) })]
 		];
 		for (const [what, data] of invalid) {
 			test(`the owner can't write a document with ${what}`, async () => {
@@ -258,7 +328,9 @@ describe.skipIf(!haveEmulators)('rules', () => {
 			'view.bin.gz',
 			'mesh.bin.gz',
 			'thumb.png',
-			'thumb.webp'
+			'thumb.webp',
+			'entrance.webp',
+			'entrance.jpg'
 		];
 
 		test('the owner writes every allowed name, and reads and lists them', async () => {
@@ -303,6 +375,8 @@ describe.skipIf(!haveEmulators)('rules', () => {
 				'scans/s3/u1/thumb.png.exe',
 				'scans/s3/u1/RAW.LAZ',
 				'scans/s3/u1/xraw.laz',
+				'scans/s3/u1/entrance.png',
+				'scans/s3/u1/entrance.webp.html',
 				'scans/s3/raw.laz',
 				'scans/s3/u1/deeper/raw.laz',
 				'other/s3/u1/raw.laz',

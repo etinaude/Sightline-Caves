@@ -7,6 +7,8 @@ import { api, apiJson, message } from '#lib/api.ts';
 import { disposition, toThumb } from '#lib/files.ts';
 import { cloud, removeOtherUploads } from '#lib/cloud.svelte.ts';
 import { fbMessage, fileStore, firebase } from '#lib/firebase.ts';
+import { toCloud } from '#lib/info.ts';
+import { uploadPhoto } from '#lib/info.svelte.ts';
 import type {
 	CloudFileT,
 	CloudScanT,
@@ -101,7 +103,7 @@ class Publisher {
 	#task: { cancel(): boolean } | null = null;
 	#cancelled = false;
 	#target: { docId: string; folder: string } | null = null;
-	#uploaded = new Map<PublishPartT, CloudFileT>();
+	#uploaded = new Map<PublishPartT | 'entrance', CloudFileT>();
 
 	get manifest(): ManifestT | null {
 		return this.build?.manifest ?? null;
@@ -210,10 +212,16 @@ class Publisher {
 				const url = await st.getDownloadURL(ref);
 				this.#uploaded.set(part, { ...f, path: ref.fullPath, url });
 			}
+			// The Info tab's photo of the entrance goes with them.
+			const photo = detail.info_photo && detail.info?.photo;
+			if (photo && !this.#uploaded.has('entrance')) {
+				this.current = photo;
+				this.#uploaded.set('entrance', await uploadPhoto(this.scanId, folder, photo));
+			}
 			this.sent = this.total;
 			this.current = '';
 			const files = Object.fromEntries(
-				ORDER.map((p) => [p, this.#uploaded.get(p) ?? null])
+				[...ORDER, 'entrance' as const].map((p) => [p, this.#uploaded.get(p) ?? null])
 			) as CloudScanT['files'];
 			const data = {
 				name: form.name.trim(),
@@ -230,6 +238,7 @@ class Publisher {
 				view: m.view,
 				mesh: m.mesh,
 				files,
+				info: detail.info ? toCloud(detail.info) : undefined, // the Info tab's, as saved
 				format: 1
 			};
 			await fs.setDoc(fs.doc(db, 'scans', docId), data);

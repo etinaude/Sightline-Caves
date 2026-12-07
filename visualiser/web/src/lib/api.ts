@@ -10,17 +10,20 @@ export function getToken(): string {
 
 export const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-type OptionsT = { method?: string; json?: unknown };
+type OptionsT = { method?: string; json?: unknown; blob?: Blob };
 
 export async function api(
 	path: string,
-	{ method = 'GET', json }: OptionsT = {}
+	{ method = 'GET', json, blob }: OptionsT = {}
 ): Promise<Response> {
 	const headers: Record<string, string> = { 'X-Token': getToken() };
-	let body: string | undefined;
+	let body: string | Blob | undefined;
 	if (json !== undefined) {
 		headers['Content-Type'] = 'application/json';
 		body = JSON.stringify(json);
+	} else if (blob) {
+		headers['Content-Type'] = blob.type || 'application/octet-stream';
+		body = blob;
 	}
 	let res: Response;
 	try {
