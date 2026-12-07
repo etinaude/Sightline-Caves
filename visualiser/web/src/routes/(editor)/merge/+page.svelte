@@ -34,6 +34,13 @@
 			disabled: !view.header,
 			title: view.header ? undefined : 'Merge some scans first'
 		},
+		{
+			id: 'info',
+			label: 'Info',
+			href: saved ? `/local/${saved}#tab=info` : undefined,
+			disabled: !saved,
+			title: saved ? undefined : 'Save the scan first (Edit)'
+		},
 		{ id: 'edit', label: 'Edit' },
 		{
 			id: 'publish',

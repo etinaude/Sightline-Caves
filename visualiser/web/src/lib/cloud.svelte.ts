@@ -3,6 +3,7 @@
 // here rather than in a page, so coming back to the list doesn't wait for it again.
 import { account } from '#lib/account.svelte.ts';
 import { fbMessage, fileStore, firebase } from '#lib/firebase.ts';
+import { tagWords } from '#lib/info.ts';
 import type { SortT } from '#lib/library.svelte.ts';
 import type { CloudScanT } from '#lib/types/types.ts';
 
@@ -69,7 +70,9 @@ class Cloud {
 		const groups = new Map<string, CloudScanT[]>();
 		for (const s of this.scans
 			.filter((s) => {
-				const text = [s.name, s.cave, s.notes, ...s.labels].join(' ').toLowerCase();
+				const text = [s.name, s.cave, s.notes, ...s.labels, ...tagWords(s.info?.tags)]
+					.join(' ')
+					.toLowerCase();
 				return words.every((w) => text.includes(w));
 			})
 			.sort(by[sort])) {

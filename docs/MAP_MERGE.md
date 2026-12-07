@@ -98,13 +98,15 @@ After a merge, or after viewing a single file, the **Edit** tab's *Finish the ma
 map in steps. So does a scan's Edit tab on the Scans page while signed in (below). **Undo**,
 beside the heading, takes back the latest step, and nothing is written until you save.
 
-**The tabs:** signed in, the panel of a map page has three tabs. **View** has every way of
+**The tabs:** signed in, the panel of a map page has four tabs. **View** has every way of
 looking at the map (colours, tools, the read-only markers, what's known about the scan and its
-files); **Edit** the steps here and the markers to add, rename and delete; **Publish** opens
-the Publish page (below). On the New scan page Edit comes first, View opens once there's a map,
-and Publish once it's saved. The tab open is kept in the address (`#tab=edit`). Outside Edit,
+files); **Info** the cave's entrance, photo, description and tags ([below](#the-info-tab));
+**Edit** the steps here and the markers to add, rename and delete; **Publish** opens the Publish
+page (below). On the New scan page Edit comes first, View opens once there's a map, and Info and
+Publish once it's saved. The tab open is kept in the address (`#tab=edit`). Outside Edit,
 markers and levelling can't be changed, and a tool taking clicks stops when another tab opens.
-Signed out, and on the website for visitors, there are no tabs: only what View shows.
+Signed out, and on the website for visitors, there are only View and Info (read-only), and Info
+only when the cave has some.
 
 **Trim outliers** removes stray points. The removed points stay in view in red until you save,
 so you can check them. A tick box hides them. There are three strengths:
@@ -208,7 +210,7 @@ then **On this computer**: everything in `~/cave_maps` (the `-o` folder, if give
 kinds apart by what's in each folder, not by name: final scans (from Save), merges
 (`merged.pcd`), sessions (`map.pcd`, from `slam.sh`), and loose cloud files in other folders.
 Final scans show by default when there are any; the buttons show the others. Search looks at
-names, caves, notes and folders. A folder of folders (one per cave, say) is looked into one level
+names, caves, notes, folders and Info tags. A folder of folders (one per cave, say) is looked into one level
 down.
 
 Opening a scan shows it in the same 3D viewer with every way of looking at it: colours, cuts and
@@ -220,19 +222,69 @@ table, trims and walls, and its files to download. Links to a scan keep working 
 rename and delete. The edit starts the first time Edit is opened and carries on while you look
 in View, go to the Publish page, or back to the list (View then says the view shows unsaved
 edits). **Save as a new scan** writes the result into the library folder under a new name (the
-scan's own, with `_2`, `_3`…, suggested), with the earlier trims carried into its report. **The
-scan itself is never changed.** Signed out, scans are view-only, and the server never writes in
-a scan's folder (so a read-only folder or USB drive works). Without an online library
+scan's own, with `_2`, `_3`…, suggested), with the earlier trims carried into its report, and
+its Info. **The scan itself is never changed.** Signed out, scans are view-only, and the server
+never writes in a scan's folder (so a read-only folder or USB drive works). The one exception is
+the Info tab's two files, written only when you save info while signed in. Without an online library
 (`web/.env` not set up) there is nothing to sign in to, so scans open for editing anyway.
 
 **New scan:** the card with a plus, first under *On this computer* when signed in, opens the
 page for dropping files and merging them (above).
+
+The cards show a scan's [Info](#the-info-tab) tags as small icons (their names on hover).
 
 The viewer's files for a scan (the points as the browser loads them, its walls, and the picture)
 are made once, the first time it's opened or in the background while the list is shown, and kept
 in `~/.cache/cave-mapping/views` (5 GB at most, least recently opened go first). That takes a few
 seconds for a typical scan, at low priority and one at a time, waiting while a merge runs.
 Changing a scan's files makes them again.
+
+## The Info tab
+
+A scan's **Info** tab is about the cave rather than the scan: where its entrance is, a photo of
+it, a description, and tags. Signed in it's a form; signed out (and on the website) it shows what
+was saved, and visitors only get the tab when there's something in it.
+
+- **Photo of the entrance:** drop an image on the box or **Choose a photo…**. The browser makes a
+  copy at most 1600 px across, as WebP (JPEG where the browser can't write WebP), which also
+  leaves out the camera's details, its GPS position included.
+- **Tags:** thirteen, in three groups: *Hazards* (wet, sumps or swims, flood risk, vertical, tight
+  squeezes, loose rock, bad air), *Access* (private land, gated, bats, long or remote) and *Good to
+  know* (good starter cave, fragile formations). Each has an icon, and says more on hover. The
+  Scans page shows them on the cards, and its search finds them.
+- **Description:** how to find the entrance, what's inside, who to ask. The notes under a scan's
+  title stay about that scan (when, who, how it went); the description is about the cave.
+- **Entrance:** click the map to put the entrance there, or drag the pin, or type or paste a
+  position into *Latitude, longitude*: decimal degrees (`51.23456, -2.34567`), with N/S/E/W, in
+  degrees, minutes and seconds (`51°14'26"N 2°37'43"W`), or a link from OpenStreetMap, Google Maps
+  or a `geo:` link. Altitude (m) is optional. **Online** says how much of it the website shows:
+  **Exact**, **About 1 km** (the default: rounded to 0.01°, shown as a circle) or **Not online**.
+  The map is OpenStreetMap, or OpenTopoMap for contours (top right), credited in its corner. Its
+  tiles come from the internet: offline the map says so, and the rest of the tab works.
+
+**Save info** writes it; **Undo changes** goes back to what was saved. What's typed stays while you
+look at another tab or page, and closing or reloading the window asks first. A scan saved with **Save as a new scan**
+takes its Info with it.
+
+**Where it's kept:** `info.json` and `entrance.webp` (or `.jpg`) in the scan's folder:
+
+```json
+{ "description": "…", "tags": ["wet", "starter"], "entrance": { "lat": 51.23456, "lon": -2.34567, "alt": 190 },
+  "photo": "entrance.webp", "entrance_online": "approximate" }
+```
+
+This is the only time the server writes in a scan's folder, and only these two files, when you
+save info signed in. They're written whole (to a temporary file, then renamed), and the folder's
+modified time is kept, so the list's order doesn't change. A read-only folder says so and nothing
+is written; a loose cloud file sharing its folder with others has no Info of its own (move it
+into a folder of its own first).
+
+**Online:** publishing takes the Info with it (the Publish page says what goes: the photo, the
+tags, the description, the entrance and how exactly). For a scan that's already published, the
+Info tab says whether the online copy shows the info as saved here, and **Update online info**
+sends just that, without publishing the scan again. On the website, and on a published scan's
+page in the editor, Info is read-only, even for the owner: it's changed on the scan it was
+published from.
 
 ## Publishing and managing the online library
 
@@ -351,7 +403,7 @@ bun run format       # Prettier
 | `src/routes/scans/[id]/` | A published scan: viewer, downloads, and in the editor the owner's changes |
 | `src/routes/(editor)/` | The editor's own pages (the website answers *No such page* there): `merge/` (New scan), `local/[id]/` (a scan on this computer; editable signed in), `publish/[id]/` (its Publish tab) |
 | `src/routes/access/` | Where someone who signed in but can't edit is sent: how to ask for access |
-| `src/lib/components/` | Their parts: `Panel` (with the View / Edit / Publish tabs, `lib/tabs.ts`) and `Viewport` (the map pages), `HeightBar`, view controls, `Tools` (measure, cross-section), markers, file list, `Finish` (the Edit tab's steps), `ScanCard`, `ScanAbout`, `ScanEdit` (a published scan's Edit and Publish tabs), `Account` (the avatar) |
+| `src/lib/components/` | Their parts: `Panel` (with the View / Info / Edit / Publish tabs, `lib/tabs.ts`) and `Viewport` (the map pages), `HeightBar`, view controls, `Tools` (measure, cross-section), markers, file list, `Finish` (the Edit tab's steps), `ScanCard`, `ScanAbout`, `ScanEdit` (a published scan's Edit and Publish tabs), `Account` (the avatar); for Info, `LocalInfo` (the form), `InfoView` (read-only), `CloudInfo` (a published scan's), `InfoSummary` (on the Publish page), `EntranceMap` (Leaflet) and `Tag` |
 | `src/lib/mode.ts` | Which app this build is (editor or website), and whether it uses the emulators |
 | `src/lib/session.svelte.ts` | The New scan page's files, its jobs on the server (or a library scan's, when editing one), and their state |
 | `src/lib/view.svelte.ts` | How the map is shown: colours, projection, levelling, cuts, the camera in the URL |
@@ -359,13 +411,15 @@ bun run format       # Prettier
 | `src/lib/library.svelte.ts` | The scans on this computer: search, filters, sort |
 | `src/lib/cloud.svelte.ts` | The online library: listing, changing and deleting published scans |
 | `src/lib/publish.svelte.ts` | Publishing: making the copies, uploading them, writing the scan's details |
+| `src/lib/info.ts`, `info.svelte.ts` | The Info tab: the tags and their icons, reading positions, what goes online (shared with the website); the editor's unsaved info, the photo's copy, and updating it online |
 | `src/lib/account.svelte.ts`, `firebase.ts` | Google sign-in and whether it's the owner (remembered for offline use); Firebase, loaded when first needed |
 | `src/lib/keys.ts` | The keyboard shortcuts (one table for the keys, the ? list and the tooltips) |
 | `src/lib/viewer/` | The three.js viewer: shaders, picking, plan/elevation, eye-dome lighting, axes, images |
 | `src/lib/api.ts` | The editor's calls to `server.py` |
 
-On the server, `library.py` lists the scans, `viewdata.py build` makes their view files, and
-`publish.py prepare` makes the copies to publish. The Firebase setup (rules, emulators) is
+On the server, `library.py` lists the scans, `viewdata.py build` makes their view files,
+`publish.py prepare` makes the copies to publish, and `info.py` reads and writes the Info tab's
+files. The Firebase setup (rules, emulators) is
 `visualiser/firebase.json` and `visualiser/firebase/`.
 
 ## Tests
@@ -379,5 +433,8 @@ markers), and the interface's finishing steps through its HTTP API; `test_web.py
 built interface is served; `test_library.py` covers the Scans page's listing, its view files and
 thumbnails, the fit colouring, and that nothing writes in a read-only library folder;
 `test_publish.py` covers the copies made to publish (LAZ round trip, the small copy's thinning
-by spacing and its 2 million cap) and their HTTP API. `bun run test` in `web/` runs the viewer's unit tests, and
+by spacing and its 2 million cap) and their HTTP API; `test_info.py` covers the Info tab's files
+(saving, the photo, a read-only folder, loose clouds, and that the folder's time and a new
+scan's copy are right). `bun run test` in `web/` runs the viewer's unit tests and the Info tab's
+(reading positions, what goes online), and
 `scripts/map_merge_firebase.sh test` the security rules (on the emulators).

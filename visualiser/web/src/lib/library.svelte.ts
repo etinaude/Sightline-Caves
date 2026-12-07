@@ -2,6 +2,7 @@
 // sorted. Kept here rather than in the page, so coming back from a scan finds the list as it was
 // left (search, filters, scroll), without waiting for the server.
 import { apiJson, message } from '#lib/api.ts';
+import { tagWords } from '#lib/info.ts';
 import type { ScanKindT, ScanT } from '#lib/types/types.ts';
 
 export type SortT = 'newest' | 'oldest' | 'name' | 'size' | 'points';
@@ -58,7 +59,9 @@ class Library {
 		return this.scans
 			.filter((s) => kinds.includes(filterKind(s)))
 			.filter((s) => {
-				const text = [s.name, s.cave, s.notes, s.folder].join(' ').toLowerCase();
+				const text = [s.name, s.cave, s.notes, s.folder, ...tagWords(s.tags)]
+					.join(' ')
+					.toLowerCase();
 				return words.every((w) => text.includes(w));
 			})
 			.sort(by[this.sort]);

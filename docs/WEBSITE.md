@@ -4,8 +4,8 @@ The website lists the published scans and opens each in the 3D viewer, with ever
 at it (colours by height or intensity, plan and elevation, the height bar's cuts and slices,
 sections, measuring, markers), and downloads of the small copy and of every point, both LAZ.
 Visitors don't sign in. The owner can, with the avatar in the top right corner, to see the
-hidden scans and change or delete published ones there (a scan's page then has View, Edit and
-Publish tabs); anyone else who signs in is signed straight out and sent to
+hidden scans and change or delete published ones there (a scan's page then has View, Info, Edit
+and Publish tabs); anyone else who signs in is signed straight out and sent to
 `/access`, which says signing in is only for editing and whom to email for access. Scans are
 published from the editor (`scripts/map_merge.sh`, see
 [MAP_MERGE.md](MAP_MERGE.md#publishing-and-managing-the-online-library)).
@@ -24,6 +24,15 @@ published from the editor (`scripts/map_merge.sh`, see
                                              │ static files, no server of ours       │
                                              └───────────────────────────────────────┘
 ```
+
+A scan with [Info](MAP_MERGE.md#the-info-tab) has a second tab for visitors, **Info**: the
+cave's entrance on a map, a photo of it, a description and tags (wet, tight squeezes, private
+land, good starter cave…). Its entrance is shown only as exactly as the owner chose when saving
+it: within about 1 km (the default), exactly, or not at all. The map's tiles come from
+OpenStreetMap (or OpenTopoMap, for contours), credited in its corner, and load only when the tab
+is opened. They are free for light use under their tile policies; a busy site would need a tile
+provider of its own. The Info is written in the editor and goes online with the scan (or on its
+own with *Update online info*); online it's read-only, even for the owner.
 
 It is the website build of the same Svelte app as the editor (`visualiser/web`, `bun run build`
 into `web/build`): the Scans list and a scan's page, without the editor's pages or the local
@@ -124,9 +133,14 @@ are deployed, so it never appears in the app.
 - The editor and the website find out whether the signed-in user is the owner by trying to read
   `meta/owner`, which only the owner may read. Anyone else is signed out again at once: signing
   in gives them nothing the rules would allow anyway.
-- Storage takes only the expected file names: `raw.*`, `small.*`, `view.bin.gz`, `mesh.bin.gz`
-  and `thumb.png` or `thumb.webp`. A rules change (as when WebP pictures came in) needs
-  `scripts/map_merge_firebase.sh deploy`.
+- Storage takes only the expected file names: `raw.*`, `small.*`, `view.bin.gz`, `mesh.bin.gz`,
+  `thumb.png` or `thumb.webp`, and `entrance.webp` or `entrance.jpg`. A rules change (as when
+  WebP pictures or the Info tab came in) needs `scripts/map_merge_firebase.sh deploy`.
+- A scan's `info` is checked too: only its known fields, a description of up to 5000 characters,
+  up to 32 tags, and an entrance with a real latitude, longitude and altitude, or none. Unless the
+  owner chose *Exact*, the editor rounds the entrance to 0.01° (about 1 km) and drops the
+  altitude before it goes online, so the exact position never leaves the computer; the photo is
+  a fresh copy, without the camera's details (GPS included).
 
 ## Trying it on the emulators
 
@@ -211,6 +225,13 @@ document keeps the spacing used, `spacing`, in whole centimetres (scans publishe
 
 **The pictures** in the list are WebP, at most 640 × 400: several times smaller than PNG, which
 matters with a page of them.
+
+**The Info** is a field of the scan's document, and its photo one of its files:
+
+| Where | What |
+|---|---|
+| `scans/{id}.info` | `description`, `tags` (ids such as `wet`, `squeeze`, `starter`), `entrance` (`lat`, `lon`, `alt`, or null) and `entranceApprox` (true when rounded to about 1 km). Missing on scans published before the Info tab, and when a scan has none |
+| `scans/{id}.files.entrance` | The entrance photo, like the other files: `scans/{id}/{upload}/entrance.webp` (or `.jpg`), at most 1600 px across |
 
 **Next steps:**
 

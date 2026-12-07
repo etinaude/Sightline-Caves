@@ -123,6 +123,10 @@ export const TAG_BY_ID = new Map(TAGS.map((t) => [t.id, t]));
 export const knownTags = (ids: readonly string[] | null | undefined) =>
 	TAGS.filter((t) => ids?.includes(t.id));
 
+// What a search looks through: the tags' names.
+export const tagWords = (ids: readonly string[] | null | undefined) =>
+	knownTags(ids).map((t) => t.label);
+
 // Tags as stored: the known ones in the list's order, then any the list doesn't know (yet).
 export const sortTags = (ids: readonly string[]) => [
 	...TAGS.filter((t) => ids.includes(t.id)).map((t) => t.id),

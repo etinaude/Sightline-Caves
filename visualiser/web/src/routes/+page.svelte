@@ -96,7 +96,7 @@
 	<div class="controls">
 		<input
 			type="search"
-			placeholder="Search names, caves and notes"
+			placeholder="Search names, caves, notes and tags"
 			aria-label="Search"
 			bind:value={library.search}
 		/>

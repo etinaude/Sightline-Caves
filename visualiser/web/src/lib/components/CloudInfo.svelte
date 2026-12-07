@@ -37,8 +37,8 @@
 {#if account.owner}
 	<section>
 		<p class="hint gap">
-			Only you see this. The info is changed in the editor, on the scan this was published from: its
-			Info tab, then <em>Update online info</em>.
+			Only you see this. Info is changed in the editor, on the scan this came from: its Info tab,
+			then <em>Update online info</em>.
 		</p>
 		{#if source}
 			<a class="button" href="/local/{source.id}#tab=info">Change it on this computer</a>

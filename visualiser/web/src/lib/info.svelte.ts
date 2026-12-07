@@ -73,13 +73,16 @@ class Drafts {
 		return Boolean(d && isDirty(d, d.base));
 	}
 
-	drop(id: string) {
+	// Begin again from what's saved (after saving it, or to undo the changes).
+	reset(id: string, saved: InfoT | null) {
 		const d = this.all[id];
 		if (d?.photo) URL.revokeObjectURL(d.photo.url);
 		delete this.all[id];
+		return this.get(id, saved);
 	}
 
-	// Saved into the scan's folder: the photo first, then the rest. The draft then goes.
+	// Saved into the scan's folder: the photo first, then the rest. The caller then resets the
+	// draft from what the server says was saved.
 	async save(id: string, d: DraftT): Promise<InfoStateT> {
 		if (d.photo === null) await api(`library/${id}/info/photo`, { method: 'DELETE' });
 		else if (d.photo) await api(`library/${id}/info/photo`, { method: 'PUT', blob: d.photo.blob });
@@ -92,7 +95,6 @@ class Drafts {
 				entrance_online: d.share
 			}
 		});
-		this.drop(id);
 		return state;
 	}
 

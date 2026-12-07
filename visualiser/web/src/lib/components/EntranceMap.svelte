@@ -105,6 +105,19 @@
 		draw(pin, area, true);
 	}
 
+	// Show a position typed in, close enough to check it (a click leaves the view where it is).
+	export function show(p: PointT) {
+		if (map && L) map.setView(L.latLng(p.lat, p.lon), Math.max(map.getZoom(), 14));
+	}
+
+	// Show all of the circle, and the pin with it.
+	export function fit() {
+		if (!map || !circle) return;
+		const b = circle.getBounds();
+		if (marker) b.extend(marker.getLatLng());
+		map.fitBounds(b, { padding: [8, 8] });
+	}
+
 	function draw(p: PointT | null, a: PointT | null, first = false) {
 		const l = L;
 		if (!map || !l) return;
@@ -154,7 +167,7 @@
 		}
 		const at = l.latLng(target.lat, target.lon);
 		if (first || !map.getBounds().contains(at)) {
-			if (!p && circle) map.fitBounds(circle.getBounds(), { padding: [8, 8] });
+			if (circle && (first || !p)) fit();
 			else map.setView(at, first ? 14 : Math.max(map.getZoom(), 13));
 		}
 	}

@@ -4,6 +4,7 @@
 	// online. Nothing is written until Save info, which writes info.json and the photo into the
 	// scan's own folder. When the scan is published, its online info can then be brought up to
 	// date without uploading the points again. Otherwise, read-only, as on the website.
+	import { tick } from 'svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import { message, tokenUrl } from '#lib/api.ts';
 	import Alert from '#lib/components/Alert.svelte';
@@ -48,6 +49,8 @@
 	let coordsError = $state<string | null>(null);
 	let justSaved = $state(false);
 	let over = $state(false); // a file dragged over the photo
+	let coordsBox = $state<HTMLInputElement>();
+	let entranceMap = $state<ReturnType<typeof EntranceMap>>();
 
 	let d = $derived(drafts.all[detail.id]);
 	let saved = $derived(detail.info);
@@ -86,7 +89,7 @@
 		justSaved = false;
 	}
 
-	const round = (v: number) => Math.round(v * 1e7) / 1e7;
+	const round = (v: number) => Math.round(v * 1e6) / 1e6; // 0.1 m, finer than a click
 
 	// What's typed or pasted in the position box, once it's finished (Enter, leaving the box, or a
 	// paste).
@@ -98,12 +101,17 @@
 			coordsError = null;
 			return;
 		}
+		if (d.entrance && text === fmtCoords(d.entrance)) {
+			coordsError = null;
+			return; // as shown: nothing typed since
+		}
 		const p = parseCoords(text);
 		if ('error' in p) {
 			coordsError = p.error;
 			return;
 		}
 		place(p.lat, p.lon);
+		entranceMap?.show(p);
 	}
 
 	function setAlt(value: string) {
@@ -145,8 +153,7 @@
 	}
 
 	function undo() {
-		drafts.drop(detail.id);
-		drafts.get(detail.id, detail.info);
+		drafts.reset(detail.id, detail.info);
 		coordsError = null;
 		error = null;
 	}
@@ -154,13 +161,16 @@
 	async function save() {
 		if (!d || !dirty) return;
 		applyCoords();
-		if (coordsError) return;
+		if (coordsError) {
+			coordsBox?.focus(); // the box says what's wrong, maybe out of sight
+			return;
+		}
 		busy = 'save';
 		error = null;
 		try {
 			const state = await drafts.save(detail.id, d);
+			drafts.reset(detail.id, state.info);
 			onchange(state);
-			drafts.get(detail.id, state.info);
 			justSaved = true;
 		} catch (err) {
 			error = { title: 'Not saved', text: message(err) };
@@ -246,6 +256,7 @@
 			</label>
 			{#if photo}<button {disabled} onclick={removePhoto}>Remove</button>{/if}
 		</div>
+		<p class="hint">Kept at most 1600 px across, without the camera’s details (GPS included).</p>
 	</section>
 
 	<section>
@@ -277,6 +288,7 @@
 	<section>
 		<h2>Entrance</h2>
 		<EntranceMap
+			bind:this={entranceMap}
 			pin={d.entrance}
 			area={d.entrance && d.share === 'approximate' ? roughly(d.entrance) : null}
 			editable={!disabled}
@@ -292,6 +304,7 @@
 					title={COORDS_HELP + ', or paste a map link'}
 					aria-invalid={coordsError ? 'true' : undefined}
 					{disabled}
+					bind:this={coordsBox}
 					bind:value={d.coords}
 					onkeydown={(e) => e.key === 'Enter' && applyCoords()}
 					onblur={applyCoords}
@@ -316,7 +329,7 @@
 				<button {disabled} onclick={clearEntrance}>Clear the entrance</button>
 			</div>
 		{/if}
-		<h3>Online</h3>
+		<h3>Shown online</h3>
 		<Segmented
 			label="How the entrance shows online"
 			options={SHARES.map((s) => ({ ...s, disabled: disabled || !d.entrance }))}
@@ -324,6 +337,7 @@
 			onselect={(v) => {
 				d.share = v;
 				justSaved = false;
+				if (v === 'approximate') tick().then(() => entranceMap?.fit()); // the circle visitors see
 			}}
 		/>
 		<p class="hint">{shareHint}</p>
@@ -331,7 +345,7 @@
 
 	{#if published && account.owner}
 		<section>
-			<h2>Online</h2>
+			<h2>Published</h2>
 			{#if inSync}
 				<p class="note">
 					<span class="ok">✓</span> <a href="/scans/{published.id}#tab=info">{published.name}</a> online
@@ -424,7 +438,7 @@
 		gap: 6px;
 	}
 
-	h3:first-of-type {
+	h2 + h3 {
 		margin-top: 0;
 	}
 
@@ -455,6 +469,10 @@
 		.grow {
 			flex: 1;
 			min-width: 0;
+		}
+
+		input {
+			padding: 6px 8px; // the same height as the position box
 		}
 
 		.alt input {
@@ -500,7 +518,7 @@
 	// Saving stays in reach however far the form is scrolled.
 	.savebar {
 		position: sticky;
-		bottom: 0;
+		bottom: -16px; // over the panel's own padding, which sticking leaves out
 		display: flex;
 		align-items: center;
 		gap: 8px;
@@ -510,9 +528,15 @@
 		border-top: 1px solid $line;
 		z-index: 1;
 
+		button {
+			flex: none;
+			white-space: nowrap;
+		}
+
 		.status {
 			font-size: 13px;
 			margin-left: auto;
+			text-align: right;
 		}
 	}
 </style>
