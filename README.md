@@ -13,20 +13,28 @@ Scan underground, stitch the scans into one map, and share it in 3D on the web.
 
 <sub>A synthetic test passage being mapped, drawn the way the viewer draws it: coloured by height, with the ceiling cut away.</sub>
 
-[**Browse the scans**](https://caves.etinaude.dev) · [Hardware](#-hardware) · [Quick start](#-quick-start) · [Docs](docs/)
+[**Browse the scans**](https://caves.etinaude.dev) · [Install](#-install) · [Hardware](#-hardware) · [Troubleshooting](#-troubleshooting)
 
 </div>
 
-## How it works
+A Livox Mid-360S on a battery-powered rig scans the passage, FAST-LIO2 builds the map in real
+time, and a browser-based editor merges, cleans up and publishes the maps.
 
-A Livox Mid-360S on a portable, battery-powered rig scans the passage. FAST-LIO2 turns the scans into a map in
-real time, and a browser-based editor merges and cleans the maps and publishes them online.
+## 🚀 Install
 
-|     | Step                                                       | Tool                       | Result                                           |
-| --- | ---------------------------------------------------------- | -------------------------- | ------------------------------------------------ |
-| 📸  | **Scan**: record lidar + IMU, build the map live           | `scripts/livox/*.sh`       | `~/cave_maps/livox_<time>/map.pcd`               |
-| ✏️  | **Merge & refine**: align sessions, trim, make walls, mark | `scripts/map_merge.sh`     | `~/cave_maps/<name>/`                            |
-| 🎨  | **Publish**: share it to explore and download              | the editor's _Publish_ tab | [caves.etinaude.dev](https://caves.etinaude.dev) |
+On Ubuntu 24.04 or a derivative (KDE neon, …), as your normal user:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/etinaude/cave-mapping/main/install.sh | bash
+```
+
+It clones the project into `~/cave-mapping` (set `CAVE_MAPPING_DIR` to change), asks for sudo
+for apt, and installs ROS 2 Jazzy, Bun, the Livox SDK, driver, FAST-LIO2 and Viewer 2 (under
+`~/livox`), and the editor. From a clone, `./install.sh` does the same around it. Open a new
+terminal afterwards; re-run it to update.
+
+Publishing to an online library of your own needs accounts: see
+[Your own online library](#-your-own-online-library).
 
 ## 🔧 Hardware
 
@@ -46,116 +54,179 @@ real time, and a browser-based editor merges and cleans the maps and publishes t
 | Waterproof case (TBC)                                                                                                |         £30 |
 | **Total**                                                                                                            | **~£1,000** |
 
+- 🔌 The lidar takes 9–27 V (at 12 V, at least 1.5 A for its 18 W start-up) through Livox's M12
+  1-to-3 splitter, sold separately, which also breaks out its Ethernet.
 - 🔋 **~6.5 h per NP-F970**: the lidar draws 5.5 W and the NanoPi 1.6 W idle, 3.6 W logging.
   Batteries swap without powering down.
-- 💾 **~15 GB per hour** of raw recording (200,000 points/s, about 4 MB/s), so the 1 TB SSD
-  holds around 65 hours.
-
-## 🚀 Quick start
-
-You need **Ubuntu 24.04** (or a derivative), plus:
-
-| Tool                                        | Used for                             | Get it                                                                                                       |
-| ------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
-| ROS 2 Jazzy + `ros-jazzy-pcl-ros`           | Scanning and SLAM                    | [ROS 2 install guide](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html), then apt (below) |
-| Livox SDK2, ROS driver, FAST-LIO2, Viewer 2 | Scanning and SLAM                    | `scripts/livox/setup.sh` builds them in `~/livox`, no root                                                   |
-| Python 3 with `venv`                        | The editor                           | apt (below); the editor installs Open3D itself on first run                                                  |
-| [Bun](https://bun.sh) 1.4+                  | The editor's and website's interface | `curl -fsSL https://bun.sh/install \| bash`                                                                  |
-| A Firebase project                          | Publishing only                      | [docs/WEBSITE.md](docs/WEBSITE.md)                                                                           |
-
-```bash
-git clone https://github.com/etinaude/cave-mapping.git && cd cave-mapping
-
-# after adding the ROS 2 apt repository (install guide above):
-sudo apt install ros-jazzy-desktop ros-dev-tools ros-jazzy-pcl-ros python3-venv
-curl -fsSL https://bun.sh/install | bash
-
-./scripts/livox/setup.sh       # Livox SDK, driver, FAST-LIO2 and Viewer 2 under ~/livox
-```
-
-<!-- TODO: merge this into one file to run
-
-## Setup (Ubuntu 24.04 + ROS 2 Jazzy)
-
-```bash
-./scripts/install_deps.sh   # rosdep install for everything in src/ (uses sudo)
-./scripts/build.sh          # colcon build --symlink-install
-source install/setup.zsh     # or install/setup.bash in bash
-```
-
-Always build and test through `scripts/`: they force the system Python. If CMake picks up
-PlatformIO's venv or the conda env instead, the build fails (they lack numpy/catkin_pkg). -->
+- 💾 **~15 GB per hour** of raw recording, so the 1 TB SSD holds around 65 hours.
 
 ## 📸 Scan
 
-Plug the lidar into the computer's Ethernet port, then:
+Power the lidar and plug its Ethernet into `eno2`, or set `LIVOX_IFACE` to the port it's in
+(`ip -br link` lists them; on the NanoPi it's usually `eth0`). Then:
 
 ```bash
-./scripts/livox/viewer.sh      # check it's alive in Livox Viewer 2
-./scripts/livox/visualise.sh   # live point cloud in RViz
-./scripts/livox/record.sh      # record lidar + IMU to ~/cave_maps/livox_<time>/bag
-./scripts/livox/slam.sh        # build the map live with FAST-LIO2; Ctrl-C saves map.pcd
+scripts/livox/viewer.sh      # check it in Livox Viewer 2; close it before the others
+scripts/livox/visualise.sh   # live point cloud in RViz
+scripts/livox/record.sh      # record raw lidar + IMU to <session>/bag
+scripts/livox/slam.sh        # build the map live with FAST-LIO2; Ctrl-C saves <session>/map.pcd
 ```
 
-Wiring, network setup and troubleshooting: [docs/LIVOX_MID360S.md](docs/LIVOX_MID360S.md).
+- **Hold the rig still until the first scan shows in RViz** (~10 s) while FAST-LIO2 measures
+  gravity and the IMU biases, then walk slowly.
+- `<session>` is `~/cave_maps/livox_<date>_<time>/`, or `-o DIR`. `slam.sh` also saves the
+  scanner's route (`map.path.csv`), which the editor replays; `--record` keeps the raw bag too.
+  Closing RViz doesn't stop it: Ctrl-C does.
+- The scripts find the lidar themselves, or take its IP as the first argument. Launch arguments
+  such as `rviz:=false` go last (see `scripts/livox/mid360s.launch.py`); `--help` lists the rest.
+- `record.sh` records Livox's `CustomMsg`, which keeps each point's time for SLAM but which RViz
+  can't show: aim with `visualise.sh` first, or add `xfer_format:=0` for `PointCloud2`.
+- FAST-LIO2's settings, tuned for tight passages, are in `scripts/livox/fast_lio_mid360s.yaml`
+  (`slam_config:=FILE` to use another).
+- Viewer 2 (x86_64 only) also updates the lidar's firmware, from
+  [Livox's downloads](https://www.livoxtech.com/mid-360s/downloads).
+- ROS topics: `/livox/lidar` and `/livox/imu`; SLAM adds `/cloud_registered`, `/Laser_map`,
+  `/Odometry` and `/path`. For Foxglove instead of RViz, run
+  `ros2 launch foxglove_bridge foxglove_bridge_launch.xml` and connect to `ws://localhost:8765`.
+- `nmcli connection down livox-mid360s` gives the port back to your normal network.
 
 ## ✏️ Merge & refine
 
 ```bash
-./scripts/map_merge.sh         # opens the editor at http://localhost:8790
+scripts/map_merge.sh         # the editor, at http://localhost:8790
 ```
 
-- **New scan**: drop the `map.pcd` of several sessions and press _Merge_. They are aligned by
-  shape, and files that aren't the same place, or don't overlap enough, are refused.
-- **View**: orbit or fly through, with plan and elevation views, measuring, height cuts,
-  cross-sections, and colouring by height, intensity, scan or where the scans disagree. _Play
-  the scan_ unveils the map in the order it was recorded, and, for sessions recorded since the
-  path patch (re-run `setup.sh`), shows the scanner's route as a line growing with it.
-- **Info**: the scan's name, cave and notes, the cave's entrance on a map, a photo of it, a
-  description, tags such as through trip, wet, tight squeezes or good starter cave, and files to
-  download (a survey, a trip report). Editable signed in, read-only otherwise and online. Online,
-  the entrance shows to about 1 km unless you choose otherwise.
-- **Edit**: trim stray points, build walls (a surface mesh), level, add markers, and save to
-  `~/cave_maps/<name>/`.
-- **Publish**: upload a scan to the online library, thinned to the point spacing you choose (a
-  slider, or typed to the millimetre), then hide, replace or delete it later, and send changes
-  to its Info with _Update online info_.
+It opens on the Scans page: the online library, then everything in `~/cave_maps`, grouped by
+cave. Signed in as the owner (avatar, top right), each scan has the tabs below; signed out it's
+view-only, unless no online library is set up. `?` lists the keys.
 
-Signed in as the owner (avatar, top right), each scan's panel has View, Info, Edit and Publish
-tabs.
-Signed out, the editor is view-only.
+| Tab                       | What                                                                                                                                                                                                                       |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **New scan** (the + card) | Drop several sessions' `map.pcd` (or their folders) and press _Merge_. They're aligned by shape; files that aren't the same place, or overlap too little, are refused with the reason. The first file keeps its frame.     |
+| **View**                  | Orbit or fly through, plan and elevation, measure, height cuts, cross-sections, markers. Colour by height, intensity, scan or _fit_ (where merged scans disagree; grey means only one saw it). _Play the scan_ replays it. |
+| **Info**                  | Name, cave, notes, the entrance on a map, a photo, a description, tags, and files to download (a survey, a trip report).                                                                                                   |
+| **Edit**                  | Trim stray points, make walls (a mesh), level (click three floor points), add markers, then _Save_ to `~/cave_maps/<name>/`. Nothing is overwritten: editing a saved scan saves a new one.                                 |
+| **Publish**               | Upload to the online library, thinned to a point spacing you choose (5 cm keeps the walls' texture; the viewer shows up to 2 M points). Make it public or hidden, update its Info, replace files or delete it later.       |
 
-More in [docs/MAP_MERGE.md](docs/MAP_MERGE.md).
+Merging from a terminal (PCD, PLY, XYZ or PTS):
+
+```bash
+scripts/map_merge.sh A/map.pcd B/map.pcd -o ~/cave_maps/survey_1 --view   # merge, then explore
+scripts/map_merge.sh --view map.pcd                                         # explore one map
+scripts/map_merge.sh --help                                                 # overlap, voxel, spacing
+```
+
+| File                                         | What                                                                                     |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `merged.pcd`, `<name>.pcd`                   | Points: x y z, intensity, `source` (input file, from 0), and `time` if a route was saved |
+| `*.ply`                                      | The same, coloured by height                                                             |
+| `*.path.csv`                                 | The scanner's route: `time,x,y,z,…`                                                      |
+| `<name>_walls.ply`, `<name>_walls.obj`       | The walls                                                                                |
+| `markers.json`, `markers.csv`                | Markers: name, x y z, note                                                               |
+| `info.json`, `entrance.webp`, `attachments/` | The Info tab                                                                             |
+| `report.json`                                | Transforms, fit scores, trims, levelling and settings                                    |
+
+Merges are thinned to one point per 2 cm (`--resolution`). Levelled scans are saved with +z up.
+
+- Give sessions at least 5 m of passage in common: start each a little before the last ended.
+- The merge is rigid, so a session that drifted lines up only where it overlaps.
+- Featureless or look-alike places may be refused as ambiguous.
+- The editor only answers on `localhost`. Its caches in `~/.cache/cave-mapping` are safe to
+  delete.
 
 ## 🎨 Share
 
-Published scans are at **[caves.etinaude.dev](https://caves.etinaude.dev)**: the same 3D viewer
-(coloured by height or intensity), no sign-in, with each cave's Info, and one **Download** button
-(bottom left) for a zip of everything: every point and a light copy (LAZ), the walls, markers,
-details and a short README.
+Published scans are at **[caves.etinaude.dev](https://caves.etinaude.dev)**: the same viewer, each
+cave's Info, and _Download scan_ (bottom left), a zip of every point and a light copy (LAZ), the
+walls (PLY), markers, details and a README. Visitors don't sign in. A cave's entrance is shown to
+about 1 km unless its Info makes it exact or hides it, and the photo loses its GPS position.
 
-The site is static, on Cloudflare Pages, and rebuilds on every push to `main`. The scans live
-in Firebase. To run it locally:
+## 🌐 Your own online library
+
+Publishing needs a Firebase project (data, files and sign-in) and, for the website, Cloudflare
+Pages. Everything else works without them.
+
+1. In the [Firebase console](https://console.firebase.google.com), create a project and enable
+   Storage (the paid Blaze plan: set a budget alert), Firestore in production mode in the same
+   location, and Authentication with Google. Replace the project ID `cave-mapping` in
+   `visualiser/.firebaserc` and `scripts/map_merge_firebase.sh` with yours.
+2. Copy `visualiser/web/.env.example` to `visualiser/web/.env` and fill it in from Project
+   settings → Your apps. Put `OWNER_EMAIL=<your Google address>` in `visualiser/.env`. Both are
+   gitignored.
+3. Install the [Firebase CLI](https://firebase.google.com/docs/cli) and
+   [gcloud](https://cloud.google.com/sdk/docs/install), then:
+
+   ```bash
+   scripts/map_merge_firebase.sh deploy   # the security rules (stops if Firestore has no database yet)
+   scripts/map_merge_firebase.sh cors     # lets browsers fetch the scans' files
+   ```
+
+4. Restrict the API key (Google Cloud console → APIs & Services → Credentials → Browser key →
+   Websites) to your site, `*.<project>.pages.dev/*` and `localhost/*`, and add the same domains
+   to Firebase Authentication → Settings → Authorized domains.
+5. In Cloudflare: Workers & Pages → Create → Pages → Connect to Git, pick this repository, and
+   set:
+
+   | Setting                         | Value                                                                                                                                                         |
+   | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | Production branch               | `main`                                                                                                                                                        |
+   | Root directory (_Advanced_)     | `visualiser/web`                                                                                                                                              |
+   | Build command                   | `bun install --frozen-lockfile && bun run check && bun run build`                                                                                             |
+   | Build output directory          | `build`                                                                                                                                                       |
+   | Variables (Production, Preview) | `SKIP_DEPENDENCY_INSTALL=1`, `BUN_VERSION=1.4.5`, the six `VITE_FIREBASE_*` from `.env`, and `VITE_CONTACT_EMAIL` (who `/access` says to ask for edit access) |
+
+   Then set _Build watch paths_ to `visualiser/web/*` and add your domain. Every push to `main`
+   publishes the site, and other branches get previews at `<branch>.<project>.pages.dev`. To
+   deploy without Git instead:
+
+   ```bash
+   cd visualiser/web && bun run build && bunx wrangler pages deploy build --project-name <project>
+   ```
+
+Only the owner's verified Google address, filled into the rules when they're deployed, can write
+or see hidden scans. Anyone else who signs in is signed out again. The Firebase config in the
+site isn't a secret: the rules protect the data, and the key restriction protects your quota.
+
+## 🧪 Development
+
+The editor and the website are one Svelte app in `visualiser/web`. `map_merge.sh` rebuilds the
+editor whenever its sources change and serves it from `visualiser/` (Python, Open3D); Cloudflare
+builds the website.
 
 ```bash
 cd visualiser/web
-cp .env.example .env           # then fill in the Firebase config
-bun install && bun run dev     # http://localhost:5173
+bun run watch    # rebuild the editor on each change; run scripts/map_merge.sh and reload the page
+bun run dev      # the website at http://localhost:5173, live (needs .env)
+bun run check    # type-check
+bun run test     # unit tests
+bun run format   # Prettier
 ```
 
-Hosting, security and file formats: [docs/WEBSITE.md](docs/WEBSITE.md).
+```bash
+scripts/test_map_merge.sh                  # the editor's Python tests (slow; pytest arguments pass through)
+scripts/map_merge_firebase.sh test         # the security rules' tests
+scripts/map_merge_firebase.sh emulators    # Firebase on this computer, the website at http://localhost:5050
+MAP_MERGE_EMULATORS=1 scripts/map_merge.sh # the editor on the emulators
+scripts/build.sh && scripts/test.sh        # the rig's ROS packages in src/
+```
 
-## 📁 Repository layout
+The emulators need Java 21 and the Firebase CLI; sign in on them by running
+`__testSignIn('owner@example.test')` in the browser's console. Build ROS code through `scripts/`:
+they make sure the system Python is used.
 
-| Path                                      | What                                                                                                             |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `scripts/livox/`                          | 📸 Lidar driver, recording and SLAM launchers                                                                    |
-| `src/`                                    | 📸 ROS 2 packages for the rig: description, messages, bringup                                                    |
-| `scripts/map_merge.sh`, `visualiser/*.py` | ✏️ The editor's local server: merging, finishing, publishing (Python, Open3D)                                    |
-| `visualiser/web/`                         | ✏️🎨 The browser app (Svelte), built both as the editor and as the website                                       |
-| `visualiser/firebase/`                    | 🎨 Online library rules and storage settings (`scripts/map_merge_firebase.sh`)                                   |
-| `visualiser/tests/`                       | Editor tests: `scripts/test_map_merge.sh`                                                                        |
-| `docs/`                                   | Guides for [scanning](docs/LIVOX_MID360S.md), [the editor](docs/MAP_MERGE.md) and [the website](docs/WEBSITE.md) |
+## 🩺 Troubleshooting
+
+| Symptom                                                         | Fix                                                                                                            |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `No Ethernet link on eno2`                                      | Power the lidar and plug it into `eno2`, or set `LIVOX_IFACE=<port>`                                           |
+| `No lidar found`                                                | Wait a few seconds after power-on, or pass its IP: `192.168.1.1XX`, XX being the last two digits of its serial |
+| Lidar found but no points, or `bind failed`                     | Close Viewer 2 or the other script. With ufw on: `sudo ufw allow in on eno2 from 192.168.1.0/24`               |
+| `FAST-LIO isn't built`                                          | Re-run `./install.sh`                                                                                          |
+| The map smears or the path jumps                                | Start with the rig still and move more slowly; start sessions where there's detail (a junction, boulders)      |
+| ROS build fails without numpy or catkin_pkg                     | A venv or conda env is active (PlatformIO's, say): build through `scripts/`                                    |
+| A published scan won't open (_Can't download the scan's files_) | `scripts/map_merge_firebase.sh cors`                                                                           |
+| _Sign-in isn't allowed from this address_                       | Add the domain to Firebase Auth's authorized domains; open the editor at `localhost`, not `127.0.0.1`          |
+| `vite: command not found` on Cloudflare                         | Remove `NODE_ENV=production` from the Pages variables                                                          |
 
 ## License
 

@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// Firestore rules for the online scan library (see docs/WEBSITE.md).
+// Firestore rules for the online scan library (see "Your own online library" in the README).
 //
 // A template: scripts/map_merge_firebase.sh replaces __OWNER_EMAIL__ and writes the result to
 // firebase/.generated/ (gitignored), which firebase.json points at. Don't deploy this file as is.

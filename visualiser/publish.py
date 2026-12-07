@@ -23,6 +23,15 @@ Run as `publish.py prepare CLOUD OUT [--walls WALLS.ply] [--label L]... [--spaci
 - manifest.json: the format (FORMAT), the spacing used, counts, how many points each of SPACINGS
   and the spacing asked for would keep (options, for the page to estimate others from) and the
   most allowed (smallMax), view.json, mesh.json and each file's name, size and content type.
+
+Why these formats, in bytes per point on a real Mid-360S map and a synthetic 5-million-point
+passage: raw.laz takes 8.4 and 7.6, against 16-17 for binary PCD or PLY, 15 for LZF PCD, 12 for
+xz -9 of the PCD and 34 for plain LAS. It is effectively lossless (positions within 0.05 mm,
+against ~2 cm of lidar noise) and opens in CloudCompare, PDAL, QGIS and LAStools. view.bin.gz
+(12 a point) goes straight into the GPU's buffers; LAZ would be smaller (5.1) but needs a 250 kB
+WebAssembly decoder and is several times slower to unpack. At 5 cm a passage's walls keep their
+few-centimetre ridges, which 8 cm loses; 3 cm is sharper but 2.5 times the download (a 100 m
+passage: 9.8 MB at 5 cm, 25 MB at 3 cm).
 """
 
 import argparse

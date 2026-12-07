@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The online library's Firebase side (project cave-mapping: the scans' details, their files, and
 # the owner's sign-in), or all of it on the local emulators. The website itself is on Cloudflare
-# Pages, which builds it from GitHub (docs/WEBSITE.md); nothing here deploys it.
+# Pages, which builds it from GitHub (see the README); nothing here deploys it.
 #
 #   scripts/map_merge_firebase.sh rules [EMAIL]     render the rules for EMAIL (default: the owner)
 #   scripts/map_merge_firebase.sh test              run the rules tests on the emulators
@@ -115,8 +115,8 @@ cmd_emulators() {
   The website on the emulators:  http://localhost:5050    (Emulator UI: http://localhost:4000)
   The editor on them:            MAP_MERGE_EMULATORS=1 scripts/map_merge.sh   (in another terminal)
   Project $demo: nothing here can reach the real $prod.
-  To sign in to the editor as the owner ($test_email), use the emulator build's test sign-in:
-  see docs/WEBSITE.md. Ctrl-C stops it all; the emulators' data isn't kept.
+  To sign in as the owner, run __testSignIn('$test_email') in the browser's console (on the
+  website, press the avatar first). Ctrl-C stops it all; the emulators' data isn't kept.
 
 EOF
   cd "$tool"

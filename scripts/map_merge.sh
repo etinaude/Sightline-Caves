@@ -6,6 +6,7 @@
 #   scripts/map_merge.sh A.pcd B.pcd [-o DIR]   merge here (default ~/cave_maps/merged_<time>/)
 #   scripts/map_merge.sh A.pcd B.pcd --view     ...then explore the result in the browser
 #   scripts/map_merge.sh --view MAP.pcd         explore one map
+#   scripts/map_merge.sh --setup                set up and build everything, then exit
 #   scripts/map_merge.sh --help                 all the options
 #
 # The maps are lined up by their shapes. Files that don't fit together (different places, or too
@@ -73,6 +74,12 @@ build_web() {
   rm -f "$log"
   echo "$want" > "$out/.sources"
 }
+
+if [ "${1:-}" = --setup ]; then
+  build_web
+  echo "The editor is ready: scripts/map_merge.sh"
+  exit 0
+fi
 
 # The interface is needed unless files are merged in the terminal without --view.
 ui=true

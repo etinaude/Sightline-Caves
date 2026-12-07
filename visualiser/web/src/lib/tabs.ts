@@ -14,7 +14,7 @@ export type TabT = {
 	title?: string;
 };
 
-export const NO_PUBLISHING = 'Publishing needs the online library set up: see docs/WEBSITE.md';
+export const NO_PUBLISHING = 'Publishing needs the online library set up: see the README';
 
 // The tab the URL asks for, when the page has it; else its first.
 export function tabFromUrl(

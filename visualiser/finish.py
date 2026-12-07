@@ -44,7 +44,10 @@ DETAILS = ('coarse', 'normal', 'fine')
 # points with at least `core` others that close, as in DBSCAN: a thin trail of ghost points can't
 # tie a floating clump to a wall. Points short of that follow a piece within `link`, or form their
 # own. Calibrated on synthetic caves with dust, floating blobs and edge streaks, and on the
-# 2026-12-05 bench maps; see docs/MAP_MERGE.md for the numbers.
+# 2026-12-05 bench maps. On the bench maps light removes 0-0.03% of the points, normal
+# 0.15-0.55% and strong 0.6-2%. On synthetic caves normal removes 75-85% of the dust in the air,
+# about 60% of edge streaks and every clump more than 0.75 m clear of the walls, and no wall
+# points; strong removes 90%+, 85%+ and every clump more than 0.3 m clear.
 TRIM = {
     'light':  dict(far_r=0.5, far_n=2, ratio=None, link=0.5, core=None, clump=0.002),
     'normal': dict(far_r=0.3, far_n=2, ratio=3.0, link=0.3, core=4, clump=0.005),

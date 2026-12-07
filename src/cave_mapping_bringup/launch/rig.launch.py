@@ -1,4 +1,4 @@
-"""Bring up the whole rig. Subsystems are added here stage by stage (see docs/PLAN.md)."""
+"""Bring up the whole rig. Subsystems are added here stage by stage."""
 
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
