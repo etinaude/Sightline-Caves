@@ -109,11 +109,16 @@ Wiring, network setup and troubleshooting: [docs/LIVOX_MID360S.md](docs/LIVOX_MI
   shape, and files that aren't the same place, or don't overlap enough, are refused.
 - **View**: orbit or fly through, with plan and elevation views, measuring, height cuts,
   cross-sections, and colouring by height, intensity, scan or where the scans disagree.
+- **Info**: the cave's entrance on a map, a photo of it, a description, and tags such as wet,
+  tight squeezes, private land or good starter cave. Online, the entrance shows to about 1 km
+  unless you choose otherwise.
 - **Edit**: trim stray points, build walls (a surface mesh), level, add markers, and save to
   `~/cave_maps/<name>/`.
-- **Publish**: upload a scan to the online library, then rename, hide, replace or delete it later.
+- **Publish**: upload a scan to the online library, thinned to the point spacing you choose,
+  then rename, hide, replace or delete it later.
 
-Signed in as the owner (avatar, top right), each scan's panel has View, Edit and Publish tabs.
+Signed in as the owner (avatar, top right), each scan's panel has View, Info, Edit and Publish
+tabs.
 Signed out, the editor is view-only.
 
 More in [docs/MAP_MERGE.md](docs/MAP_MERGE.md).
@@ -121,8 +126,9 @@ More in [docs/MAP_MERGE.md](docs/MAP_MERGE.md).
 ## 🎨 Share
 
 Published scans are at **[caves.etinaude.dev](https://caves.etinaude.dev)**: the same 3D viewer
-(coloured by height or intensity), no sign-in, with LAZ downloads of a light copy and of every
-point.
+(coloured by height or intensity), no sign-in, with each cave's Info, and one **Download** button
+(bottom left) for a zip of everything: every point and a light copy (LAZ), the walls, markers,
+details and a short README.
 
 The site is static, on Cloudflare Pages, and rebuilds on every push to `main`. The scans live
 in Firebase. To run it locally:
