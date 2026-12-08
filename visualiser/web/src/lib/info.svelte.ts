@@ -4,7 +4,7 @@
 // info online for a scan published already, without uploading its points again.
 import { api, apiJson } from '#lib/api.ts';
 import { cloud } from '#lib/cloud.svelte.ts';
-import { saveAs } from '#lib/files.ts';
+import { saveAs, smallPhoto } from '#lib/files.ts';
 import { fileStore, firebase } from '#lib/firebase.ts';
 import {
 	emptyInfo,
@@ -19,7 +19,6 @@ import {
 } from '#lib/info.ts';
 import type { CloudFileT, CloudScanT, InfoAnswerT, InfoStateT, ScanT } from '#lib/types/types.ts';
 
-const PHOTO_SIZE = 1600; // pixels, the longer side at most
 const IMMUTABLE = 'public, max-age=31536000, immutable';
 
 export type PhotoT = { blob: Blob; url: string; name: string };
@@ -165,28 +164,9 @@ class Drafts {
 
 export const drafts = new Drafts();
 
-// A photo chosen for the entrance, at most PHOTO_SIZE across, as WebP (JPEG in a browser that
-// can't make WebP). Drawing it again also leaves out its EXIF, such as where a phone took it.
+// A photo chosen for the entrance, made small (files.ts smallPhoto).
 export async function makePhoto(file: File): Promise<PhotoT> {
-	let img: ImageBitmap;
-	try {
-		img = await createImageBitmap(file, { imageOrientation: 'from-image' });
-	} catch {
-		throw new Error(`${file.name} isn't a picture this browser can read.`);
-	}
-	const k = Math.min(1, PHOTO_SIZE / Math.max(img.width, img.height));
-	const canvas = document.createElement('canvas');
-	canvas.width = Math.max(1, Math.round(img.width * k));
-	canvas.height = Math.max(1, Math.round(img.height * k));
-	const ctx = canvas.getContext('2d')!;
-	ctx.imageSmoothingQuality = 'high';
-	ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-	img.close();
-	const encode = (type: string, quality: number) =>
-		new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
-	let blob = await encode('image/webp', 0.82);
-	if (blob?.type !== 'image/webp') blob = await encode('image/jpeg', 0.85);
-	if (!blob) throw new Error('Couldn’t make the photo smaller.');
+	const blob = await smallPhoto(file);
 	const name = blob.type === 'image/webp' ? 'entrance.webp' : 'entrance.jpg';
 	return { blob, url: URL.createObjectURL(blob), name };
 }

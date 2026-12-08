@@ -280,12 +280,19 @@ def write(where, body):
     return read(where)
 
 
-def _photo_type(data):
+def photo_ext(data):
+    """A photo's extension from its first bytes: .webp, .jpg, or None for anything else (the
+    entrance photo's, and the markers' photos: server.py)."""
     if data[:4] == b'RIFF' and data[8:12] == b'WEBP':
-        return 'entrance.webp'
+        return '.webp'
     if data[:3] == b'\xff\xd8\xff':
-        return 'entrance.jpg'
+        return '.jpg'
     return None
+
+
+def _photo_type(data):
+    ext = photo_ext(data)
+    return 'entrance' + ext if ext else None
 
 
 def write_photo(where, data):

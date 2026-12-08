@@ -56,6 +56,18 @@ export const tokenUrl = (path: string) =>
 export const downloadUrl = (jobId: string, name: string) =>
 	tokenUrl(`jobs/${jobId}/download/${name}`);
 
+// Where markers' photos are (tools.svelte.ts PhotoStoreT): a job's, sent there as they're added
+// and saved with the scan; or a saved scan's, only shown.
+export const jobPhotos = (jobId: string) => ({
+	url: (name: string) => tokenUrl(`jobs/${jobId}/photos/${name}`),
+	add: async (photo: Blob) =>
+		(await apiJson<{ name: string }>(`jobs/${jobId}/photos`, { method: 'POST', blob: photo })).name
+});
+
+export const scanPhotos = (scanId: string) => ({
+	url: (name: string) => tokenUrl(`library/${scanId}/photos/${name}`)
+});
+
 // PUT a file with progress: XMLHttpRequest, because fetch can't report upload progress.
 export function upload(path: string, file: File, label: string, onProgress: (f: number) => void) {
 	const xhr = new XMLHttpRequest();

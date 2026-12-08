@@ -118,9 +118,41 @@ def test_save_levelling_and_markers_are_checked():
     assert server._markers([{'name': ' Sump ', 'p': [1, 2, 3]}]) == [
         {'name': 'Sump', 'note': '', 'p': [1.0, 2.0, 3.0]}]
     assert server._markers([{'name': '', 'p': [0, 0, 0]}])[0]['name'] == 'Marker'
-    for bad in ([{'p': [1, 2]}], [{'name': 'x'}], 'x', [{'p': [1, 2, float('inf')]}], [3]):
+    assert server._markers([{'p': [0, 0, 0], 'photos': ['a1.webp', 'b2.jpg', 'a1.webp']}])[0][
+        'photos'] == ['a1.webp', 'b2.jpg']
+    for bad in ([{'p': [1, 2]}], [{'name': 'x'}], 'x', [{'p': [1, 2, float('inf')]}], [3],
+                [{'p': [0, 0, 0], 'photos': ['../x.webp']}], [{'p': [0, 0, 0], 'photos': 'a.webp'}],
+                [{'p': [0, 0, 0], 'photos': ['a.png']}],
+                [{'p': [0, 0, 0], 'photos': [f'{i}.webp' for i in range(51)]}]):
         with pytest.raises(server.HttpError):
             server._markers(bad)
+
+
+WEBP = b'RIFF\x10\x00\x00\x00WEBPVP8 ' + bytes(8)
+
+
+def test_marker_photos_are_kept_under_new_names_and_served(site):
+    app, _ = site
+    job = send(app, 'jobs', 'POST')[1]['id']
+    status, body = send(app, f'jobs/{job}/photos', 'POST', WEBP)
+    assert status == 200 and server.library.PHOTO.match(body['name'])
+    name = body['name']
+    assert name.endswith('.webp')
+    assert send(app, f'jobs/{job}/photos', 'POST', WEBP)[1]['name'] != name  # a new name each
+    status, headers, data = get(app, f'/api/jobs/{job}/photos/{name}?t={app.token}')
+    assert status == 200 and headers['Content-Type'] == 'image/webp'
+    assert 'immutable' in headers['Cache-Control']
+    assert send(app, f'jobs/{job}/photos', 'POST', b'<svg/>')[0] == 415
+    for bad in ('nope.webp', '..%2Fx.webp', 'a.png'):
+        assert get(app, f'/api/jobs/{job}/photos/{bad}?t={app.token}')[0] == 404
+    # Saving a marker whose photo isn't there says so, before anything is written.
+    j = app.job(job)
+    j.stages = [{'kind': 'merge', 'points': 'x.pcd', 'view': j.dir, 'dir': None, 'info': None,
+                 'walls': []}]
+    with pytest.raises(server.HttpError) as e:
+        app.save(j, 'cave', markers=[{'name': 'm', 'note': '', 'p': [0, 0, 0],
+                                      'photos': [name, 'gone12.webp']}])
+    assert e.value.code == 409 and 'photo' in str(e.value)
 
 
 def send(app, path, method, body=b'', label=None):

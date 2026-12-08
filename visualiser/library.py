@@ -13,7 +13,8 @@ its own listing, and only paths whose realpath stays inside out_root: the browse
 file.
 
 Only small reads: report.json, markers.json, info.json and the first 4 KB of a cloud's header.
-Point clouds are read by the cache build, never to list.
+Point clouds are read by the cache build, never to list. A final scan's markers may have photos,
+kept in its photos/ folder (finish.py save), which are only served, never read here.
 """
 
 import base64
@@ -34,6 +35,9 @@ SAVING_FOR = 120        # seconds: a final scan's folder without report.json yet
 CACHE_LIMIT = 5 << 30   # bytes of view caches kept, least recently opened go first
 BACKGROUND_MAX = 1 << 30  # clouds bigger than this are only prepared when opened
 VIEW_FILES = ('view.json', 'view.bin', 'mesh.json', 'mesh.bin', 'thumb.png')
+PHOTOS = 'photos'       # a final scan's folder of its markers' photos
+PHOTO = re.compile(r'^[A-Za-z0-9_-]{1,40}\.(webp|jpg)$')  # a marker photo's name (server.py's)
+PHOTO_TYPES = {'.webp': 'image/webp', '.jpg': 'image/jpeg'}
 
 
 def cache_root():
@@ -63,6 +67,14 @@ def header_points(path):
         return None
     m = re.search(r'^POINTS (\d+)', head, re.M) or re.search(r'^element vertex (\d+)', head, re.M)
     return int(m.group(1)) if m else None
+
+
+def _marker(m):
+    """A marker as markers.json has it, with the names of its photos (in photos/) that could be
+    one."""
+    photos = m.get('photos')
+    return {**m, 'photos': [n for n in photos if isinstance(n, str) and PHOTO.match(n)]
+            if isinstance(photos, list) else []}
 
 
 def _stamp(path):
@@ -185,9 +197,23 @@ class Scan:
             'tags': self.tags,
         }
 
+    def photos(self):
+        """Its markers' photos that are there: {name: bytes}."""
+        out = {}
+        for m in self.markers:
+            for n in m['photos']:
+                try:
+                    out[n] = os.path.getsize(os.path.join(self.dir, PHOTOS, n))
+                except OSError:
+                    pass
+        return out
+
     def details(self, cache):
+        photos = self.photos()
+        markers = [{**m, 'photos': [n for n in m['photos'] if n in photos]} for m in self.markers]
         return {**self.summary(cache), 'saved_name': self.saved_name(), 'path': self.path,
-                'report': self.report, 'labels': self.labels(), 'markers_list': self.markers,
+                'report': self.report, 'labels': self.labels(), 'markers_list': markers,
+                'marker_photos': [{'name': n, 'size': b} for n, b in photos.items()],
                 'files': self.files(),
                 'level': {'up': [0, 0, 1], 'from': 'saved'} if (self.report or {}).get('levelled')
                 else None, **scaninfo.state(self)}
@@ -225,7 +251,7 @@ def classify(root, folder):
         if walls and kind == 'final':
             scan.walls = os.path.join(folder, sorted(walls)[0])
         m = _read_json(os.path.join(folder, 'markers.json')) if 'markers.json' in has else None
-        scan.markers = [x for x in (m or {}).get('markers', []) if isinstance(x, dict)
+        scan.markers = [_marker(x) for x in (m or {}).get('markers', []) if isinstance(x, dict)
                         and isinstance(x.get('p'), list) and len(x['p']) == 3]
         if scaninfo.FILE in has:
             scan.set_info(scaninfo.read(folder))
@@ -340,6 +366,14 @@ class Library:
         if name not in {f['name'] for f in scan.files()}:
             return None
         path = os.path.join(scan.dir, name)
+        return path if self._inside(path) and os.path.isfile(path) else None
+
+    def photo(self, scan, name):
+        """One of its markers' photos, to show (read only): its path, or None."""
+        if not (isinstance(name, str) and PHOTO.match(name)
+                and any(name in m['photos'] for m in scan.markers)):
+            return None
+        path = os.path.join(scan.dir, PHOTOS, name)
         return path if self._inside(path) and os.path.isfile(path) else None
 
     def prune(self, keep=()):

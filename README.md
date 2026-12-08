@@ -50,7 +50,7 @@ Publishing to an online library of your own needs accounts: see
 | [Lens cover](https://www.aliexpress.com/item/1005013069593717.html)                                                  |         £20 |
 | [D-tap cable](https://www.aliexpress.com/item/1005006029506887.html)                                                 |         £20 |
 | [Waterproof buttons](https://www.aliexpress.com/item/1005009644685488.html)                                          |         £10 |
-| ESP32-2424S012: ESP32-C3 with a 1.28" round screen                                                                  |         £10 |
+| ESP32-2424S012: ESP32-C3 with a 1.28" round screen                                                                   |         £10 |
 | Cable glands                                                                                                         |          £5 |
 | Waterproof case (TBC)                                                                                                |         £30 |
 | **Total**                                                                                                            | **~£1,000** |
@@ -115,11 +115,11 @@ service, started at boot.
 
 Wiring, on the NanoPi M5's 30-pin header (3.3 V logic):
 
-| Header pin                  | To                                      |
-| --------------------------- | --------------------------------------- |
-| 7 (`GPIO4_A5`) and 9 (GND)  | The button                              |
-| 4 (5 V) and 6 (GND)         | The display's 5 V and GND               |
-| 11 (UART8 TX, `/dev/ttyS8`) | The display's RX: GPIO20, UART0's RX    |
+| Header pin                  | To                                   |
+| --------------------------- | ------------------------------------ |
+| 7 (`GPIO4_A5`) and 9 (GND)  | The button                           |
+| 4 (5 V) and 6 (GND)         | The display's 5 V and GND            |
+| 11 (UART8 TX, `/dev/ttyS8`) | The display's RX: GPIO20, UART0's RX |
 
 Flash the display over USB with [PlatformIO](https://platformio.org), from the repo root:
 
@@ -138,13 +138,13 @@ It opens on the Scans page: the online library, then everything in `~/cave_maps`
 cave. Signed in as the owner (avatar, top right), each scan has the tabs below; signed out it's
 view-only, unless no online library is set up. `?` lists the keys.
 
-| Tab                       | What                                                                                                                                                                                                                       |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **New scan** (the + card) | Drop several sessions' `map.pcd` (or their folders) and press _Merge_. They're aligned by shape; files that aren't the same place, or overlap too little, are refused with the reason. The first file keeps its frame.     |
-| **View**                  | Orbit or fly through, plan and elevation, measure, height cuts, cross-sections, markers. Colour by height, intensity, scan or _fit_ (where merged scans disagree; grey means only one saw it). _Play the scan_ replays it. |
-| **Info**                  | Name, cave, notes, the entrance on a map, a photo, a description, tags, and files to download (a survey, a trip report).                                                                                                   |
-| **Edit**                  | Trim stray points, make walls (a mesh), level (click three floor points), add markers, then _Save_ to `~/cave_maps/<name>/`. Nothing is overwritten: editing a saved scan saves a new one.                                 |
-| **Publish**               | Upload to the online library, thinned to a point spacing you choose (5 cm keeps the walls' texture; the viewer shows up to 2 M points). Make it public or hidden, update its Info, replace files or delete it later.       |
+| Tab                       | What                                                                                                                                                                                                                             |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **New scan** (the + card) | Drop several sessions' `map.pcd` (or their folders) and press _Merge_. They're aligned by shape; files that aren't the same place, or overlap too little, are refused with the reason. The first file keeps its frame.           |
+| **View**                  | Orbit or fly through, plan and elevation, measure, height cuts, cross-sections, markers. Colour by height, intensity, scan or _fit_ (where merged scans disagree; grey means only one saw it). _Play the scan_ replays it.       |
+| **Info**                  | Name, cave, notes, the entrance on a map, a photo, a description, tags, and files to download (a survey, a trip report).                                                                                                         |
+| **Edit**                  | Trim stray points, make walls (a mesh), level (click three floor points), add markers and photos taken at them (the camera), then _Save_ to `~/cave_maps/<name>/`. Nothing is overwritten: editing a saved scan saves a new one. |
+| **Publish**               | Upload to the online library, thinned to a point spacing you choose (5 cm keeps the walls' texture; the viewer shows up to 2 M points). Make it public or hidden, update its Info, replace files or delete it later.             |
 
 Merging from a terminal (PCD, PLY, XYZ or PTS):
 
@@ -160,7 +160,7 @@ scripts/map_merge.sh --help                                                 # ov
 | `*.ply`                                      | The same, coloured by height                                                             |
 | `*.path.csv`                                 | The scanner's route: `time,x,y,z,…`                                                      |
 | `<name>_walls.ply`, `<name>_walls.obj`       | The walls                                                                                |
-| `markers.json`, `markers.csv`                | Markers: name, x y z, note                                                               |
+| `markers.json`, `markers.csv`, `photos/`     | Markers: name, x y z, note, and their photos (WebP, at most 1600 px, no GPS)             |
 | `info.json`, `entrance.webp`, `attachments/` | The Info tab                                                                             |
 | `report.json`                                | Transforms, fit scores, trims, levelling and settings                                    |
 
@@ -176,8 +176,9 @@ Merges are thinned to one point per 2 cm (`--resolution`). Levelled scans are sa
 
 Published scans are at **[caves.etinaude.dev](https://caves.etinaude.dev)**: the same viewer, each
 cave's Info, and _Download scan_ (bottom left), a zip of every point and a light copy (LAZ), the
-walls (PLY), markers, details and a README. Visitors don't sign in. A cave's entrance is shown to
-about 1 km unless its Info makes it exact or hides it, and the photo loses its GPS position.
+walls (PLY), markers and their photos, details and a README. Visitors don't sign in. A cave's
+entrance is shown to about 1 km unless its Info makes it exact or hides it, and photos lose their
+GPS position.
 
 ## 🌐 Your own online library
 

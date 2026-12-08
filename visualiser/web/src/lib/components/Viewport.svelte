@@ -1,10 +1,11 @@
 <script lang="ts">
-	// The 3D view and everything over it: measurements and markers, the height bar, a chip for
-	// the cross-section, the point readout, the scale bar, tool hints, and the list of keys. Its
-	// keys work on every page with a map.
+	// The 3D view and everything over it: measurements and markers (and their photos, opened
+	// large), the height bar, a chip for the cross-section, the point readout, the scale bar, tool
+	// hints, and the list of keys. Its keys work on every page with a map.
 	import { onMount, type Snippet } from 'svelte';
 	import HeightBar from '#lib/components/HeightBar.svelte';
 	import Overlay from '#lib/components/Overlay.svelte';
+	import PhotoViewer from '#lib/components/PhotoViewer.svelte';
 	import { BINDINGS, KEYS, typing, type KeyIdT } from '#lib/keys.ts';
 	import { EDITOR } from '#lib/mode.ts';
 	import { HINTS, tools } from '#lib/tools.svelte.ts';
@@ -84,8 +85,16 @@
 		return tools.tool === 'level' ? `${tools.levelPoints.length} of 3 · ${text}` : text;
 	});
 
-	// One handler for the keys of KEYS (keys.ts).
+	// One handler for the keys of KEYS (keys.ts). A marker's photos, open, take only ← → and Esc.
 	function keydown(e: KeyboardEvent) {
+		if (tools.showing) {
+			if (e.key === 'Escape') tools.escape();
+			else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+				tools.stepPhoto(e.key === 'ArrowLeft' ? -1 : 1);
+			else return;
+			e.preventDefault();
+			return;
+		}
 		if (view.flying || e.ctrlKey || e.metaKey || e.altKey || typing(e)) return;
 		// Enter on a button or link presses it, rather than finishing a measurement.
 		if (e.key === 'Enter' && (e.target as Element | null)?.closest?.('button, a[href], summary'))
@@ -133,6 +142,7 @@
 
 {#if view.header}
 	<Overlay />
+	<PhotoViewer />
 	<HeightBar />
 	<div class="top" style:left="{inset}px">
 		{#each chips as chip (chip.text)}

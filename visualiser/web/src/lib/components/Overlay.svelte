@@ -1,7 +1,8 @@
 <script lang="ts">
 	// Lines, points and labels over the 3D view: measurements, markers, the levelling picks and
-	// the point a click would land on. Re-projected from map coordinates on every frame drawn.
-	import { tools } from '#lib/tools.svelte.ts';
+	// the point a click would land on. Re-projected from map coordinates on every frame drawn. A
+	// marker with photos is a camera, which shows the first on hover and opens them on a click.
+	import { CAMERA, tools } from '#lib/tools.svelte.ts';
 	import { view } from '#lib/view.svelte.ts';
 	import { formatLength, vec, type Vec3T } from '#lib/viewer/coords.ts';
 
@@ -54,7 +55,15 @@
 
 	let snap = $derived(tools.tool !== 'none' && view.hover ? project(view.hover.map) : null);
 	let levelPts = $derived(tools.levelPoints.map(project));
-	let markers = $derived(tools.markers.map((m) => ({ id: m.id, name: m.name, at: project(m.p) })));
+	let markers = $derived(
+		tools.markers.map((m) => ({
+			id: m.id,
+			name: m.name,
+			at: project(m.p),
+			photos: m.photos.length,
+			first: m.photos.length ? tools.photoUrl(m.photos[0]) : ''
+		}))
+	);
 	let pending = $derived(tools.pending ? project(tools.pending) : null);
 
 	function addMarker(e: SubmitEvent) {
@@ -62,9 +71,16 @@
 		tools.addMarker(name);
 		name = '';
 	}
+
+	// Photos chosen for the marker waiting for its name: it's added with them.
+	function addWithPhotos(files: File[]) {
+		if (!files.length) return;
+		tools.addMarker(name, '', files);
+		name = '';
+	}
 </script>
 
-<svg aria-hidden="true">
+<svg class="lines" aria-hidden="true">
 	{#each measures as m (m.id)}
 		<path class="halo" d={m.d} />
 		<path d={m.d} />
@@ -89,13 +105,35 @@
 	{/each}
 	{#each markers as m (m.id)}
 		{#if m.at}
-			<circle class="marker" cx={m.at.x} cy={m.at.y} r="5" />
-			<text class="name" x={m.at.x + 9} y={m.at.y + 4}>{m.name}</text>
+			{#if !m.photos}<circle class="marker" cx={m.at.x} cy={m.at.y} r="5" />{/if}
+			<text class="name" x={m.at.x + (m.photos ? 16 : 9)} y={m.at.y + 4}>{m.name}</text>
 		{/if}
 	{/each}
 	{#if snap}<circle class="snap" cx={snap.x} cy={snap.y} r="7" />{/if}
 	{#if pending}<circle class="marker" cx={pending.x} cy={pending.y} r="5" />{/if}
 </svg>
+
+{#snippet camera(size: number)}
+	<svg class="camera" viewBox="0 0 24 24" width={size} height={size} aria-hidden="true">
+		<path d={CAMERA} />
+	</svg>
+{/snippet}
+
+{#each markers as m (m.id)}
+	{#if m.at && m.photos}
+		<button
+			class="pin"
+			style:left="{m.at.x}px"
+			style:top="{m.at.y}px"
+			title="{m.name}: {m.photos === 1 ? 'a photo' : `${m.photos} photos`}"
+			aria-label="Photos at {m.name}"
+			onclick={() => tools.showPhotos(m.id)}
+		>
+			{@render camera(14)}
+			<img class="peek" src={m.first} alt="" loading="lazy" />
+		</button>
+	{/if}
+{/each}
 
 {#if pending}
 	<form
@@ -115,14 +153,31 @@
 				if (e.key === 'Escape') tools.escape();
 			}}
 		/>
+		{#if tools.canAddPhotos}
+			<label class="pick" title="Add it with photos taken here">
+				{@render camera(16)}
+				<input
+					type="file"
+					accept="image/*"
+					multiple
+					aria-label="Add it with photos"
+					onchange={(e) => {
+						const files = [...(e.currentTarget.files ?? [])];
+						e.currentTarget.value = '';
+						addWithPhotos(files);
+					}}
+				/>
+			</label>
+		{/if}
 		<button class="primary" type="submit">Add</button>
 	</form>
 {/if}
 
 <style lang="scss">
 	@use 'variables' as *;
+	@use 'mixins' as *;
 
-	svg {
+	svg.lines {
 		position: fixed;
 		inset: 0;
 		width: 100%;
@@ -131,7 +186,7 @@
 		z-index: 5;
 	}
 
-	path,
+	.lines path,
 	line {
 		fill: none;
 		stroke: #fff;
@@ -192,8 +247,76 @@
 		border-radius: $radius;
 		padding: 6px;
 
-		input {
+		input:not([type='file']) {
 			width: 170px;
 		}
+	}
+
+	.camera {
+		display: block;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 2;
+		stroke-linejoin: round;
+	}
+
+	// The new marker's photos: a file picker that looks like a button.
+	.pick {
+		@include button-look;
+		position: relative;
+		display: grid;
+		place-items: center;
+		padding: 0 9px;
+
+		&:focus-within {
+			@include focus-ring;
+		}
+
+		input {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			opacity: 0;
+		}
+	}
+
+	// A marker with photos, centred on its point, under the panel (z-index 10).
+	.pin {
+		position: fixed;
+		z-index: 6;
+		transform: translate(-50%, -50%);
+		display: grid;
+		place-items: center;
+		width: 24px;
+		height: 24px;
+		padding: 0;
+		border-radius: 50%;
+		color: $accent-text;
+		background: $warn;
+		border: 2px solid rgba(13, 16, 20, 0.85);
+
+		&:hover:not(:disabled) {
+			background: #f6d27e;
+		}
+
+		&:hover .peek,
+		&:focus-visible .peek {
+			display: block;
+		}
+	}
+
+	.peek {
+		display: none;
+		position: absolute;
+		bottom: calc(100% + 8px);
+		left: 50%;
+		transform: translateX(-50%);
+		width: 180px;
+		height: 120px;
+		object-fit: cover;
+		border: 2px solid rgba(13, 16, 20, 0.85);
+		border-radius: $radius;
+		background: $item;
+		pointer-events: none;
 	}
 </style>

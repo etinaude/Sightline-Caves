@@ -218,6 +218,35 @@ def test_edit_a_merge_and_a_session(site, root):
     assert report['merged_folder'] is None and report['merge'] is None
 
 
+def test_an_edit_keeps_the_markers_photos(site, root):
+    """The scan's marker photos come with its edit, shown from the job, and go into the new scan
+    with the markers that keep them; the scan itself is left as it was."""
+    merge = root / 'merged_20261201_100000'
+    (merge / 'photos').mkdir()
+    (merge / 'photos' / 'a1b2c3d4e5f6.webp').write_bytes(b'RIFF....WEBP')
+    (merge / 'markers.json').write_text(json.dumps({'levelled': False, 'markers': [
+        {'name': 'Sump', 'note': '', 'p': [0, 0, 0], 'photos': ['a1b2c3d4e5f6.webp']}]}))
+    sid = prepared(site, 'merged_20261201_100000')
+    before = snapshot(merge)
+    status, body = call(site, f'library/{sid}/edit', 'POST')
+    assert status == 200
+    job = body['id']
+    status, photo = call(site, f'jobs/{job}/photos/a1b2c3d4e5f6.webp')
+    assert status == 200 and photo == b'RIFF....WEBP'
+    markers = call(site, f'library/{sid}')[1]['markers_list']
+    assert markers[0]['photos'] == ['a1b2c3d4e5f6.webp']
+    assert call(site, f'jobs/{job}/save', 'POST', {'name': 'with_photos', 'markers': markers})[0] \
+        == 200
+    finished(site, job)
+    saved = root / 'with_photos'
+    assert os.listdir(saved / 'photos') == ['a1b2c3d4e5f6.webp']
+    assert json.load(open(saved / 'markers.json'))['markers'][0]['photos'] == ['a1b2c3d4e5f6.webp']
+    new = call(site, f'library/{scan_id("with_photos")}')[1]
+    assert new['marker_photos'] == [{'name': 'a1b2c3d4e5f6.webp', 'size': 12}]
+    assert call(site, f'library/{new["id"]}/photos/a1b2c3d4e5f6.webp')[1] == b'RIFF....WEBP'
+    assert snapshot(merge) == before
+
+
 def test_suggested_names_fit_the_save_rules(site, root):
     lib = site.library
     loose = lib.get(scan_id('demo/my scan (1).pcd'))

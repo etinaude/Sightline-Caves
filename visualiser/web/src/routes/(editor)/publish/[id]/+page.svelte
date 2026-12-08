@@ -8,7 +8,7 @@
 	import { page } from '$app/state';
 	import { onMount, untrack } from 'svelte';
 	import { account } from '#lib/account.svelte.ts';
-	import { apiJson, message, tokenUrl } from '#lib/api.ts';
+	import { apiJson, message, scanPhotos, tokenUrl } from '#lib/api.ts';
 	import { cloud, fetchFile, pointsText } from '#lib/cloud.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
 	import InfoSummary from '#lib/components/InfoSummary.svelte';
@@ -32,7 +32,7 @@
 	} from '#lib/spacing.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import { openedTab, type TabT } from '#lib/tabs.ts';
-	import { tools } from '#lib/tools.svelte.ts';
+	import { asMarkers, tools } from '#lib/tools.svelte.ts';
 	import type { AlertT, CloudScanT, ManifestT, ScanDetailT } from '#lib/types/types.ts';
 	import { view } from '#lib/view.svelte.ts';
 	import { defaultSlider } from '#lib/viewer/viewer.ts';
@@ -148,11 +148,7 @@
 			fill(d, cloud.fromSource(d.folder) ?? null);
 			const scope = `publish:${scanId}`;
 			view.setScope(scope, d.level);
-			tools.setScope(
-				scope,
-				false,
-				d.markers_list.map((mk, i) => ({ id: i + 1, name: mk.name, note: mk.note ?? '', p: mk.p }))
-			);
+			tools.setScope(scope, false, asMarkers(d.markers_list), scanPhotos(scanId));
 			// The copies made earlier in this tab, at the spacing they were made at, or the one it was
 			// published at.
 			chosen = publisher.scanId === scanId;

@@ -1,9 +1,10 @@
 // Publishing a scan from this computer to the online library. The local server prepares its two
 // copies (publish.py: every point as LAZ, and a thinned copy for the viewer), then the browser
-// uploads them to Storage, with the Info tab's photo and files, and writes the scan's document
-// last (named and described as its Info says), so a scan is never listed before all its files
-// are there. A failed or cancelled upload can be retried: what was sent is kept. The picture is
-// turned into WebP on the way, which is several times smaller than the PNG made.
+// uploads them to Storage, with the Info tab's photo and files and the markers' photos, and writes
+// the scan's document last (named and described as its Info says), so a scan is never listed
+// before all its files are there. A failed or cancelled upload can be retried: what was sent is
+// kept. The picture is turned into WebP on the way, which is several times smaller than the PNG
+// made.
 import { api, apiJson, message } from '#lib/api.ts';
 import { disposition, toThumb } from '#lib/files.ts';
 import { cloud, removeOtherUploads } from '#lib/cloud.svelte.ts';
@@ -48,9 +49,31 @@ async function webp(png: Blob) {
 	}
 }
 
+// One of the markers' photos, uploaded into an upload folder's photos/ (sent as it is: it was
+// made small when it was added).
+async function uploadMarkerPhoto(scanId: string, folder: string, name: string) {
+	const blob = await (await api(`library/${scanId}/photos/${name}`)).blob();
+	const { storage, st } = await fileStore();
+	const ref = st.ref(storage, `${folder}/photos/${name}`);
+	const contentType = blob.type || (name.endsWith('.webp') ? 'image/webp' : 'image/jpeg');
+	await st.uploadBytes(ref, blob, {
+		contentType,
+		cacheControl: 'public, max-age=31536000, immutable'
+	});
+	const file: CloudFileT = {
+		name,
+		size: blob.size,
+		contentType,
+		path: ref.fullPath,
+		url: await st.getDownloadURL(ref)
+	};
+	return file;
+}
+
 // The parts of a local scan's details a published scan keeps: only what the pages show, as plain
-// values (Firestore takes no nested lists, such as each merged file's transform).
-function facts(d: ScanDetailT, m: ManifestT) {
+// values (Firestore takes no nested lists, such as each merged file's transform). The markers'
+// photos are the files uploaded for them.
+function facts(d: ScanDetailT, m: ManifestT, photo: (name: string) => CloudFileT | undefined) {
 	const report = d.report;
 	const merge = d.kind === 'final' ? (report?.merge ?? null) : report;
 	const walls = report?.walls;
@@ -62,9 +85,11 @@ function facts(d: ScanDetailT, m: ManifestT) {
 			? { triangles: m.mesh?.triangles ?? walls.triangles, spacing_m: walls.spacing_m }
 			: null,
 		trims: report?.trims?.length ?? 0,
-		markers: d.markers_list
-			.slice(0, 2000)
-			.map((mk) => ({ name: mk.name, note: mk.note ?? '', p: mk.p.slice(0, 3) })),
+		markers: d.markers_list.slice(0, 2000).map((mk) => {
+			const photos = (mk.photos ?? []).map(photo).filter((f): f is CloudFileT => Boolean(f));
+			const marker = { name: mk.name, note: mk.note ?? '', p: mk.p.slice(0, 3) };
+			return photos.length ? { ...marker, photos } : marker;
+		}),
 		merge: merge?.files
 			? {
 					points: merge.points ?? 0,
@@ -99,7 +124,8 @@ class Publisher {
 	#task: { cancel(): boolean } | null = null;
 	#cancelled = false;
 	#target: { docId: string; folder: string } | null = null;
-	#uploaded = new Map<string, CloudFileT>(); // by part, 'entrance', or `file:${name}:${size}`
+	// By part, 'entrance', `file:${name}:${size}`, or a marker's `photo:${name}`.
+	#uploaded = new Map<string, CloudFileT>();
 
 	get manifest(): ManifestT | null {
 		return this.build?.manifest ?? null;
@@ -168,7 +194,9 @@ class Publisher {
 			const parts = ORDER.filter((p) => m.files[p]);
 			const sizes = new Map(parts.map((p) => [p, this.#uploaded.get(p)?.size ?? m.files[p]!.size]));
 			const sum = (ps: PublishPartT[]) => ps.reduce((n, p) => n + sizes.get(p)!, 0);
-			const added = detail.info_files.reduce((n, f) => n + f.size, 0); // the Info's files
+			// The Info's files and the markers' photos.
+			const photos = detail.marker_photos ?? [];
+			const added = [...detail.info_files, ...photos].reduce((n, f) => n + f.size, 0);
 			this.total = sum(parts) + added;
 			for (const part of parts) {
 				let f = m.files[part]!;
@@ -236,6 +264,16 @@ class Publisher {
 				}
 				before += a.size;
 			}
+			for (const p of photos) {
+				const key = `photo:${p.name}`;
+				this.sent = before;
+				if (!this.#uploaded.has(key)) {
+					if (this.#cancelled) throw new Error('Cancelled');
+					this.current = `photos/${p.name}`;
+					this.#uploaded.set(key, await uploadMarkerPhoto(this.scanId, folder, p.name));
+				}
+				before += p.size;
+			}
 			this.sent = this.total;
 			this.current = '';
 			const files = Object.fromEntries(
@@ -247,7 +285,7 @@ class Publisher {
 				notes: detail.notes ?? null,
 				labels: form.labels,
 				public: form.public,
-				...facts(detail, m),
+				...facts(detail, m, (name) => this.#uploaded.get(`photo:${name}`)),
 				createdAt: existing?.createdAt ?? fs.serverTimestamp(),
 				updatedAt: fs.serverTimestamp(),
 				points: m.points,

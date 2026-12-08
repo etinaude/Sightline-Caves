@@ -2,7 +2,7 @@
 // save). The server runs one task at a time per job; this polls it and loads what it makes. A scan
 // from the library can be finished the same way (edit): its job starts from the scan as it is.
 import { replaceState } from '$app/navigation';
-import { api, apiBuffer, apiJson, message, upload } from '#lib/api.ts';
+import { api, apiBuffer, apiJson, jobPhotos, message, upload } from '#lib/api.ts';
 import { defaultName, extOf, isCloud, newId, type FoundT } from '#lib/files.ts';
 import { writeHash } from '#lib/hash.ts';
 import { tools } from '#lib/tools.svelte.ts';
@@ -152,7 +152,7 @@ class Session {
 		this.jobId = id;
 		writeHash({ job: id });
 		view.setScope(`job:${id}`);
-		tools.setScope(`job:${id}`, true);
+		tools.setScope(`job:${id}`, true, null, jobPhotos(id));
 	}
 
 	async #pumpUploads() {
@@ -477,6 +477,10 @@ class Session {
 	saveFinal() {
 		const name = this.finalName.trim().replace(/\s+/g, '_');
 		this.finalName = name;
+		if (tools.adding) {
+			this.setFinishError('Photos are still being added', 'Save once they’re on their markers.');
+			return;
+		}
 		if (!NAME.test(name)) {
 			this.setFinishError(
 				"Can't use that name",
@@ -489,7 +493,7 @@ class Session {
 			level: view.level,
 			cave: this.source ? this.cave : '',
 			notes: this.source ? this.notes : '',
-			markers: tools.markers.map((m) => ({ name: m.name, note: m.note, p: m.p }))
+			markers: tools.markers.map((m) => ({ name: m.name, note: m.note, p: m.p, photos: m.photos }))
 		});
 	}
 

@@ -10,7 +10,7 @@
 	import { onDestroy, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { account } from '#lib/account.svelte.ts';
-	import { api, apiBuffer, apiJson, message, tokenUrl } from '#lib/api.ts';
+	import { api, apiBuffer, apiJson, jobPhotos, message, scanPhotos, tokenUrl } from '#lib/api.ts';
 	import { cloud } from '#lib/cloud.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
 	import Finish from '#lib/components/Finish.svelte';
@@ -28,7 +28,7 @@
 	import { KIND_LABEL, when } from '#lib/library.svelte.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import { NO_PUBLISHING, openedTab, tabFromUrl, type TabIdT, type TabT } from '#lib/tabs.ts';
-	import { tools, type MarkerT } from '#lib/tools.svelte.ts';
+	import { asMarkers, tools, type MarkerT } from '#lib/tools.svelte.ts';
 	import type { AlertT, BuildT, MeshHeaderT, ScanDetailT, ViewHeaderT } from '#lib/types/types.ts';
 	import { load, view } from '#lib/view.svelte.ts';
 
@@ -50,14 +50,7 @@
 	let merge = $derived(detail?.kind === 'final' ? (report?.merge ?? null) : report);
 	let removed = $derived((report?.trims ?? []).reduce((n, t) => n + (t.removed ?? 0), 0));
 	let published = $derived(detail ? cloud.fromSource(detail.folder) : undefined);
-	let markers = $derived<MarkerT[]>(
-		(detail?.markers_list ?? []).map((m, i) => ({
-			id: i + 1,
-			name: m.name,
-			note: m.note ?? '',
-			p: m.p
-		}))
-	);
+	let markers = $derived<MarkerT[]>(asMarkers(detail?.markers_list ?? []));
 	// Editing: signed in, with the scan showing and its edit started on the server.
 	let canEdit = $derived(account.editing && shown === id && detail?.id === id);
 	let editing = $derived(canEdit && editFor === id && session.source?.id === id);
@@ -130,7 +123,7 @@
 			detail = d;
 			const scope = `scan:${scanId}`;
 			view.setScope(scope, d.level);
-			tools.setScope(scope, false, markers);
+			tools.setScope(scope, false, markers, scanPhotos(scanId));
 			if (!d.viewable) return;
 			if (!d.ready) {
 				build = await apiJson<BuildT>(`library/${scanId}/prepare`, { method: 'POST' });
@@ -175,7 +168,7 @@
 			session.onScreen = true;
 			const scope = `edit:${scanId}`;
 			const kept = load<{ markers?: MarkerT[] }>(scope, 'notes')?.markers;
-			tools.setScope(scope, true, kept ? null : markers);
+			tools.setScope(scope, true, kept ? null : markers, jobPhotos(session.jobId!));
 		} catch (err) {
 			if (editFor === scanId) {
 				editFor = null;
@@ -188,7 +181,7 @@
 		editFor = null;
 		session.onScreen = false;
 		session.leaveEdit();
-		if (detail) tools.setScope(`scan:${detail.id}`, false, markers);
+		if (detail) tools.setScope(`scan:${detail.id}`, false, markers, scanPhotos(detail.id));
 	}
 
 	async function cancel() {
