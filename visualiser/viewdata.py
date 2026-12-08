@@ -18,7 +18,6 @@ its walls, and thumb.png, a picture from above.
 import argparse
 import json
 import os
-import signal
 import struct
 import sys
 import zlib
@@ -26,9 +25,10 @@ import zlib
 import numpy as np
 
 import cloudio
+import progress
 import track
 
-THUMB = 256  # pixels across
+THUMB = 256         # pixels across
 FIT_MAX = 0.10      # metres at the top of the fit byte's scale
 FIT_REACH = 0.25    # metres: points with no other scan's point this close aren't checked
 FIT_FACING = 0.5    # |cos| between surfaces that may be compared (60 degrees): not opposite
@@ -64,11 +64,7 @@ def scale_intensity(values, reference):
     return np.clip((values - a) / max(b - a, 1e-9) * 255, 0, 255).astype(np.uint8)
 
 
-def _quiet(msg, progress=None):
-    pass
-
-
-def fit_distances(pos, source, n_scans, log=_quiet):
+def fit_distances(pos, source, n_scans, log=progress.quiet):
     """How far each point lies from the other scans' surfaces (metres, NaN where none is close
     enough to compare): along the nearest other point's normal, so a 2 cm grid doesn't add its own
     centimetre everywhere. Each scan's normals come from its own points."""
@@ -129,7 +125,7 @@ def fit_summary(pos, source, dist, n_scans, centre):
     return {'scans': scans, 'worst': worst, 'worst_cm': worst_cm}
 
 
-def build(xyz, intensity, source, labels, max_points=MAX_POINTS, centre=None, log=_quiet,
+def build(xyz, intensity, source, labels, max_points=MAX_POINTS, centre=None, log=progress.quiet,
           time=None, path=None):
     """centre: keep an earlier view's, so the camera stays put when the map is trimmed. time and
     path: when each point was scanned and where the scanner went (track.py), if known."""
@@ -168,7 +164,7 @@ def build(xyz, intensity, source, labels, max_points=MAX_POINTS, centre=None, lo
     return header, data
 
 
-def write(directory, xyz, intensity, source, labels, centre=None, log=_quiet, time=None,
+def write(directory, xyz, intensity, source, labels, centre=None, log=progress.quiet, time=None,
           path=None):
     header, data = build(xyz, intensity, source, labels, centre=centre, log=log, time=time,
                          path=path)
@@ -219,6 +215,23 @@ def write_png(path, rgba):
                 + chunk(b'IDAT', zlib.compress(raw, 6)) + chunk(b'IEND', b''))
 
 
+def scan_labels(cloud, labels, source):
+    """The source scans' names: those given (else the cloud's file name), then 'scan N' for any
+    more that the cloud's source field numbers."""
+    labels = list(labels or []) or [os.path.basename(cloud)]
+    if source is not None and len(source) and int(source.max()) >= len(labels):
+        labels += [f'scan {i + 1}' for i in range(len(labels), int(source.max()) + 1)]
+    return labels
+
+
+def scan_arguments(parser):
+    """The arguments of `viewdata.py build` and `publish.py prepare`: a saved scan's files."""
+    parser.add_argument('cloud')
+    parser.add_argument('out')
+    parser.add_argument('--walls', help='its walls mesh (PLY)')
+    parser.add_argument('--label', action='append', help='source scan names, in order')
+
+
 def run_build(args, log):
     """Everything the Scans page needs of one saved scan, into args.out."""
     log(f'Reading {os.path.basename(args.cloud)}', 0.02)
@@ -226,10 +239,7 @@ def run_build(args, log):
                                                        with_time=True)
     log(f'Read {len(xyz):,} points', 0.4)
     path = track.read(args.cloud, log) if times is not None else None
-    labels = list(args.label or []) or [os.path.basename(args.cloud)]
-    if source is not None and len(source) and int(source.max()) >= len(labels):
-        labels += [f'scan {i + 1}' for i in range(len(labels), int(source.max()) + 1)]
-    os.makedirs(args.out, exist_ok=True)
+    labels = scan_labels(args.cloud, args.label, source)
     header = write(args.out, xyz, intensity, source, labels, log=lambda m, p=None: log(m, 0.45),
                    time=times, path=path)
     log('Drawing the picture from above', 0.6)
@@ -237,7 +247,7 @@ def run_build(args, log):
     if args.walls:
         log('Reading the walls', 0.7)
         import finish  # it imports this module; only needed for walls
-        mesh = finish._o3d().io.read_triangle_mesh(args.walls)
+        mesh = cloudio.o3d().io.read_triangle_mesh(args.walls)
         vertices, triangles = np.asarray(mesh.vertices), np.asarray(mesh.triangles)
         if len(triangles):
             finish.mesh_view(args.out, vertices, triangles, xyz, intensity, source,
@@ -250,30 +260,9 @@ def main(argv=None):
     p = argparse.ArgumentParser(prog='viewdata.py', description=__doc__.split('\n\n')[0])
     sub = p.add_subparsers(dest='step', required=True)
     b = sub.add_parser('build', help="make a saved scan's view files")
-    b.add_argument('cloud')
-    b.add_argument('out')
-    b.add_argument('--walls', help='its walls mesh (PLY)')
-    b.add_argument('--label', action='append', help='source scan names, in order')
+    scan_arguments(b)
     b.add_argument('--json', action='store_true', help='progress as JSON lines')
-    args = p.parse_args(argv)
-
-    def log(msg, progress=None):
-        if not args.json:
-            print(msg, flush=True)
-            return
-        event = {'log': msg}
-        if progress is not None:
-            event['progress'] = round(progress, 3)
-        print(json.dumps(event), flush=True)
-    signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(143))
-    try:
-        done = run_build(args, log)
-    except (cloudio.CloudError, OSError) as e:
-        print(json.dumps({'error': str(e)}) if args.json else f'Error: {e}', flush=True)
-        return 1
-    if args.json:
-        print(json.dumps({'done': done}), flush=True)
-    return 0
+    return progress.run(run_build, p.parse_args(argv), (cloudio.CloudError, OSError))
 
 
 if __name__ == '__main__':

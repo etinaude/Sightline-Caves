@@ -28,6 +28,7 @@ Only this computer can reach it. API calls need the token embedded in the page, 
 header must be this server's own address, so other web pages can't drive it.
 """
 
+import contextlib
 import itertools
 import json
 import math
@@ -47,6 +48,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 import cloudio
+import finish
 import info as scaninfo
 import library
 import publish
@@ -64,8 +66,6 @@ DOWNLOADS = {'merged.pcd': 'application/octet-stream', 'merged.ply': 'applicatio
 ID = re.compile(r'^[A-Za-z0-9_-]{1,40}$')
 PATH_MAX = 64 << 20  # bytes in an uploaded path file: 10 h of FAST-LIO's is about 20 MB
 NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$')
-STRENGTHS = ('light', 'normal', 'strong')   # as finish.py's, without importing numpy here
-DETAILS = ('coarse', 'normal', 'fine')
 VERBS = {'merge': 'merge', 'trim': 'trim', 'walls': 'make the walls', 'save': 'save',
          'prepare': 'prepare the view', 'publish': 'prepare the copies to publish'}
 # small.ply: the small copy before publish.FORMAT 2 (small.laz), left in older caches.
@@ -408,8 +408,6 @@ class App:
             job.log.append('Cancelled')
             _kill(job.proc)
 
-    # ------------------------------------------------------------ editing a library scan
-
     def edit(self, scan):
         """A job whose one stage is the library scan as it stands, shown from its prepared view
         files, to trim, make walls, level, mark and save as a new scan like a merge. Writes
@@ -441,15 +439,11 @@ class App:
             walls.append({'dir': folder, 'info': info, 'ply': scan.walls})
         trims = report.get('trims') if final else None
         job = self.new_job()
-        # Its markers' photos, as this job's, so a new scan saved from it keeps them (linked when
-        # they can be: a photo is never changed in place).
+        # Its markers' photos, as this job's, so a new scan saved from it keeps them.
         for name in scan.photos():
-            src, dest = os.path.join(scan.dir, library.PHOTOS, name), os.path.join(job.photos, name)
             os.makedirs(job.photos, exist_ok=True)
-            try:
-                os.link(src, dest)
-            except OSError:
-                shutil.copyfile(src, dest)
+            scaninfo.link_or_copy(os.path.join(scan.dir, library.PHOTOS, name),
+                                  os.path.join(job.photos, name))
         with job.lock:
             job.state, job.task, job.progress, job.view = 'done', 'merge', 1.0, folder
             job.result = {'out_dir': scan.dir if scan.kind == 'merge' else None,
@@ -492,8 +486,6 @@ class App:
                         if f and os.path.dirname(os.path.realpath(f)) == cache)
         return keep
 
-    # ------------------------------------------------------------ the library's view files
-
     def prepare(self, scan, background=False):
         """Queue making scan's view files, or join the build already queued. None when they're
         made already (or, in the background, when the scan is too big to do unasked)."""
@@ -513,11 +505,9 @@ class App:
                 return None
             if background and (build or os.path.getsize(scan.cloud) > library.BACKGROUND_MAX):
                 return build  # a failed one isn't tried again unasked
-            labels = [f'--label={label}' for label in scan.labels()] if scan.report else []
-            walls = [f'--walls={scan.walls}'] if scan.walls else []
             tmp = f'{folder}.part{os.getpid()}'
             cmd = [sys.executable, os.path.join(HERE, 'viewdata.py'), 'build', '--json',
-                   *walls, *labels, '--', scan.cloud, tmp]
+                   *_scan_args(scan), '--', scan.cloud, tmp]
             build = Build(key, cmd, tmp, folder, priority)
             self._queue(build)
         return build
@@ -564,14 +554,12 @@ class App:
                 return None
             # Anything else there (an older format's copies) is made again.
             shutil.rmtree(folder, ignore_errors=True)
-            labels = [f'--label={label}' for label in scan.labels()] if scan.report else []
-            walls = [f'--walls={scan.walls}'] if scan.walls else []
             raw = self._raw_made(scan, folder)
             raw = [f'--raw-from={raw}'] if raw else []
             tmp = f'{folder}.part{os.getpid()}'
             cmd = [sys.executable, os.path.join(HERE, 'publish.py'), 'prepare', '--json',
-                   f'--spacing={spacing}', f'--name={scan.name()}', *walls, *labels, *raw, '--',
-                   scan.cloud, tmp]
+                   f'--spacing={spacing}', f'--name={scan.name()}', *_scan_args(scan), *raw,
+                   '--', scan.cloud, tmp]
             build = Build(key, cmd, tmp, folder, 0, 'publish', 'manifest.json')
             self._queue(build)
         return build
@@ -600,10 +588,8 @@ class App:
             return build.status()
         manifest = self._manifest(folder)
         if manifest is not None:
-            try:
+            with contextlib.suppress(OSError):
                 os.utime(folder)  # so the cache keeps the copies used most recently
-            except OSError:
-                pass
             return {'state': 'done', 'progress': 1.0, 'error': None,
                     'log': build.status()['log'] if build else None, 'manifest': manifest}
         if build is None or build.state == 'done':  # done, then pruned
@@ -679,6 +665,12 @@ def _place(tmp, folder, made='view.json'):
             raise
 
 
+def _scan_args(scan):
+    """viewdata.py's and publish.py's arguments for a library scan's walls and source labels."""
+    return (([f'--walls={scan.walls}'] if scan.walls else [])
+            + ([f'--label={label}' for label in scan.labels()] if scan.report else []))
+
+
 def _spawn(cmd):
     """A step's subprocess: JSON events on stdout, in its own process group so it can be
     cancelled with everything it started."""
@@ -688,10 +680,18 @@ def _spawn(cmd):
 
 
 def _kill(proc):
-    try:
+    with contextlib.suppress(ProcessLookupError):
         os.killpg(proc.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
+
+
+def _reveal(folder):
+    """Open folder in the desktop's file manager."""
+    subprocess.Popen(['xdg-open', folder], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def _type(path):
+    return MIME.get(os.path.splitext(path)[1], 'application/octet-stream')
 
 
 def _level(value):
@@ -706,7 +706,8 @@ def _level(value):
     if len(up) != 3 or not math.isfinite(length) or length < 1e-6:
         raise HttpError(400, 'Bad levelling')
     source = value.get('from')
-    return {'up': [v / length for v in up], 'from': source if source in ('points', 'saved') else 'points'}
+    return {'up': [v / length for v in up],
+            'from': source if source in ('points', 'saved') else 'points'}
 
 
 def _markers(value):
@@ -771,21 +772,6 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
-    def do_GET(self):
-        self._handle()
-
-    def do_HEAD(self):
-        self._handle()
-
-    def do_POST(self):
-        self._handle()
-
-    def do_PUT(self):
-        self._handle()
-
-    def do_DELETE(self):
-        self._handle()
-
     def _handle(self):
         try:
             self._route()
@@ -798,32 +784,29 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             self._send(500, {'error': f'{type(e).__name__}: {e}'})
 
-    def _send(self, code, body=b'', ctype='application/json', headers=()):
-        if isinstance(body, (dict, list)):
-            body = json.dumps(body).encode()
-        elif isinstance(body, str):
-            body = body.encode()
+    do_GET = do_HEAD = do_POST = do_PUT = do_DELETE = _handle
+
+    def _head(self, code, ctype, length, cache, headers):
         self.send_response(code)
         self.send_header('Content-Type', ctype)
-        self.send_header('Content-Length', str(len(body)))
-        self.send_header('Cache-Control', 'no-store')
-        self.send_header('X-Content-Type-Options', 'nosniff')
-        for k, v in headers:
-            self.send_header(k, v)
-        self.end_headers()
-        if self.command != 'HEAD':
-            self.wfile.write(body)
-
-    def _send_file(self, path, ctype, headers=(), cache='no-store'):
-        size = os.path.getsize(path)
-        self.send_response(200)
-        self.send_header('Content-Type', ctype)
-        self.send_header('Content-Length', str(size))
+        self.send_header('Content-Length', str(length))
         self.send_header('Cache-Control', cache)
         self.send_header('X-Content-Type-Options', 'nosniff')
         for k, v in headers:
             self.send_header(k, v)
         self.end_headers()
+
+    def _send(self, code, body=b'', ctype='application/json', headers=()):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body).encode()
+        elif isinstance(body, str):
+            body = body.encode()
+        self._head(code, ctype, len(body), 'no-store', headers)
+        if self.command != 'HEAD':
+            self.wfile.write(body)
+
+    def _send_file(self, path, ctype, headers=(), cache='no-store'):
+        self._head(200, ctype, os.path.getsize(path), cache, headers)
         if self.command != 'HEAD':
             with open(path, 'rb') as f:
                 shutil.copyfileobj(f, self.wfile, 1 << 20)
@@ -837,10 +820,8 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith(root + os.sep) and os.path.isfile(path):
                 # Names under _app/immutable change whenever their contents do.
                 immutable = parts[:2] == ['_app', 'immutable']
-                return self._send_file(path, MIME.get(os.path.splitext(path)[1],
-                                                      'application/octet-stream'),
-                                       cache='max-age=31536000, immutable' if immutable
-                                       else 'no-store')
+                return self._send_file(path, _type(path), cache='max-age=31536000, immutable'
+                                       if immutable else 'no-store')
             if '.' in parts[-1]:
                 raise HttpError(404, 'Not found')
         try:
@@ -909,14 +890,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {'ok': True})
         if rest == ['trim'] and self.command == 'POST':
             strength = self._json_body().get('strength', 'normal')
-            if strength not in STRENGTHS:
-                raise HttpError(400, f"Strength must be {', '.join(STRENGTHS)}")
+            if strength not in finish.STRENGTHS:
+                raise HttpError(400, f"Strength must be {', '.join(finish.STRENGTHS)}")
             app.trim(job, strength)
             return self._send(200, {'ok': True})
         if rest == ['walls'] and self.command == 'POST':
             detail = self._json_body().get('detail', 'normal')
-            if detail not in DETAILS:
-                raise HttpError(400, f"Detail must be {', '.join(DETAILS)}")
+            if detail not in finish.DETAILS:
+                raise HttpError(400, f"Detail must be {', '.join(finish.DETAILS)}")
             app.walls(job, detail)
             return self._send(200, {'ok': True})
         if rest == ['undo'] and self.command == 'POST':
@@ -942,9 +923,8 @@ class Handler(BaseHTTPRequestHandler):
                 view = job.view
             if view is None:
                 raise HttpError(404, 'Nothing to show yet')
-            name = rest[0]
-            return self._send_file(os.path.join(view, name), 'application/json'
-                                   if name.endswith('.json') else 'application/octet-stream')
+            path = os.path.join(view, rest[0])
+            return self._send_file(path, _type(path))
         if rest == ['removed.bin'] and get:
             with job.lock:
                 stage = job.stage()
@@ -958,8 +938,8 @@ class Handler(BaseHTTPRequestHandler):
                 folder = walls[-1]['dir'] if walls else None
             if folder is None:
                 raise HttpError(404, 'No walls made')
-            return self._send_file(os.path.join(folder, rest[0]), 'application/json'
-                                   if rest[0].endswith('.json') else 'application/octet-stream')
+            path = os.path.join(folder, rest[0])
+            return self._send_file(path, _type(path))
         if len(rest) == 2 and rest[0] == 'download' and rest[1] in DOWNLOADS and get:
             with job.lock:
                 out_dir = (job.result or {}).get('out_dir')
@@ -974,9 +954,7 @@ class Handler(BaseHTTPRequestHandler):
                     'dir' if what == 'final' else 'out_dir')
             if not out_dir or not os.path.isdir(out_dir):
                 raise HttpError(404, 'No output folder')
-            subprocess.Popen(['xdg-open', out_dir], stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             start_new_session=True)
+            _reveal(out_dir)
             return self._send(200, {'ok': True})
         raise HttpError(404, 'Not found')
 
@@ -1023,10 +1001,9 @@ class Handler(BaseHTTPRequestHandler):
             if path is None:
                 raise HttpError(404, 'Not prepared yet' if rest[0] != 'mesh.json'
                                 else 'No walls')
-            ctype = MIME.get(os.path.splitext(path)[1], 'application/octet-stream')
             # A thumbnail asked for by its cache key never changes.
             same = query.get('k', [''])[0] == scan.key
-            return self._send_file(path, ctype, cache='max-age=31536000, immutable'
+            return self._send_file(path, _type(path), cache='max-age=31536000, immutable'
                                    if same and rest[0] == 'thumb.png' else 'no-store')
         if len(rest) == 2 and rest[0] == 'file' and get:
             path = lib.scan_file(scan, rest[1])
@@ -1045,9 +1022,7 @@ class Handler(BaseHTTPRequestHandler):
         if rest[:1] == ['info']:
             return self._info(scan, rest[1:], get)
         if rest == ['reveal'] and self.command == 'POST':
-            subprocess.Popen(['xdg-open', scan.dir], stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             start_new_session=True)
+            _reveal(scan.dir)
             return self._send(200, {'ok': True})
         raise HttpError(404, 'Not found')
 
@@ -1071,8 +1046,7 @@ class Handler(BaseHTTPRequestHandler):
             if path is None:
                 raise HttpError(404, 'No walls to publish' if rest[0].startswith('mesh.')
                                 else 'Not prepared yet')
-            return self._send_file(path, MIME.get(os.path.splitext(path)[1],
-                                                  'application/octet-stream'))
+            return self._send_file(path, _type(path))
         raise HttpError(404, 'Not found')
 
     def _info(self, scan, rest, get):
@@ -1105,10 +1079,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise HttpError(404, 'No photo')
                 return self._send_file(path, scaninfo.PHOTOS[scaninfo.read(where)['photo']])
             if rest == ['photo'] and self.command == 'PUT':
-                try:
-                    length = int(self.headers.get('Content-Length', ''))
-                except ValueError:
-                    raise HttpError(411, 'Content-Length required')
+                length = self._length()
                 if length > scaninfo.PHOTO_MAX:
                     raise HttpError(413, f'The photo is too big (at most '
                                          f'{scaninfo.PHOTO_MAX >> 20} MB)')
@@ -1137,10 +1108,7 @@ class Handler(BaseHTTPRequestHandler):
         if why:
             raise scaninfo.InfoError(409, why)
         if self.command == 'PUT':
-            try:
-                length = int(self.headers.get('Content-Length', ''))
-            except ValueError:
-                raise HttpError(411, 'Content-Length required')
+            length = self._length()
             try:
                 scaninfo.write_file(where, name, length, self.rfile.read)
             except scaninfo.InfoError:
@@ -1151,6 +1119,13 @@ class Handler(BaseHTTPRequestHandler):
             scaninfo.remove_file(where, name)
             return answer()
         raise HttpError(404, 'Not found')
+
+    def _length(self):
+        """The Content-Length an upload must have."""
+        try:
+            return int(self.headers.get('Content-Length', ''))
+        except ValueError:
+            raise HttpError(411, 'Content-Length required')
 
     def _json_body(self):
         length = int(self.headers.get('Content-Length') or 0)
@@ -1165,10 +1140,7 @@ class Handler(BaseHTTPRequestHandler):
         return body
 
     def _upload(self, job, fid):
-        try:
-            length = int(self.headers.get('Content-Length', ''))
-        except ValueError:
-            raise HttpError(411, 'Content-Length required')
+        length = self._length()
         label = unquote(self.headers.get('X-Label', '')).strip()[:300] or 'scan'
         name = _safe_name(label)
         ext = os.path.splitext(name)[1].lower()
@@ -1184,14 +1156,8 @@ class Handler(BaseHTTPRequestHandler):
             shutil.rmtree(folder, ignore_errors=True)
         os.makedirs(folder, exist_ok=True)
         path = os.path.join(folder, name)
-        left = length
         with open(path, 'wb') as f:
-            while left > 0:
-                chunk = self.rfile.read(min(left, 1 << 20))
-                if not chunk:
-                    break
-                f.write(chunk)
-                left -= len(chunk)
+            left = scaninfo.receive(self.rfile.read, length, f)
         if left:
             shutil.rmtree(folder, ignore_errors=True)
             raise HttpError(400, f'{label}: upload interrupted')
@@ -1202,10 +1168,7 @@ class Handler(BaseHTTPRequestHandler):
     def _add_photo(self, job):
         """A photo for a marker (WebP or JPEG, made small by the page), kept under a new name,
         which the answer gives."""
-        try:
-            length = int(self.headers.get('Content-Length', ''))
-        except ValueError:
-            raise HttpError(411, 'Content-Length required')
+        length = self._length()
         if length > scaninfo.PHOTO_MAX:
             raise HttpError(413, f'The photo is too big (at most {scaninfo.PHOTO_MAX >> 20} MB)')
         data = self.rfile.read(length)
@@ -1225,10 +1188,7 @@ class Handler(BaseHTTPRequestHandler):
     def _upload_path(self, job, fid):
         """A cloud's path file (track.py), sent after the cloud: it goes beside it, as the
         cloud's name with .path.csv."""
-        try:
-            length = int(self.headers.get('Content-Length', ''))
-        except ValueError:
-            raise HttpError(411, 'Content-Length required')
+        length = self._length()
         if length > PATH_MAX:
             raise HttpError(413, 'That path file is too big')
         with job.lock:

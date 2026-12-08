@@ -5,22 +5,15 @@ import base64
 import json
 import os
 import stat
-import sys
-import threading
-import time
-import urllib.error
-import urllib.request
 
 import numpy as np
 import pytest
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.dirname(HERE), HERE]
-import cloudio  # noqa: E402
-import finish  # noqa: E402
-import library  # noqa: E402
-import server  # noqa: E402
-import viewdata  # noqa: E402
+import cloudio
+import finish
+import library
+import viewdata
+from serving import api, running, wait
 
 
 def blob(n, seed=0, offset=(0, 0, 0)):
@@ -103,40 +96,18 @@ def scans(tmp_path):
 @pytest.fixture
 def site(scans):
     root, cache = scans
-    httpd, app = server.make_server(str(root), 0, cache=str(cache))
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    yield app
-    httpd.shutdown()
-    httpd.server_close()
-    app.close()
-
-
-def call(app, path, method='GET', token=True):
-    req = urllib.request.Request(f'http://127.0.0.1:{app.port}/api/{path}', method=method,
-                                 data=b'{}' if method == 'POST' else None)
-    if token:
-        req.add_header('X-Token', app.token)
-    try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            return r.status, r.headers, r.read()
-    except urllib.error.HTTPError as e:
-        return e.code, e.headers, e.read()
+    with running(root, cache) as app:
+        yield app
 
 
 def listing(app):
-    status, _, body = call(app, 'library')
+    status, _, body = api(app, 'library')
     assert status == 200
     return {s['folder']: s for s in json.loads(body)['scans']}
 
 
 def wait_built(app, scan_id, timeout=120):
-    end = time.time() + timeout
-    while time.time() < end:
-        state = json.loads(call(app, f'library/{scan_id}/build')[2])
-        if state['state'] not in ('queued', 'running'):
-            return state
-        time.sleep(0.2)
-    raise AssertionError('build did not finish')
+    return wait(lambda: json.loads(api(app, f'library/{scan_id}/build')[2]), timeout=timeout)
 
 
 def test_lists_each_kind_from_its_contents(scans):
@@ -162,32 +133,32 @@ def test_ids_are_resolved_only_from_the_listing(site):
     listing(site)
     for rel in ('../elsewhere', 'link_out', 'empty', '/etc', 'big_room/../..'):
         fake = base64.urlsafe_b64encode(rel.encode()).decode().rstrip('=')
-        assert call(site, f'library/{fake}')[0] == 404
-    assert call(site, 'library', token=False)[0] == 403
+        assert api(site, f'library/{fake}')[0] == 404
+    assert api(site, 'library', token=False)[0] == 403
 
 
 def test_a_scan_is_prepared_once_then_served(site, scans):
     root, cache = scans
     big = listing(site)['big_room']
-    status, _, body = call(site, f'library/{big["id"]}/prepare', 'POST')
+    status, _, body = api(site, f'library/{big["id"]}/prepare', 'POST')
     assert status == 200 and json.loads(body)['state'] in ('queued', 'running', 'done')
     assert wait_built(site, big['id'])['state'] == 'done'
-    detail = json.loads(call(site, f'library/{big["id"]}')[2])
+    detail = json.loads(api(site, f'library/{big["id"]}')[2])
     assert detail['ready'] and detail['level'] == {'up': [0, 0, 1], 'from': 'saved'}
     assert detail['labels'] == ['a.pcd', 'b.pcd'] and detail['markers_list'][0]['name'] == 'Sump'
     assert {f['name'] for f in detail['files']} >= {'big_room.pcd', 'report.json'}
-    head = json.loads(call(site, f'library/{big["id"]}/view.json')[2])
+    head = json.loads(api(site, f'library/{big["id"]}/view.json')[2])
     assert head['total'] == 3000 and head['labels'] == ['a.pcd', 'b.pcd']
-    data = call(site, f'library/{big["id"]}/view.bin')[2]
+    data = api(site, f'library/{big["id"]}/view.bin')[2]
     assert len(data) == head['shown'] * 14 + (head['shown'] if head.get('fit') else 0)
-    mesh = json.loads(call(site, f'library/{big["id"]}/mesh.json')[2])
+    mesh = json.loads(api(site, f'library/{big["id"]}/mesh.json')[2])
     assert mesh['triangles'] == 4
-    status, headers, png = call(site, f'library/{big["id"]}/thumb.png?k={detail["key"]}')
+    status, headers, png = api(site, f'library/{big["id"]}/thumb.png?k={detail["key"]}')
     assert status == 200 and png.startswith(b'\x89PNG') and 'immutable' in headers['Cache-Control']
     # The cache is outside out_root, and the listing now knows it's ready.
     assert os.path.isdir(cache) and listing(site)['big_room']['ready']
     # Asking again doesn't build again.
-    assert json.loads(call(site, f'library/{big["id"]}/prepare', 'POST')[2])['state'] == 'done'
+    assert json.loads(api(site, f'library/{big["id"]}/prepare', 'POST')[2])['state'] == 'done'
 
 
 def test_listing_prepares_thumbnails_in_the_background(site):
@@ -203,13 +174,13 @@ def test_listing_prepares_thumbnails_in_the_background(site):
 def test_downloads_only_the_scans_own_files(site):
     scans = listing(site)
     big, one = scans['big_room'], scans['demo/one.pcd']
-    status, headers, body = call(site, f'library/{big["id"]}/file/report.json')
+    status, headers, body = api(site, f'library/{big["id"]}/file/report.json')
     assert status == 200 and 'attachment' in headers['Content-Disposition']
     assert json.loads(body)['name'] == 'big_room'
-    assert call(site, f'library/{big["id"]}/file/..%2Fdemo%2Ftwo.pcd')[0] == 404
-    assert call(site, f'library/{one["id"]}/file/one.pcd')[0] == 200
-    assert call(site, f'library/{one["id"]}/file/two.pcd')[0] == 404  # not this scan's
-    assert call(site, f'library/{one["id"]}/file/README.txt')[0] == 404
+    assert api(site, f'library/{big["id"]}/file/..%2Fdemo%2Ftwo.pcd')[0] == 404
+    assert api(site, f'library/{one["id"]}/file/one.pcd')[0] == 200
+    assert api(site, f'library/{one["id"]}/file/two.pcd')[0] == 404  # not this scan's
+    assert api(site, f'library/{one["id"]}/file/README.txt')[0] == 404
 
 
 def test_markers_photos_are_listed_and_served_only_when_theirs(tmp_path):
@@ -240,7 +211,7 @@ def test_nothing_writes_to_a_scan(site):
     big = listing(site)['big_room']
     for method, path in (('DELETE', ''), ('PUT', '/file/report.json'), ('POST', '/save'),
                          ('POST', '/trim'), ('DELETE', '/file/big_room.pcd')):
-        assert call(site, f'library/{big["id"]}{path}', method)[0] == 404
+        assert api(site, f'library/{big["id"]}{path}', method)[0] == 404
 
 
 def test_thumbnail_is_a_png_of_the_scan_from_above(tmp_path):

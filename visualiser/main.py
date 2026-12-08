@@ -15,6 +15,8 @@ import os
 import sys
 import time
 
+import progress
+
 DEFAULT_OUT = '~/cave_maps/merged_%Y%m%d_%H%M%S'
 
 
@@ -25,8 +27,8 @@ def _parser():
         formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('files', nargs='*', help='scan files: PCD, PLY, XYZ or PTS')
     p.add_argument('-o', '--out', metavar='DIR',
-                   help=f"output folder (default {DEFAULT_OUT.replace('%', '%%')}; for the interface, where each "
-                   "merge goes, named by time)")
+                   help=f"output folder (default {DEFAULT_OUT.replace('%', '%%')}; for the "
+                   "interface, where each merge goes, named by time)")
     p.add_argument('--view', action='store_true', help='explore the result in the browser')
     p.add_argument('--voxel', type=float, default=0.0, metavar='M',
                    help='registration voxel size in metres (default: chosen from the maps)')
@@ -98,19 +100,7 @@ def summary(result):
 def run_merge(args):
     """Merge (or, for one file, just load) args.files. Returns (result, out_dir, report)."""
     import merge
-    if args.json:
-        def log(msg, progress=None):
-            event = {}
-            if msg is not None:
-                event['log'] = msg
-            if progress is not None:
-                event['progress'] = round(progress, 3)
-            print(json.dumps(event), flush=True)
-    else:
-        def log(msg, progress=None):
-            if msg is not None:
-                print(msg, flush=True)
-
+    log = progress.logger(args.json)
     labels = args.label or labels_for(args.files)
     if len(labels) != len(args.files):
         raise SystemExit('internal error: one --label per file')

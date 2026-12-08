@@ -4,20 +4,17 @@ save, to the view. Run: scripts/test_map_merge.sh -k track"""
 import json
 import os
 import shutil
-import sys
 
 import numpy as np
 import pytest
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.dirname(HERE), HERE]
-import cloudio  # noqa: E402
-import finish  # noqa: E402
-import main  # noqa: E402
-import merge  # noqa: E402
-import track  # noqa: E402
-import viewdata  # noqa: E402
-from synthetic import Cave, apply, random_transform, walk, write_pcd, write_session  # noqa: E402
+import cloudio
+import finish
+import main
+import merge
+import track
+import viewdata
+from synthetic import Cave, apply, random_transform, walk, write_pcd, write_session
 
 CAVE = Cave(1)
 

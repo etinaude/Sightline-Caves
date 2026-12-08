@@ -22,6 +22,7 @@ Keys this version doesn't know are kept. Tag ids are checked for shape only: the
 app's (web/src/lib/info.ts).
 """
 
+import contextlib
 import errno
 import json
 import math
@@ -199,11 +200,9 @@ def state(scan):
     info = read(where)
     photo = None
     if info and info['photo']:
-        try:
+        with contextlib.suppress(OSError):
             st = os.stat(where.path(info['photo']))
             photo = {'name': info['photo'], 'size': st.st_size, 'modified': st.st_mtime_ns}
-        except OSError:
-            pass
     why = problem(scan)
     return {'info': info, 'info_photo': photo, 'info_files': list_files(where),
             'info_problem': why, 'info_writable': why is None and os.access(scan.dir, os.W_OK)}
@@ -225,10 +224,8 @@ class _Keep:
 
     def __exit__(self, *exc):
         if self.times:
-            try:
+            with contextlib.suppress(OSError):
                 os.utime(self.folder, ns=self.times)
-            except OSError:
-                pass
 
 
 def _refused(folder, err):
@@ -252,17 +249,19 @@ def _put(path, data):
             f.write(data)
         os.replace(tmp, path)
     except OSError:
-        try:
+        with contextlib.suppress(OSError):
             os.remove(tmp)
-        except OSError:
-            pass
         raise
+
+
+def _put_json(path, value):
+    _put(path, json.dumps(value, indent=2, ensure_ascii=False).encode() + b'\n')
 
 
 def _save(where, changes):
     raw = _raw(where)
     raw.update(changes)
-    _put(where.path(FILE), json.dumps(raw, indent=2, ensure_ascii=False).encode() + b'\n')
+    _put_json(where.path(FILE), raw)
 
 
 def write(where, body):
@@ -324,10 +323,8 @@ def remove_photo(where):
     _writable(where)
     with _Keep(where.dir):
         try:
-            try:
+            with contextlib.suppress(FileNotFoundError):
                 os.remove(where.path(info['photo']))
-            except FileNotFoundError:
-                pass
             _save(where, {**info, 'photo': None})
         except OSError as e:
             raise _refused(where.dir, e)
@@ -338,6 +335,15 @@ def photo_path(where):
     where = _at(where)
     info = read(where)
     return where.path(info['photo']) if info and info['photo'] else None
+
+
+def link_or_copy(src, dest):
+    """A hard link where the file system allows one, else a copy: for files never changed in
+    place, so the two can share their bytes."""
+    try:
+        os.link(src, dest)
+    except OSError:
+        shutil.copyfile(src, dest)
 
 
 def copy(src, dest):
@@ -355,23 +361,17 @@ def copy(src, dest):
     if has_info:
         raw = _raw(src)
         raw.pop('name', None)
-        _put(to.path(FILE), json.dumps(raw, indent=2, ensure_ascii=False).encode() + b'\n')
+        _put_json(to.path(FILE), raw)
         photo = (read(src) or {}).get('photo')
         if photo:
             shutil.copyfile(src.path(photo), to.path(photo))
     if names:
         os.makedirs(to.path(FILES), exist_ok=True)
         for f in names:
-            a = os.path.join(src.path(FILES), f['name'])
-            b = os.path.join(to.path(FILES), f['name'])
-            try:
-                os.link(a, b)
-            except OSError:
-                shutil.copyfile(a, b)
+            link_or_copy(os.path.join(src.path(FILES), f['name']),
+                         os.path.join(to.path(FILES), f['name']))
     return True
 
-
-# ------------------------------------------------------------ files added to the Info
 
 def file_name(name):
     """Whether an added file may have this name: one every system can save (as the page makes
@@ -390,12 +390,10 @@ def list_files(where):
     except OSError:
         return out
     for e in entries:
-        try:
+        with contextlib.suppress(OSError):
             if file_name(e.name) and e.is_file():
                 st = e.stat()
                 out.append({'name': e.name, 'size': st.st_size, 'modified': st.st_mtime_ns})
-        except OSError:
-            pass
     return sorted(out, key=lambda f: (f['name'].casefold(), f['name']))
 
 
@@ -419,6 +417,19 @@ def check_file(where, name, length):
     _writable(_at(where))
 
 
+def receive(read_chunk, length, f):
+    """Copy length bytes from read_chunk(n) (a request's body) into f, a megabyte at a time.
+    Returns how many never came."""
+    left = length
+    while left > 0:
+        chunk = read_chunk(min(left, 1 << 20))
+        if not chunk:
+            break
+        f.write(chunk)
+        left -= len(chunk)
+    return left
+
+
 def write_file(where, name, length, read_chunk):
     """Add a file (or put a new one in place of one so named): length bytes from read_chunk(n),
     written to a temporary file and renamed."""
@@ -429,24 +440,16 @@ def write_file(where, name, length, read_chunk):
         tmp = os.path.join(files, f'.{name}.{os.getpid()}.part')
         try:
             os.makedirs(files, exist_ok=True)
-            left = length
             with open(tmp, 'wb') as f:
-                while left > 0:
-                    chunk = read_chunk(min(left, 1 << 20))
-                    if not chunk:
-                        break
-                    f.write(chunk)
-                    left -= len(chunk)
+                left = receive(read_chunk, length, f)
             if left:
                 raise InfoError(400, f'{name}: the upload stopped before the end')
             os.replace(tmp, os.path.join(files, name))
         except OSError as e:
             raise _refused(where.dir, e)
         finally:
-            try:
+            with contextlib.suppress(OSError):
                 os.remove(tmp)
-            except OSError:
-                pass
 
 
 def remove_file(where, name):

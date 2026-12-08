@@ -4,23 +4,18 @@ Run: scripts/test_map_merge.sh -k edit"""
 
 import json
 import os
-import sys
-import threading
 import time
-import urllib.error
-import urllib.request
 
 import numpy as np
 import pytest
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.dirname(HERE), HERE]
-import cloudio  # noqa: E402
-import finish  # noqa: E402
-import library  # noqa: E402
-import server  # noqa: E402
-from synthetic import Cave, strays, write_pcd  # noqa: E402
-from test_library import snapshot  # noqa: E402
+import cloudio
+import finish
+import library
+import server
+from serving import api, decoded, running, wait
+from synthetic import Cave, strays, write_pcd
+from test_library import snapshot
 
 CAVE = Cave(7, length=24)
 MERGE = {'tool': 'cave-mapping map_merge',
@@ -71,54 +66,31 @@ def root(tmp_path):
 
 @pytest.fixture
 def site(root, tmp_path):
-    httpd, app = server.make_server(str(root), 0, cache=str(tmp_path / 'cache' / 'views'))
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    yield app
-    httpd.shutdown()
-    httpd.server_close()
-    app.close()
+    with running(root, tmp_path / 'cache' / 'views') as app:
+        yield app
 
 
 def call(app, path, method='GET', body=None):
-    data = json.dumps(body or {}).encode() if method == 'POST' else None
-    req = urllib.request.Request(f'http://127.0.0.1:{app.port}/api/{path}', method=method,
-                                 data=data, headers={'X-Token': app.token})
-    try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            raw = r.read()
-            return r.status, (json.loads(raw) if r.headers['Content-Type'] == 'application/json'
-                              else raw)
-    except urllib.error.HTTPError as e:
-        return e.code, json.loads(e.read())
+    """(status, the answer's JSON, or its body if it isn't JSON)."""
+    return decoded(*api(app, path, method, body))
 
 
-def scan_id(rel):
-    return library.make_id(rel)
+scan_id = library.make_id
 
 
 def prepared(app, rel, timeout=120):
     """The scan's view files made (as the page asks before editing)."""
     sid = scan_id(rel)
     assert call(app, f'library/{sid}/prepare', 'POST')[0] == 200
-    end = time.time() + timeout
-    while time.time() < end:
-        state = call(app, f'library/{sid}/build')[1]
-        if state['state'] not in ('queued', 'running'):
-            assert state['state'] == 'done', state
-            return sid
-        time.sleep(0.2)
-    raise AssertionError('build did not finish')
+    state = wait(lambda: call(app, f'library/{sid}/build')[1], timeout=timeout)
+    assert state['state'] == 'done', state
+    return sid
 
 
 def finished(app, job, timeout=240):
-    end = time.time() + timeout
-    while time.time() < end:
-        s = call(app, f'jobs/{job}')[1]
-        if s['state'] != 'running':
-            assert s['state'] == 'done', s
-            return s
-        time.sleep(0.3)
-    raise AssertionError(f'job {job} did not finish')
+    s = wait(lambda: call(app, f'jobs/{job}')[1], ('running',), timeout, 0.3, f'job {job}')
+    assert s['state'] == 'done', s
+    return s
 
 
 def test_edit_needs_a_prepared_view(site, root):
@@ -164,7 +136,8 @@ def test_edit_a_final_scan_and_save_it_twice(site, root):
     assert sorted(os.listdir(root / 'big_room_2')) == [
         'big_room_2.pcd', 'big_room_2.ply', 'big_room_2_walls.obj', 'big_room_2_walls.ply',
         'report.json']
-    walls = finish._o3d().io.read_triangle_mesh(str(root / 'big_room_2' / 'big_room_2_walls.ply'))
+    walls = cloudio.o3d().io.read_triangle_mesh(
+        str(root / 'big_room_2' / 'big_room_2_walls.ply'))
     assert len(walls.triangles) == 4
     report = json.load(open(root / 'big_room_2' / 'report.json'))
     assert report['trims'] == TRIMS and report['walls'] == WALLS and report['merge'] == MERGE

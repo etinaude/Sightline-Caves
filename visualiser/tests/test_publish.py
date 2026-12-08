@@ -9,21 +9,19 @@ import json
 import os
 import subprocess
 import sys
-import time
-import urllib.error
-import urllib.request
 
 import numpy as np
-import pytest
+
+import cloudio
+import finish
+import library
+import progress
+import publish
+import server
+from serving import api, wait
+from test_library import listing, scans, site  # noqa: F401 (fixtures)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.dirname(HERE), HERE]
-import cloudio  # noqa: E402
-import finish  # noqa: E402
-import library  # noqa: E402
-import publish  # noqa: E402
-import server  # noqa: E402
-from test_library import listing, scans, site  # noqa: E402,F401 (fixtures)
 
 
 def tunnel(n, seed=0, offset=(1000.0, 2000.0, 300.0), scans=3):
@@ -45,7 +43,7 @@ def prepare(tmp_path, xyz, intensity, source, labels=None, walls=None, spacing=5
     out = str(tmp_path / 'out')
     args = argparse.Namespace(cloud=cloud, out=out, walls=walls, label=labels, spacing=spacing,
                               name=name)
-    publish.run_prepare(args, lambda msg, progress=None: None)
+    publish.run_prepare(args, progress.quiet)
     return out, cloudio.read_cloud(cloud, with_source=True)
 
 
@@ -87,7 +85,7 @@ def test_raw_laz_without_intensity_or_source(tmp_path):
     o3d.io.write_point_cloud(cloud, o3d.geometry.PointCloud(o3d.utility.Vector3dVector(xyz)))
     args = argparse.Namespace(cloud=cloud, out=str(tmp_path / 'out'), walls=None, label=None,
                               spacing=1, name=None)
-    publish.run_prepare(args, lambda msg, progress=None: None)
+    publish.run_prepare(args, progress.quiet)
     las = laspy.read(str(tmp_path / 'out' / 'raw.laz'))
     assert np.all(np.asarray(las.point_source_id) == 0) and np.all(np.asarray(las.intensity) == 0)
     vlr = next(v for v in las.header.vlrs if v.user_id == 'cave-mapping')
@@ -293,14 +291,14 @@ def test_raw_from_reuses_every_point(tmp_path):
     other = str(tmp_path / 'other')
     args = argparse.Namespace(cloud=str(tmp_path / 'in.pcd'), out=other, walls=None, label=None,
                               spacing=2.5, name='cave', raw_from=raw)
-    publish.run_prepare(args, publish._quiet)
+    publish.run_prepare(args, progress.quiet)
     with open(raw, 'rb') as a, open(os.path.join(other, 'raw.laz'), 'rb') as b:
         assert a.read() == b.read()
     with open(os.path.join(other, 'manifest.json')) as f:
         assert json.load(f)['spacing'] == 2.5
     # Gone (pruned meanwhile): written again.
     args.out, args.raw_from = str(tmp_path / 'third'), str(tmp_path / 'gone.laz')
-    publish.run_prepare(args, publish._quiet)
+    publish.run_prepare(args, progress.quiet)
     assert os.path.getsize(os.path.join(args.out, 'raw.laz')) == os.path.getsize(raw)
 
 
@@ -314,28 +312,9 @@ def test_prune_keeps_the_newest_within_the_limit(tmp_path):
     assert sorted(os.listdir(tmp_path)) == ['new', 'old', 'x.part1']
 
 
-def api(app, path, method='GET', body=None, token=True):
-    data = json.dumps(body).encode() if body is not None else (b'{}' if method == 'POST'
-                                                                else None)
-    req = urllib.request.Request(f'http://127.0.0.1:{app.port}/api/{path}', method=method,
-                                 data=data)
-    if token:
-        req.add_header('X-Token', app.token)
-    try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            return r.status, r.headers, r.read()
-    except urllib.error.HTTPError as e:
-        return e.code, e.headers, e.read()
-
-
 def wait_published(app, scan_id, spacing, timeout=120):
-    end = time.time() + timeout
-    while time.time() < end:
-        state = json.loads(api(app, f'library/{scan_id}/publish?spacing={spacing}')[2])
-        if state['state'] not in ('queued', 'running'):
-            return state
-        time.sleep(0.2)
-    raise AssertionError('publishing did not finish')
+    return wait(lambda: json.loads(api(app, f'library/{scan_id}/publish?spacing={spacing}')[2]),
+                timeout=timeout, what='publishing')
 
 
 def test_publish_cache_is_beside_the_views(tmp_path, monkeypatch):

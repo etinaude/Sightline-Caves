@@ -23,12 +23,12 @@ import csv
 import json
 import os
 import shutil
-import signal
 import sys
 
 import numpy as np
 
 import cloudio
+import progress
 import track
 import viewdata
 
@@ -68,51 +68,30 @@ PROBE = 2.5                    # orient(): how far out (cells) to test each side
 REACH = 20.0                   # orient(): metres a ray looks for a wall
 
 
-def _quiet(msg, progress=None):
-    pass
-
-
-def _o3d():
-    import open3d as o3d
-    o3d.utility.set_verbosity_level(o3d.utility.VerbosityLevel.Error)
-    return o3d
-
-
-def _cloud(points):
-    o3d = _o3d()
-    return o3d.geometry.PointCloud(o3d.utility.Vector3dVector(np.asarray(points, np.float64)))
-
-
-_knn = cloudio.knn
-
-
-def _neighbour_counts(points, radius, most):
-    """For each point, how many points (itself included) lie within radius, counting up to most."""
-    o3d = _o3d()
+def _neighbour_counts(points, radius, most, chunk=500_000):
+    """For each point, how many points (itself included) lie within radius, counting up to most;
+    searched in chunks to bound memory."""
+    o3d = cloudio.o3d()
     t = o3d.core.Tensor(np.asarray(points, np.float32))
     nns = o3d.core.nns.NearestNeighborSearch(t)
     nns.hybrid_index(radius)
     out = np.empty(len(points), np.int64)
-    for i in range(0, len(points), 500_000):
-        _, _, counts = nns.hybrid_search(t[i:i + 500_000], radius, most)
-        out[i:i + 500_000] = counts.numpy()
+    for i in range(0, len(points), chunk):
+        _, _, counts = nns.hybrid_search(t[i:i + chunk], radius, most)
+        out[i:i + chunk] = counts.numpy()
     return out
 
 
 def _cubes(xyz, size):
     """(index of the first point in each occupied cube of side size, each point's cube number)."""
-    c = np.floor(xyz / size).astype(np.int64)
-    c -= c.min(0)
-    span = c.max(0) + 1
-    keys = (c[:, 0] * span[1] + c[:, 1]) * span[2] + c[:, 2]
-    _, first, cube = np.unique(keys, return_index=True, return_inverse=True)
+    _, first, cube = np.unique(cloudio.cell_keys(*cloudio.cells(xyz, size)), return_index=True,
+                               return_inverse=True)
     return first, cube.reshape(-1)
 
 
-# ---------------------------------------------------------------- connected pieces
-
 # Half of the 26 neighbours of a cell; with the other half implied, every touching pair once.
-_HALF = [(x, y, z) for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1) if (x, y, z) > (0, 0, 0)]
+_HALF = [(x, y, z) for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1)
+         if (x, y, z) > (0, 0, 0)]
 
 
 def _roots(a, b, n):
@@ -179,7 +158,7 @@ def clumps(points, weight, link, core, share):
     dense = pieces(points[ci], link / 2)
     owner = np.full(len(others), -1)
     if len(others):
-        near, d2 = _knn(points[ci], points[others], 1)
+        near, d2 = cloudio.knn(points[ci], points[others], 1)
         attach = np.sqrt(d2[:, 0]) <= link
         owner[attach] = dense[near[attach, 0]]
     label = np.concatenate([dense, owner[owner >= 0]])
@@ -190,9 +169,7 @@ def clumps(points, weight, link, core, share):
     return out
 
 
-# ---------------------------------------------------------------- trimming
-
-def trim(xyz, strength='normal', log=_quiet):
+def trim(xyz, strength='normal', log=progress.quiet):
     """Which points to keep (bool mask), and counts of what goes, for the given strength."""
     if strength not in TRIM:
         raise ValueError(f'strength must be one of {", ".join(STRENGTHS)}')
@@ -212,7 +189,7 @@ def trim(xyz, strength='normal', log=_quiet):
     log('Measuring how far apart the points are', 0.1)
     stray = np.zeros(len(rep), bool)
     if len(rep) > NEIGHBOURS:
-        nbr, d2 = _knn(rep, rep, NEIGHBOURS + 1)   # the first is the point itself
+        nbr, d2 = cloudio.knn(rep, rep, NEIGHBOURS + 1)   # the first is the point itself
         dist = np.sqrt(np.maximum(d2[:, 1:], 0))
         alone = dist[:, p['far_n'] - 1] > far_r
         stray |= alone
@@ -238,8 +215,6 @@ def trim(xyz, strength='normal', log=_quiet):
     info['kept'] = int(keep.sum())
     return keep, info
 
-
-# ---------------------------------------------------------------- walls
 
 def _rotations():
     """Frames to cast axis-aligned rays in: 4 frames x 6 directions = 24 ray directions."""
@@ -280,7 +255,7 @@ def openness(walls, probes, cell, reach=REACH):
     return hits
 
 
-def orient(points, normals, spacing, log=_quiet):
+def orient(points, normals, spacing, log=progress.quiet):
     """Flip normals to face the open space: test both sides of each point with openness(), then
     let points the test can't decide (or got wrong) follow their neighbours."""
     cell = max(2 * spacing, 0.08)
@@ -292,7 +267,7 @@ def orient(points, normals, spacing, log=_quiet):
     log(f'  free-space test decided {decided:.0%} of the normals', None)
 
     k = min(12, len(points))
-    nbr, _ = _knn(points, points, k)
+    nbr, _ = cloudio.knn(points, points, k)
     sign = np.where(vote < 0, -1.0, 1.0)
     weight = np.abs(vote) / 24.0
     # Agreement between each point's normal and its neighbours': +1 same way, -1 opposite.
@@ -308,13 +283,13 @@ def orient(points, normals, spacing, log=_quiet):
     return normals * sign[:, None], decided
 
 
-def walls(xyz, detail='normal', log=_quiet):
+def walls(xyz, detail='normal', log=progress.quiet):
     """A triangle mesh of the surfaces: (vertices (V, 3), triangles (T, 3) int32, info)."""
     if detail not in WALL_SPACING:
         raise ValueError(f'detail must be one of {", ".join(DETAILS)}')
-    o3d = _o3d()
+    o3d = cloudio.o3d()
     w = WALL_SPACING[detail]
-    full = _cloud(xyz)
+    full = cloudio.cloud(xyz)
     down = full.voxel_down_sample(w)
     while len(down.points) > MAX_WALL_POINTS:
         w *= 1.25
@@ -324,7 +299,7 @@ def walls(xyz, detail='normal', log=_quiet):
         raise ValueError('Too few points to make walls from')
     # Where the map is sparser than asked for, work at its own spacing, or the cut-back below
     # would leave holes between the points.
-    _, d2 = _knn(pts, pts, 2)
+    _, d2 = cloudio.knn(pts, pts, 2)
     w = max(w, float(np.median(np.sqrt(d2[:, 1]))))
     log(f'Working from {len(pts):,} points about {w * 100:.0f} cm apart', 0.05)
 
@@ -341,7 +316,7 @@ def walls(xyz, detail='normal', log=_quiet):
 
     log('Cutting it back to where there are points', 0.8)
     v = np.asarray(mesh.vertices)
-    _, d2 = _knn(pts, v, 1)
+    _, d2 = cloudio.knn(pts, v, 1)
     mesh.remove_vertices_by_mask(np.sqrt(d2[:, 0]) > KEEP_WITHIN * w)
     if len(mesh.triangles):
         piece, counts, _ = mesh.cluster_connected_triangles()
@@ -366,8 +341,6 @@ def walls(xyz, detail='normal', log=_quiet):
                                  'oriented_by_test': round(float(decided), 3)}
 
 
-# ---------------------------------------------------------------- files
-
 MAX_REMOVED_SHOWN = 1_000_000
 
 
@@ -377,7 +350,7 @@ class FinishError(Exception):
 
 def _mesh(vertices, triangles):
     """An Open3D mesh with normals, coloured by height like merged.ply."""
-    o3d = _o3d()
+    o3d = cloudio.o3d()
     mesh = o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(vertices),
                                      o3d.utility.Vector3iVector(triangles))
     mesh.compute_vertex_normals()
@@ -387,8 +360,7 @@ def _mesh(vertices, triangles):
 
 
 def write_mesh(path, vertices, triangles):
-    o3d = _o3d()
-    if not o3d.io.write_triangle_mesh(path, _mesh(vertices, triangles), write_ascii=False,
+    if not cloudio.o3d().io.write_triangle_mesh(path, _mesh(vertices, triangles), write_ascii=False,
                                       write_vertex_normals=True, write_vertex_colors=True):
         raise FinishError(f"Couldn't write {path}")
 
@@ -396,11 +368,9 @@ def write_mesh(path, vertices, triangles):
 def mesh_view(directory, vertices, triangles, xyz, intensity, source, centre):
     """mesh.json and mesh.bin for the explorer: float32 vertex positions (relative to centre),
     uint32 triangle corners, then uint8 intensity and source per vertex (its nearest point's)."""
-    near = _knn(xyz, vertices, 1)[0][:, 0]
+    near = cloudio.knn(xyz, vertices, 1)[0][:, 0]
     inten = (viewdata.scale_intensity(intensity[near], intensity) if intensity is not None
              else np.zeros(len(vertices), np.uint8))
-    if len(inten) == 0:
-        inten = np.zeros(len(vertices), np.uint8)
     src = source[near] if source is not None else np.zeros(len(vertices), np.uint8)
     pos = (vertices - np.asarray(centre)).astype('<f4')
     with open(os.path.join(directory, 'mesh.bin'), 'wb') as f:
@@ -413,7 +383,7 @@ def mesh_view(directory, vertices, triangles, xyz, intensity, source, centre):
                    'centre': list(map(float, centre))}, f)
 
 
-def _read(path, log=_quiet):
+def _read(path, log=progress.quiet):
     """(xyz, intensity, source, times, route): the points, and where the scanner went (track.py)
     and when it scanned each point, or None, None."""
     try:
@@ -517,8 +487,9 @@ def run_save(args, log):
         with open(args.markers) as f:
             markers = json.load(f)
         for m in markers:
-            m['p'] = (rot @ np.asarray(m['p']) if rot is not None else np.asarray(m['p'])).round(4).tolist()
-    # The markers' photos, copied into the scan's photos/ folder.
+            p = np.asarray(m['p'])
+            m['p'] = (p if rot is None else rot @ p).round(4).tolist()
+    # Every photo is checked before anything is written, so a missing one leaves no half-save.
     photos = sorted({p for m in markers for p in m.get('photos') or []})
     for p in photos:
         if os.path.basename(p) != p or not args.photos or not os.path.isfile(
@@ -536,7 +507,7 @@ def run_save(args, log):
         if args.walls:
             log('Writing the walls', 0.6)
             ply = os.path.join(dest, args.name + '_walls.ply')
-            mesh = _o3d().io.read_triangle_mesh(args.walls)
+            mesh = cloudio.o3d().io.read_triangle_mesh(args.walls)
             vertices = np.asarray(mesh.vertices)
             triangles = np.asarray(mesh.triangles)
             if rot is None:
@@ -552,7 +523,7 @@ def run_save(args, log):
                 json.dump({'levelled': rot is not None, 'markers': markers}, f, indent=2)
             with open(os.path.join(dest, 'markers.csv'), 'w', newline='') as f:
                 w = csv.writer(f)
-                # A photos column (each photo's file, by ; ) only when there are photos.
+                # A photos column (each photo's file, joined by ;) only when there are photos.
                 w.writerow(['name', 'x', 'y', 'z', 'note'] + (['photos'] if photos else []))
                 for m in markers:
                     w.writerow([m['name'], *m['p'], m.get('note', '')] + (
@@ -574,7 +545,7 @@ def run_save(args, log):
         report['files'] = files + ['report.json']
         with open(os.path.join(dest, 'report.json'), 'w') as f:
             json.dump(report, f, indent=2)
-    except BaseException:
+    except BaseException:  # SystemExit too: a cancel (progress.run) leaves no half-saved scan
         shutil.rmtree(dest, ignore_errors=True)
         raise
     log(f'Saved {dest}', 0.99)
@@ -627,30 +598,8 @@ def _parser():
 
 def main(argv=None):
     args = _parser().parse_args(argv)
-    if args.json:
-        def log(msg, progress=None):
-            event = {} if msg is None else {'log': msg}
-            if progress is not None:
-                event['progress'] = round(progress, 3)
-            print(json.dumps(event), flush=True)
-    else:
-        def log(msg, progress=None):
-            if msg is not None:
-                print(msg, flush=True)
-    step = {'trim': run_trim, 'walls': run_walls, 'save': run_save}[args.step]
-    # Cancelling sends SIGTERM: exit through the clean-up, so a half-written save is removed.
-    signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(143))
-    try:
-        done = step(args, log)
-    except FinishError as e:
-        if args.json:
-            print(json.dumps({'error': str(e)}), flush=True)
-        else:
-            print(f'Error: {e}', file=sys.stderr)
-        return 1
-    if args.json:
-        print(json.dumps({'done': done}), flush=True)
-    return 0
+    run = {'trim': run_trim, 'walls': run_walls, 'save': run_save}[args.step]
+    return progress.run(run, args, FinishError, errors_to=sys.stderr)
 
 
 if __name__ == '__main__':

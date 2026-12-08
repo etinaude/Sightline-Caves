@@ -3,16 +3,11 @@ Run: scripts/test_map_merge.sh -k web"""
 
 import json
 import os
-import sys
-import threading
-import urllib.error
-import urllib.request
 
 import pytest
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.dirname(HERE), HERE]
-import server  # noqa: E402
+import server
+from serving import request, running
 
 PAGE = '<html><meta name="token" content="__TOKEN__" /><body>app</body></html>'
 
@@ -27,23 +22,14 @@ def site(tmp_path, monkeypatch):
     (build / 'favicon.png').write_bytes(b'\x89PNG')
     (tmp_path / 'secret.txt').write_text('not yours')
     monkeypatch.setattr(server, 'WEB', str(build))
-    httpd, app = server.make_server(str(tmp_path / 'out'), 0)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    yield app, build
-    httpd.shutdown()
-    httpd.server_close()
-    app.close()
+    with running(tmp_path / 'out') as app:
+        yield app, build
 
 
 def get(app, path, host=None):
-    req = urllib.request.Request(f'http://127.0.0.1:{app.port}{path}')
-    if host:
-        req.add_header('Host', host)
-    try:
-        with urllib.request.urlopen(req, timeout=10) as r:
-            return r.status, r.headers, r.read().decode(errors='replace')
-    except urllib.error.HTTPError as e:
-        return e.code, e.headers, e.read().decode(errors='replace')
+    status, headers, body = request(app, path, headers={'Host': host} if host else None,
+                                    timeout=10)
+    return status, headers, body.decode(errors='replace')
 
 
 def test_page_carries_this_runs_token(site):
@@ -156,15 +142,9 @@ def test_marker_photos_are_kept_under_new_names_and_served(site):
 
 
 def send(app, path, method, body=b'', label=None):
-    req = urllib.request.Request(f'http://127.0.0.1:{app.port}/api/{path}', data=body,
-                                 method=method, headers={'X-Token': app.token})
-    if label:
-        req.add_header('X-Label', label)
-    try:
-        with urllib.request.urlopen(req, timeout=10) as r:
-            return r.status, json.loads(r.read() or b'{}')
-    except urllib.error.HTTPError as e:
-        return e.code, json.loads(e.read() or b'{}')
+    headers = {'X-Token': app.token, **({'X-Label': label} if label else {})}
+    status, _, out = request(app, f'/api/{path}', method, body, headers, timeout=10)
+    return status, json.loads(out or b'{}')
 
 
 def test_a_scans_path_file_goes_beside_it(site):

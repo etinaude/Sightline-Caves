@@ -18,6 +18,7 @@ kept in its photos/ folder (finish.py save), which are only served, never read h
 """
 
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -98,7 +99,7 @@ class Scan:
         self.markers = []
         self.problem = None
         self.info = None                       # the Info tab's info.json (info.py), if any
-        self.tags = []                         # its tags
+        self.tags = []
 
     def set_info(self, info):
         self.info = info
@@ -155,10 +156,8 @@ class Scan:
             n for n in os.listdir(self.dir) if os.path.isfile(os.path.join(self.dir, n)))
         out = []
         for n in names:
-            try:
+            with contextlib.suppress(OSError):
                 out.append({'name': n, 'size': os.path.getsize(os.path.join(self.dir, n))})
-            except OSError:
-                pass
         return out
 
     def summary(self, cache):
@@ -202,10 +201,8 @@ class Scan:
         out = {}
         for m in self.markers:
             for n in m['photos']:
-                try:
+                with contextlib.suppress(OSError):
                     out[n] = os.path.getsize(os.path.join(self.dir, PHOTOS, n))
-                except OSError:
-                    pass
         return out
 
     def details(self, cache):
@@ -355,10 +352,8 @@ class Library:
         if not os.path.isfile(path):
             return None
         if name == 'view.json':
-            try:
+            with contextlib.suppress(OSError):
                 os.utime(folder)
-            except OSError:
-                pass
         return path
 
     def scan_file(self, scan, name):
