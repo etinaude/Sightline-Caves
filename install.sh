@@ -97,7 +97,7 @@ Cave Mapping is in $dir. Open a new terminal (so bun is on PATH), then:
 
   cd $dir
   scripts/livox/viewer.sh    # with the lidar plugged in: check it in Livox Viewer 2
-  scripts/livox/slam.sh      # scan: Ctrl-C saves the map
+  scripts/livox/slam.sh      # scan: the map is saved as it grows
   scripts/map_merge.sh       # the editor: merge, clean up and publish scans
 EOF
   if systemctl is-active --quiet ufw 2>/dev/null; then

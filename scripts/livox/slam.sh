@@ -4,8 +4,9 @@
 #     IP         the lidar's IP; without it, look for the lidar on 192.168.1.100-199
 #     -o DIR     session folder (default ~/cave_maps/livox_<date>_<time>)
 #     --record   also record the raw lidar and IMU data to DIR/bag
-# Hold the rig still until the first scan shows in RViz (~10 s). Ctrl-C saves the map to
-# DIR/map.pcd, then stops. Launch arguments (slam_config:=..., ...) are in mid360s.launch.py.
+# Hold the rig still until the first scan shows in RViz (~10 s). The map is saved to DIR/map.pcd
+# as it grows, reaching the disk every 10 s, so a power cut loses at most that much. Ctrl-C saves
+# the rest and stops. Launch arguments (slam_config:=..., ...) are in mid360s.launch.py.
 set -eo pipefail
 source "$(dirname "$0")/env.sh"  # not -u safe, so source before enabling it
 livox_source_ws
@@ -32,7 +33,7 @@ save_map() {
     echo "FAST-LIO hasn't started yet: no map to save." >&2
     return 0
   fi
-  echo "Saving the map to $OUT_DIR/map.pcd (Ctrl-C again to skip)..." >&2
+  echo "Saving the rest of the map to $OUT_DIR/map.pcd (Ctrl-C again to skip)..." >&2
   if timeout 120 ros2 service call /map_save std_srvs/srv/Trigger 2>/dev/null |
     grep -q 'success=True'; then
     echo "Map saved." >&2

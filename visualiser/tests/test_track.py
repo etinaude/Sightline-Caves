@@ -70,6 +70,13 @@ def test_path_files(tmp_path):
         f.write('time,x,y,z\n1,2,3,oops\n')
     assert track.read(cloud, warnings.append) is None and len(warnings) == 2
 
+    # Cut off by a power cut as FAST-LIO wrote it: an unfinished last line, or zeros after it.
+    for tail in ('2,5,6,7.2', '2,5,6,7\n\0\0\0\0'):
+        with open(tmp_path / 'scan.path.csv', 'w') as f:
+            f.write('time,x,y,z\n1,2,3,4\n' + tail)
+        back = track.read(cloud, warnings.append)
+        assert len(warnings) == 2 and back.time.tolist() == [1, 2][:1 + tail.endswith('\0')]
+
     # Turned, shifted, delayed, segments renumbered in order.
     rot = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1.0]])
     moved = route.moved(rot, [10, 0, 0], delay=100, first_segment=4)

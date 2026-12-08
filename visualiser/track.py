@@ -1,6 +1,6 @@
 """Where the scanner went: a cloud's path file, and when its points were scanned.
 
-slam.sh's FAST-LIO (with scripts/livox/fast_lio_path.patch) saves map.path.csv beside map.pcd:
+slam.sh's FAST-LIO (with scripts/livox/fast_lio.patch) saves map.path.csv beside map.pcd:
 where the lidar was at each scan (10 a second), with columns time,x,y,z,qx,qy,qz,qw (seconds since
 the first scan, metres, the body's orientation), and keeps each map point's scan time in
 map.pcd's curvature field.
@@ -73,7 +73,11 @@ def read(cloud, warn=None):
             cols = [header.index(c) for c in COLUMNS]
             seg_col = header.index('segment') if 'segment' in header else None
             use = cols + ([seg_col] if seg_col is not None else [])
-            data = np.loadtxt(f, delimiter=',', usecols=use, ndmin=2, dtype=np.float64)
+            # FAST-LIO writes it as it goes, so a power cut can leave its last line unfinished,
+            # or zeros after it: read the whole lines.
+            rows = f.read().split('\0', 1)[0]
+            rows = rows[:rows.rfind('\n') + 1].splitlines()
+            data = np.loadtxt(rows, delimiter=',', usecols=use, ndmin=2, dtype=np.float64)
     except (OSError, ValueError, UnicodeDecodeError) as e:
         if warn:
             warn(f"{os.path.basename(name)} can't be read ({e}), so the scan has no path")

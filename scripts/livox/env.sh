@@ -8,6 +8,7 @@ LIVOX_HOME="${LIVOX_HOME:-$HOME/livox}"         # SDK, driver workspace, Viewer 
 LIVOX_IFACE="${LIVOX_IFACE:-eno2}"              # Ethernet port the lidar is plugged into
 LIVOX_HOST_IP="${LIVOX_HOST_IP:-192.168.1.50}"  # this computer, as the Mid-360S manual asks
 LIVOX_NM_CON="${LIVOX_NM_CON:-livox-mid360s}"   # NetworkManager profile that sets that address
+LIVOX_SYNC_SECONDS="${LIVOX_SYNC_SECONDS:-10}"  # a recording is forced onto the disk this often
 LIVOX_SDK="$LIVOX_HOME/sdk"
 LIVOX_WS="$LIVOX_HOME/ws"
 LIVOX_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -137,10 +138,30 @@ livox_supervise() {
   env --default-signal=INT setsid "${LIVOX_LAUNCH[@]}" &
   LIVOX_LAUNCH_PID=$!
   trap livox_stop INT TERM HUP
+  livox_sync_loop &
+  local syncer=$!
   while kill -0 "$LIVOX_LAUNCH_PID" 2>/dev/null; do
     wait "$LIVOX_LAUNCH_PID" || true
   done
   trap - INT TERM HUP
+  pkill -INT -P "$syncer" 2>/dev/null || true  # its sleep (INT: TERM prints "Terminated")
+  kill "$syncer" 2>/dev/null || true
+  livox_sync_bag  # the bag's index and metadata.yaml, written as it closed
+}
+
+# Force the bag onto the disk every LIVOX_SYNC_SECONDS: Linux can otherwise keep 30 s or more of
+# what was written in memory, lost in a power cut. (FAST-LIO syncs map.pcd itself.) A bag cut off
+# that way loses at most that much and opens again after `ros2 bag reindex` (map_bag.sh does it).
+livox_sync_loop() {
+  while sleep "$LIVOX_SYNC_SECONDS"; do
+    livox_sync_bag
+  done
+}
+
+livox_sync_bag() {
+  if [ -d "$OUT_DIR/bag" ]; then
+    sync "$OUT_DIR/bag" "$OUT_DIR/bag"/* 2>/dev/null || true
+  fi
 }
 
 livox_stop() {
