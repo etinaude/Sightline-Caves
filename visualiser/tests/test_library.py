@@ -212,6 +212,30 @@ def test_downloads_only_the_scans_own_files(site):
     assert call(site, f'library/{one["id"]}/file/README.txt')[0] == 404
 
 
+def test_markers_photos_are_listed_and_served_only_when_theirs(tmp_path):
+    """A marker's photos (in photos/) that are there go in its details, with their sizes; only
+    those are served, and a name that couldn't be one is dropped when read."""
+    final = tmp_path / 'root' / 'pics'
+    (final / 'photos').mkdir(parents=True)
+    cloudio.write_pcd(str(final / 'pics.pcd'), *blob(50))
+    (final / 'report.json').write_text(json.dumps({'name': 'pics', 'saved': '2026-12-08 10:00:00',
+                                                   'files': ['pics.pcd', 'report.json']}))
+    (final / 'markers.json').write_text(json.dumps({'levelled': False, 'markers': [
+        {'name': 'Sump', 'note': '', 'p': [1, 2, 3],
+         'photos': ['a1.webp', 'gone99.jpg', '../x.webp', 7]},
+        {'name': 'Pitch', 'note': '', 'p': [0, 0, 0]}]}))
+    (final / 'photos' / 'a1.webp').write_bytes(b'12345')
+    (final / 'photos' / 'stray.webp').write_bytes(b'1')  # in the folder, on no marker
+    lib = library.Library(str(tmp_path / 'root'), cache=str(tmp_path / 'cache'))
+    scan = lib.refresh()[0]
+    detail = scan.details(lib.cache)
+    assert [m['photos'] for m in detail['markers_list']] == [['a1.webp'], []]
+    assert detail['marker_photos'] == [{'name': 'a1.webp', 'size': 5}]
+    assert lib.photo(scan, 'a1.webp') == str(final / 'photos' / 'a1.webp')
+    for name in ('gone99.jpg', 'stray.webp', '../x.webp', 'pics.pcd'):
+        assert lib.photo(scan, name) is None
+
+
 def test_nothing_writes_to_a_scan(site):
     big = listing(site)['big_room']
     for method, path in (('DELETE', ''), ('PUT', '/file/report.json'), ('POST', '/save'),

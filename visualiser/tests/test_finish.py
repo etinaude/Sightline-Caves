@@ -240,6 +240,38 @@ def test_save_levelled_with_markers(mapdir, capsys):
     assert open(f'{d}/lev/markers.csv').read().splitlines()[1].startswith('Sump,')
 
 
+def test_save_copies_the_markers_photos(mapdir, capsys):
+    """Each marker's photos go in the scan's photos/ folder, named in markers.json and .csv; a
+    photo that isn't there stops the save before anything is written."""
+    d = str(mapdir)
+    os.makedirs(f'{d}/pics', exist_ok=True)
+    for n in ('a1.webp', 'b2.jpg'):
+        with open(f'{d}/pics/{n}', 'wb') as f:
+            f.write(n.encode())
+    markers = [{'name': 'Sump', 'note': '', 'p': [0, 0, 0], 'photos': ['a1.webp', 'b2.jpg']},
+               {'name': 'Pitch', 'note': '', 'p': [1, 0, 0]},
+               {'name': 'Again', 'note': '', 'p': [2, 0, 0], 'photos': ['a1.webp']}]
+    with open(f'{d}/pm.json', 'w') as f:
+        json.dump(markers, f)
+    code, ev = run(['save', f'{d}/merged.pcd', f'{d}/pic', '--name', 'cave', '--markers',
+                    f'{d}/pm.json', '--photos', f'{d}/pics'], capsys)
+    assert code == 0
+    assert ev[-1]['done']['files'][-3:] == ['photos/a1.webp', 'photos/b2.jpg', 'report.json']
+    assert sorted(os.listdir(f'{d}/pic/photos')) == ['a1.webp', 'b2.jpg']
+    assert open(f'{d}/pic/photos/b2.jpg', 'rb').read() == b'b2.jpg'
+    saved = json.load(open(f'{d}/pic/markers.json'))['markers']
+    assert [m.get('photos') for m in saved] == [['a1.webp', 'b2.jpg'], None, ['a1.webp']]
+    rows = open(f'{d}/pic/markers.csv').read().splitlines()
+    assert rows[0] == 'name,x,y,z,note,photos'
+    assert rows[1].endswith(',photos/a1.webp;photos/b2.jpg') and rows[2].endswith(',')
+    markers[1]['photos'] = ['gone.webp']
+    with open(f'{d}/pm.json', 'w') as f:
+        json.dump(markers, f)
+    code, ev = run(['save', f'{d}/merged.pcd', f'{d}/pic2', '--name', 'cave', '--markers',
+                    f'{d}/pm.json', '--photos', f'{d}/pics'], capsys)
+    assert code == 1 and 'gone.webp' in ev[-1]['error'] and not os.path.exists(f'{d}/pic2')
+
+
 # ---------------------------------------------------------------- the web interface
 
 class Client:

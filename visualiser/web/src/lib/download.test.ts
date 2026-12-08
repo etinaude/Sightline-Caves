@@ -328,6 +328,49 @@ test('markers.csv: as a saved scan writes it, with quoting', () => {
 	);
 });
 
+describe("the markers' photos", () => {
+	const a = file('a1.webp', 30);
+	const b = file('b2.jpg', 40);
+	const pictured = () =>
+		scan({
+			markers: [
+				{ name: 'Duck', note: '', p: [1, 2, 3], photos: [a, b] },
+				{ name: 'Pitch', note: '', p: [4, 5, 6] },
+				{ name: 'Again', note: '', p: [7, 8, 9], photos: [a] }
+			]
+		});
+
+	test('go in photos/, each once, named in markers.json and .csv as a saved scan has them', () => {
+		const plan = zipPlan(pictured(), null);
+		const photos = plan.entries.filter((e) => e.what === 'the photos');
+		expect(photos.map((e) => [e.name, e.url, e.size])).toEqual([
+			['Cave 1/photos/a1.webp', a.url, 30],
+			['Cave 1/photos/b2.jpg', b.url, 40]
+		]);
+		const json = plan.entries.find((e) => e.name === 'Cave 1/markers.json')!;
+		expect(
+			JSON.parse(new TextDecoder().decode(json.data)).markers.map(
+				(m: { photos?: string[] }) => m.photos
+			)
+		).toEqual([['a1.webp', 'b2.jpg'], undefined, ['a1.webp']]);
+		expect(markersCsv(pictured())).toBe(
+			'name,x,y,z,note,photos\r\nDuck,1,2,3,,photos/a1.webp;photos/b2.jpg\r\n' +
+				'Pitch,4,5,6,,\r\nAgain,7,8,9,,photos/a1.webp\r\n'
+		);
+		const readmeText = new TextDecoder().decode(
+			plan.entries.find((e) => e.name === 'Cave 1/README.txt')!.data
+		);
+		expect(readmeText).toContain('2 photos taken at the markers');
+		expect(contents(plan)).toContain('the markers and their photos');
+	});
+
+	test('none: no photos/ and no photos column', () => {
+		const plan = zipPlan(scan(), null);
+		expect(plan.entries.some((e) => e.name.includes('/photos/'))).toBe(false);
+		expect(contents(plan)).not.toContain('their photos');
+	});
+});
+
 describe('README', () => {
 	const names = (over: Partial<NamesT> = {}): NamesT => ({
 		raw: 'Cave 1.laz',

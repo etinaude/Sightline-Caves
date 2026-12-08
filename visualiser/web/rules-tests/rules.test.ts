@@ -437,6 +437,22 @@ describe.skipIf(!haveEmulators)('rules', () => {
 			await assertFails(ref(owner, 'scans/s6/files/a.pdf').put(bytes()));
 		});
 
+		test("a scan's marker photos: WebP or JPEG under the editor's names, the owner's alone", async () => {
+			const put = (c: RulesTestContext, name: string, contentType = 'image/webp') =>
+				ref(c, `scans/s7/u1/photos/${name}`).put(bytes(), { contentType });
+			await assertSucceeds(put(owner, '0a1b2c3d4e5f.webp'));
+			await assertSucceeds(put(owner, '0a1b2c3d4e5f.jpg', 'image/jpeg'));
+			await assertSucceeds(ref(owner, 'scans/s7/u1/photos/0a1b2c3d4e5f.webp').getMetadata());
+			await assertSucceeds(ref(owner, 'scans/s7/u1/photos/0a1b2c3d4e5f.jpg').delete());
+			await assertFails(put(stranger, 'aa.webp'));
+			await assertFails(put(anon, 'aa.webp'));
+			await assertFails(ref(anon, 'scans/s7/u1/photos/0a1b2c3d4e5f.webp').getMetadata());
+			for (const name of ['a.png', 'a.webp.html', '.webp', 'a b.webp', 'x'.repeat(41) + '.jpg'])
+				await assertFails(put(owner, name));
+			await assertFails(put(owner, 'a.webp', 'text/html'));
+			await assertFails(ref(owner, 'scans/s7/u1/photos/deeper/a.webp').put(bytes()));
+		});
+
 		test('the owner deletes; others cannot', async () => {
 			await assertSucceeds(ref(owner, 'scans/s4/u1/view.bin.gz').put(bytes()));
 			await assertFails(ref(stranger, 'scans/s4/u1/view.bin.gz').delete());

@@ -176,7 +176,16 @@ export type BuildT = {
 	log?: string | null;
 };
 
-export type SavedMarkerT = { name: string; note?: string; p: [number, number, number] };
+// A marker as markers.json has it: its photos are files in the scan's photos/ folder.
+export type SavedMarkerT = {
+	name: string;
+	note?: string;
+	p: [number, number, number];
+	photos?: string[];
+};
+
+// A published scan's marker: its photos uploaded (to an upload folder's photos/).
+export type CloudMarkerT = Omit<SavedMarkerT, 'photos'> & { photos?: CloudFileT[] };
 
 // A final scan's report.json: its merge's report, and what was done to it after.
 export type ScanReportT = ReportT & {
@@ -191,6 +200,7 @@ export type ScanDetailT = ScanT & {
 	report: ScanReportT | null;
 	labels: string[];
 	markers_list: SavedMarkerT[];
+	marker_photos: { name: string; size: number }[]; // the markers' photos, each once
 	files: { name: string; size: number }[];
 	level: { up: [number, number, number]; from: 'points' | 'saved' } | null;
 	build: BuildT | null;
@@ -263,7 +273,7 @@ export type CloudScanT = {
 	levelled: boolean;
 	walls: WallsInfoT | null;
 	trims: number;
-	markers: SavedMarkerT[];
+	markers: CloudMarkerT[];
 	merge: ReportT | null;
 	view: ViewHeaderT;
 	mesh: MeshHeaderT | null;

@@ -24,7 +24,7 @@
 	import { configured, fbMessage, NOT_SET_UP } from '#lib/firebase.ts';
 	import { hasOnlineInfo } from '#lib/info.ts';
 	import { openedTab, tabFromUrl, type TabIdT, type TabT } from '#lib/tabs.ts';
-	import { tools } from '#lib/tools.svelte.ts';
+	import { asMarkers, tools } from '#lib/tools.svelte.ts';
 	import type { AlertT, CloudScanT } from '#lib/types/types.ts';
 	import { view } from '#lib/view.svelte.ts';
 
@@ -92,11 +92,9 @@
 			if (same) return; // signed in or out while looking at it: nothing to load again
 			const scope = `cloud:${scanId}`;
 			view.setScope(scope, s.levelled ? { up: [0, 0, 1], from: 'saved' } : null);
-			tools.setScope(
-				scope,
-				false,
-				s.markers.map((m, i) => ({ id: i + 1, name: m.name, note: m.note ?? '', p: m.p }))
-			);
+			// The markers' photos, from the links their uploads were given.
+			const urls = new Map(s.markers.flatMap((m) => m.photos ?? []).map((f) => [f.name, f.url]));
+			tools.setScope(scope, false, asMarkers(s.markers), { url: (n) => urls.get(n) ?? '' });
 			loading = true;
 			got = 0;
 			const points = await fetchFile(s.files.view.url, true, (b) => current() && (got = b));

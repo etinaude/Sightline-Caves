@@ -105,6 +105,34 @@ export function saveAs(full: string) {
 	return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(full)}`;
 }
 
+const PHOTO_SIZE = 1600; // pixels, the longer side of a photo at most
+
+// A photo (of the entrance, or for a marker) at most PHOTO_SIZE across, as WebP (JPEG in a
+// browser that can't make WebP). Drawing it again also leaves out its EXIF, such as where a phone
+// took it.
+export async function smallPhoto(file: File): Promise<Blob> {
+	let img: ImageBitmap;
+	try {
+		img = await createImageBitmap(file, { imageOrientation: 'from-image' });
+	} catch {
+		throw new Error(`${file.name} isn't a picture this browser can read.`);
+	}
+	const k = Math.min(1, PHOTO_SIZE / Math.max(img.width, img.height));
+	const canvas = document.createElement('canvas');
+	canvas.width = Math.max(1, Math.round(img.width * k));
+	canvas.height = Math.max(1, Math.round(img.height * k));
+	const ctx = canvas.getContext('2d')!;
+	ctx.imageSmoothingQuality = 'high';
+	ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+	img.close();
+	const encode = (type: string, quality: number) =>
+		new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
+	let blob = await encode('image/webp', 0.82);
+	if (blob?.type !== 'image/webp') blob = await encode('image/jpeg', 0.85);
+	if (!blob) throw new Error('Couldn’t make the photo smaller.');
+	return blob;
+}
+
 // A scan's picture for the lists, as WebP (several times smaller than PNG, so a page of scans
 // loads quickly), or PNG in a browser that can't make WebP. With its file name.
 export function toThumb(canvas: HTMLCanvasElement): Promise<{ blob: Blob; name: string }> {

@@ -1,9 +1,10 @@
 // A published scan as one zip, made in the browser from its files in Storage (the website has no
-// server of its own): the points (LAZ), the walls (PLY), the markers, its details (JSON), the
-// picture, its Info, entrance photo and the files added to its Info (in files/) when it has them,
-// and a short README saying what each file is and how to open it. client-zip streams it: each file is fetched only when the zip gets to it,
-// and stored as it is (LAZ, WebP and JPEG are compressed already). Chrome and Edge write it
-// straight into the file picked; other browsers build it in memory, then download that.
+// server of its own): the points (LAZ), the walls (PLY), the markers (with their photos, in
+// photos/), its details (JSON), the picture, its Info, entrance photo and the files added to its
+// Info (in files/) when it has them, and a short README saying what each file is and how to open
+// it. client-zip streams it: each file is fetched only when the zip gets to it, and stored as it
+// is (LAZ, WebP and JPEG are compressed already). Chrome and Edge write it straight into the file
+// picked; other browsers build it in memory, then download that.
 import { makeZip, predictLength } from 'client-zip';
 import { extOf } from '#lib/files.ts';
 import type { CloudFileT, CloudScanT, MeshHeaderT } from '#lib/types/types.ts';
@@ -42,6 +43,7 @@ export type NamesT = {
 	entrance: string | null;
 	picture: string | null;
 	attachments?: string | null; // the folder of files added to its Info
+	photos?: string | null; // the folder of the markers' photos
 };
 
 const encode = (s: string) => new TextEncoder().encode(s);
@@ -146,11 +148,22 @@ export function scanJson(scan: CloudScanT, link: string | null, names: NamesT) {
 	};
 }
 
-// The markers as a saved scan has them (markers.json and markers.csv), in the points' frame.
+// The markers' photos, each once, in the order the markers have them.
+export const markerPhotos = (scan: CloudScanT): CloudFileT[] => [
+	...new Map(scan.markers.flatMap((m) => m.photos ?? []).map((f) => [f.name, f])).values()
+];
+
+// The markers as a saved scan has them (markers.json and markers.csv), in the points' frame, their
+// photos named as they are in photos/.
 export function markersJson(scan: CloudScanT) {
 	return {
 		levelled: scan.levelled,
-		markers: scan.markers.map((m) => ({ name: m.name, note: m.note ?? '', p: m.p }))
+		markers: scan.markers.map((m) => ({
+			name: m.name,
+			note: m.note ?? '',
+			p: m.p,
+			...(m.photos?.length ? { photos: m.photos.map((f) => f.name) } : {})
+		}))
 	};
 }
 
@@ -159,9 +172,15 @@ export function markersCsv(scan: CloudScanT): string {
 		const s = String(v);
 		return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
 	};
+	const photos = markerPhotos(scan).length > 0; // a photos column only then
 	const rows = [
-		['name', 'x', 'y', 'z', 'note'],
-		...scan.markers.map((m) => [m.name, ...m.p, m.note ?? ''])
+		['name', 'x', 'y', 'z', 'note', ...(photos ? ['photos'] : [])],
+		...scan.markers.map((m) => [
+			m.name,
+			...m.p,
+			m.note ?? '',
+			...(photos ? [(m.photos ?? []).map((f) => `photos/${f.name}`).join(';')] : [])
+		])
 	];
 	return rows.map((r) => r.map(cell).join(',') + '\r\n').join('');
 }
@@ -245,6 +264,13 @@ export function readme(
 		row(names.small, `The small copy: the same points to 1 mm, ${type(names.small)}.`);
 	if (names.walls) row(names.walls, 'The walls: a mesh over the points (simplified), PLY.');
 	if (names.markers) row('markers.json, .csv', 'The markers: named spots (name, x y z, note).');
+	const photos = markerPhotos(scan);
+	if (names.photos && photos.length)
+		row(
+			names.photos,
+			`${photos.length === 1 ? 'A photo' : `${photos.length} photos`} taken at the markers, named`,
+			'by each marker in markers.json and .csv.'
+		);
 	row(
 		'scan.json',
 		'The details: cave, notes, point counts, how the merge',
@@ -342,6 +368,7 @@ export function zipPlan(scan: CloudScanT, link: string | null, now = new Date())
 	const info = infoOf(scan);
 	const added = attachmentsOf(scan);
 	const marked = scan.markers.length > 0;
+	const photos = markerPhotos(scan);
 	const names: NamesT = {
 		raw: raw && `${base}${extOf(raw.name)}`,
 		small: small && `${base} (small)${extOf(small.name)}`,
@@ -351,7 +378,8 @@ export function zipPlan(scan: CloudScanT, link: string | null, now = new Date())
 		info: info && 'info.json',
 		entrance: entrance && `entrance${extOf(entrance.name)}`,
 		picture: thumb && `picture${extOf(thumb.name)}`,
-		attachments: added.length ? 'files/' : null
+		attachments: added.length ? 'files/' : null,
+		photos: photos.length ? 'photos/' : null
 	};
 
 	const entries: EntryT[] = [];
@@ -373,6 +401,7 @@ export function zipPlan(scan: CloudScanT, link: string | null, now = new Date())
 	fetched(names.picture, 'the picture', thumb);
 	fetched(names.entrance, 'the entrance photo', entrance);
 	for (const f of added) fetched(`files/${f.name}`, 'the files', f);
+	for (const f of photos) fetched(`photos/${f.name}`, 'the photos', f);
 	if (walls)
 		add(names.walls, 'the walls', {
 			url: walls.file.url,
@@ -391,7 +420,7 @@ export function contents(plan: ZipPlanT): string {
 	const parts = [
 		has('every point') ? 'every point and a small copy' : 'a small copy of the points',
 		has('the walls') && 'the walls',
-		has('the markers') && 'the markers',
+		has('the markers') && (has('the photos') ? 'the markers and their photos' : 'the markers'),
 		has('the Info') && 'the Info',
 		has('the entrance photo') && 'the entrance photo',
 		has('the files') && 'the files added to its Info',

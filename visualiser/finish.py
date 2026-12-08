@@ -11,7 +11,8 @@ are points, so it doesn't invent walls across openings and unscanned gaps.
 The interface runs each step as a subprocess (so it can be cancelled):
     finish.py trim  MAP OUT_DIR --strength normal --base-view VIEW_DIR --json
     finish.py walls MAP OUT_DIR --detail normal --base-view VIEW_DIR --json
-    finish.py save  MAP DEST_DIR --name NAME [--walls walls.ply] [--report report.json] --json
+    finish.py save  MAP DEST_DIR --name NAME [--walls walls.ply] [--report report.json]
+                    [--markers markers.json [--photos PHOTO_DIR]] --json
 
 A map's path (where the scanner went) and its points' times (track.py) go along with the points:
 a trim keeps the times of the points it keeps, and a save levels the path with the map.
@@ -517,6 +518,12 @@ def run_save(args, log):
             markers = json.load(f)
         for m in markers:
             m['p'] = (rot @ np.asarray(m['p']) if rot is not None else np.asarray(m['p'])).round(4).tolist()
+    # The markers' photos, copied into the scan's photos/ folder.
+    photos = sorted({p for m in markers for p in m.get('photos') or []})
+    for p in photos:
+        if os.path.basename(p) != p or not args.photos or not os.path.isfile(
+                os.path.join(args.photos, p)):
+            raise FinishError(f"A marker's photo, {p}, isn't in --photos.")
     os.makedirs(dest, exist_ok=True)
     try:
         files = []
@@ -545,10 +552,18 @@ def run_save(args, log):
                 json.dump({'levelled': rot is not None, 'markers': markers}, f, indent=2)
             with open(os.path.join(dest, 'markers.csv'), 'w', newline='') as f:
                 w = csv.writer(f)
-                w.writerow(['name', 'x', 'y', 'z', 'note'])
+                # A photos column (each photo's file, by ; ) only when there are photos.
+                w.writerow(['name', 'x', 'y', 'z', 'note'] + (['photos'] if photos else []))
                 for m in markers:
-                    w.writerow([m['name'], *m['p'], m.get('note', '')])
+                    w.writerow([m['name'], *m['p'], m.get('note', '')] + (
+                        [';'.join(f'photos/{p}' for p in m.get('photos') or [])] if photos else []))
             files += ['markers.json', 'markers.csv']
+        if photos:
+            log(f"Copying the markers' {len(photos)} photo{'s' * (len(photos) > 1)}", 0.9)
+            os.makedirs(os.path.join(dest, 'photos'))
+            for p in photos:
+                shutil.copyfile(os.path.join(args.photos, p), os.path.join(dest, 'photos', p))
+            files += [f'photos/{p}' for p in photos]
         report = {}
         if args.report:
             with open(args.report) as f:
@@ -602,7 +617,9 @@ def _parser():
     s.add_argument('--report')
     s.add_argument('--up', metavar='X,Y,Z', help='level the saved files: this way is up')
     s.add_argument('--up-from', default='points', help='where up came from, for the report')
-    s.add_argument('--markers', metavar='JSON', help='markers to save: [{name, note, p}]')
+    s.add_argument('--markers', metavar='JSON',
+                   help='markers to save: [{name, note, p, photos: [file name]}]')
+    s.add_argument('--photos', metavar='DIR', help="the folder the markers' photos are in")
     for q in (t, w, s):
         q.add_argument('--json', action='store_true', help='progress as JSON lines')
     return p
