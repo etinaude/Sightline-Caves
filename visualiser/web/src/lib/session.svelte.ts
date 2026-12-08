@@ -29,6 +29,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const isMerge = (s: JobT) => !s.task || s.task === 'merge';
 export const currentStage = (s: JobT): StageT | null => s.stages?.at(-1) ?? null;
 
+// The merge's settings when left empty, as server.py's.
+const MERGE_DEFAULTS = { minOverlap: 5, voxel: 0, resolution: 0.02 };
+
 // A number setting, or the fallback when it's empty or out of range.
 const setting = (v: number | null | undefined, fallback: number) =>
 	typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : fallback;
@@ -38,9 +41,9 @@ class Session {
 	job = $state.raw<JobT>({ state: 'idle' });
 	files = $state<FileItemT[]>([]);
 	settings = $state({
-		minOverlap: 5 as number | null,
+		minOverlap: MERGE_DEFAULTS.minOverlap as number | null,
 		voxel: null as number | null,
-		resolution: 0.02 as number | null
+		resolution: MERGE_DEFAULTS.resolution as number | null
 	});
 	trimStrength = $state('normal');
 	wallsDetail = $state('normal');
@@ -108,8 +111,6 @@ class Session {
 	setFinishError(title: string, text?: string | null) {
 		this.finishError = { title, text: text || '' };
 	}
-
-	// ------------------------------------------------------------ files
 
 	#uniqueLabel(label: string) {
 		let out = label;
@@ -227,8 +228,6 @@ class Session {
 		for (const f of [...this.files]) await this.removeFile(f);
 	}
 
-	// ------------------------------------------------------------ merging
-
 	async runMerge() {
 		const ready = this.files.filter((f) => f.status === 'ready');
 		if (!ready.length || !this.jobId) return;
@@ -240,9 +239,9 @@ class Session {
 				method: 'POST',
 				json: {
 					order: ready.map((f) => f.id),
-					min_overlap: setting(s.minOverlap, 5),
-					voxel: setting(s.voxel, 0),
-					resolution: setting(s.resolution, 0.02)
+					min_overlap: setting(s.minOverlap, MERGE_DEFAULTS.minOverlap),
+					voxel: setting(s.voxel, MERGE_DEFAULTS.voxel),
+					resolution: setting(s.resolution, MERGE_DEFAULTS.resolution)
 				}
 			});
 		} catch (err) {
@@ -393,8 +392,6 @@ class Session {
 		this.#nameIfNeeded();
 	}
 
-	// ------------------------------------------------------------ editing a library scan
-
 	// Finish a scan from the library: trim it, make its walls, level it, mark it, and save the
 	// result as a new scan (the original is never changed). Its page shows it already.
 	async edit(d: ScanDetailT) {
@@ -441,8 +438,6 @@ class Session {
 		this.resultShown = this.progressShown = false;
 		this.error = this.finishError = null;
 	}
-
-	// ------------------------------------------------------------ finishing
 
 	async runStep(step: TaskT, body: object) {
 		if (this.busy) return;

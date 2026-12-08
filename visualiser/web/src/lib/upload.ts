@@ -1,0 +1,75 @@
+// Uploads to Storage: the editor's of a local scan's files, to publish it or update it online,
+// and (IMMUTABLE, uploadFolder, uploaded) the online Edit tab's replacement files. Each writes
+// into a folder of its own (uploadFolder) and never overwrites a file, so a link always gives the
+// same file and browsers may cache it for good.
+import type { StorageReference, UploadTask } from 'firebase/storage';
+import { api } from '#lib/api.ts';
+import { saveAs } from '#lib/files.ts';
+import { fileStore, type StorageT } from '#lib/firebase.ts';
+import { typeOf } from '#lib/info.ts';
+import type { CloudFileT } from '#lib/types/types.ts';
+
+export const IMMUTABLE = 'public, max-age=31536000, immutable';
+
+export const uploadFolder = (docId: string) => `scans/${docId}/${Date.now().toString(36)}`;
+
+// Settles when the upload ends, telling `sent` how many of its bytes have gone.
+export const uploaded = (task: UploadTask, sent: (bytes: number) => void) =>
+	new Promise<void>((resolve, reject) =>
+		task.on('state_changed', (s) => sent(s.bytesTransferred), reject, resolve)
+	);
+
+const cloudFile = async (
+	st: StorageT['st'],
+	ref: StorageReference,
+	name: string,
+	size: number,
+	contentType: string
+): Promise<CloudFileT> => ({
+	name,
+	size,
+	contentType,
+	path: ref.fullPath,
+	url: await st.getDownloadURL(ref)
+});
+
+// A photo from the local server, sent as it is: it was made small when it was added.
+async function uploadImage(from: string, folder: string, name: string): Promise<CloudFileT> {
+	const blob = await (await api(from)).blob();
+	const { storage, st } = await fileStore();
+	const ref = st.ref(storage, `${folder}/${name}`);
+	const contentType = blob.type || (name.endsWith('.webp') ? 'image/webp' : 'image/jpeg');
+	await st.uploadBytes(ref, blob, { contentType, cacheControl: IMMUTABLE });
+	return cloudFile(st, ref, name, blob.size, contentType);
+}
+
+// The local scan's Info photo (of the entrance), into an upload folder.
+export const uploadPhoto = (scanId: string, folder: string, name: string) =>
+	uploadImage(`library/${scanId}/info/photo`, folder, name);
+
+// One of the markers' photos, into an upload folder's photos/.
+export const uploadMarkerPhoto = (scanId: string, folder: string, name: string) =>
+	uploadImage(`library/${scanId}/photos/${name}`, `${folder}/photos`, name);
+
+// One of the local scan's Info files, into an upload folder's files/, saved under its own name
+// when downloaded.
+export async function uploadAttachment(
+	scanId: string,
+	folder: string,
+	name: string,
+	sent: (bytes: number) => void = () => {},
+	started: (task: { cancel(): boolean }) => void = () => {}
+): Promise<CloudFileT> {
+	const blob = await (await api(`library/${scanId}/info/files/${encodeURIComponent(name)}`)).blob();
+	const { storage, st } = await fileStore();
+	const ref = st.ref(storage, `${folder}/files/${name}`);
+	const contentType = typeOf(name);
+	const task = st.uploadBytesResumable(ref, blob, {
+		contentType,
+		cacheControl: IMMUTABLE,
+		contentDisposition: saveAs(name)
+	});
+	started(task);
+	await uploaded(task, sent);
+	return cloudFile(st, ref, name, blob.size, contentType);
+}

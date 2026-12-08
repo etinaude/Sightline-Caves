@@ -2,9 +2,9 @@
 // is open, so another tab, the Publish page or the list and back loses nothing), saving them
 // through the local server into the scan's folder, the photo made small enough, and putting the
 // info online for a scan published already, without uploading its points again.
-import { api, apiJson } from '#lib/api.ts';
+import { apiJson } from '#lib/api.ts';
 import { cloud } from '#lib/cloud.svelte.ts';
-import { saveAs, smallPhoto } from '#lib/files.ts';
+import { smallPhoto } from '#lib/files.ts';
 import { fileStore, firebase } from '#lib/firebase.ts';
 import {
 	emptyInfo,
@@ -12,14 +12,11 @@ import {
 	sameCloud,
 	sortTags,
 	toCloud,
-	typeOf,
 	type EntranceT,
-	type InfoT,
 	type ShareT
 } from '#lib/info.ts';
 import type { CloudFileT, CloudScanT, InfoAnswerT, InfoStateT, ScanT } from '#lib/types/types.ts';
-
-const IMMUTABLE = 'public, max-age=31536000, immutable';
+import { uploadAttachment, uploadFolder, uploadPhoto } from '#lib/upload.ts';
 
 export type PhotoT = { blob: Blob; url: string; name: string };
 
@@ -171,61 +168,11 @@ export async function makePhoto(file: File): Promise<PhotoT> {
 	return { blob, url: URL.createObjectURL(blob), name };
 }
 
-// The local scan's photo, uploaded into one of the online scan's upload folders.
-export async function uploadPhoto(scanId: string, folder: string, name: string) {
-	const blob = await (await api(`library/${scanId}/info/photo`)).blob();
-	const { storage, st } = await fileStore();
-	const ref = st.ref(storage, `${folder}/${name}`);
-	const contentType = blob.type || (name.endsWith('.webp') ? 'image/webp' : 'image/jpeg');
-	await st.uploadBytes(ref, blob, { contentType, cacheControl: IMMUTABLE });
-	const file: CloudFileT = {
-		name,
-		size: blob.size,
-		contentType,
-		path: ref.fullPath,
-		url: await st.getDownloadURL(ref)
-	};
-	return file;
-}
-
-// One of the local scan's added files, uploaded into an upload folder's files/, saying how many
-// of its bytes have gone. Saved under its own name when downloaded.
-export async function uploadAttachment(
-	scanId: string,
-	folder: string,
-	name: string,
-	sent: (bytes: number) => void = () => {},
-	started: (task: { cancel(): boolean }) => void = () => {}
-): Promise<CloudFileT> {
-	const blob = await (await api(`library/${scanId}/info/files/${encodeURIComponent(name)}`)).blob();
-	const { storage, st } = await fileStore();
-	const ref = st.ref(storage, `${folder}/files/${name}`);
-	const contentType = typeOf(name);
-	const task = st.uploadBytesResumable(ref, blob, {
-		contentType,
-		cacheControl: IMMUTABLE,
-		contentDisposition: saveAs(name)
-	});
-	started(task);
-	await new Promise<void>((resolve, reject) =>
-		task.on('state_changed', (s) => sent(s.bytesTransferred), reject, resolve)
-	);
-	return {
-		name,
-		size: blob.size,
-		contentType,
-		path: ref.fullPath,
-		url: await st.getDownloadURL(ref)
-	};
-}
-
-// The online scan's files that are the same as the local ones (by name and size: they're
-// uploaded as they are).
+// The same file online as here: by name and size, as files are uploaded as they are.
 const sameAttachment = (a: { name: string; size: number }, b: { name: string; size: number }) =>
 	a.name === b.name && a.size === b.size;
 
-// Whether the online scan shows what's saved here (the photo and files compared by name and
-// size: they're uploaded as they are).
+// Whether the online scan shows what's saved here.
 export function onlineMatches(scan: CloudScanT, local: InfoSourceT) {
 	const info = local.info ?? emptyInfo();
 	const photo = info.photo
@@ -255,7 +202,7 @@ export async function updateOnline(
 ): Promise<CloudScanT> {
 	const { db, fs } = await firebase();
 	const info = local.info ?? emptyInfo();
-	const folder = `scans/${scan.id}/${Date.now().toString(36)}`;
+	const folder = uploadFolder(scan.id);
 	const old = scan.files.entrance ?? null;
 	let photo = old;
 	if (!info.photo) photo = null;
@@ -286,6 +233,7 @@ export async function updateOnline(
 	const gone = [old, ...before].filter((f): f is CloudFileT => Boolean(f) && !kept.has(f!.path));
 	if (gone.length) {
 		const { storage, st } = await fileStore();
+		// The update is done: a file that can't be deleted only takes space.
 		await Promise.all(gone.map((f) => st.deleteObject(st.ref(storage, f.path)).catch(() => {})));
 	}
 	return next;

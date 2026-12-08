@@ -1,10 +1,6 @@
 <script lang="ts">
-	// A published scan in the 3D viewer: its thinned copy, every way of looking at it, and one
-	// download of everything about it, a zip (the panel's footer). The owner, signed in, gets the
-	// View, Info, Edit and Publish tabs, to change its files and who sees it here (ScanEdit);
-	// visitors see View's, and Info when it has some. Info (CloudInfo: its notes, the cave's
-	// description, files…) is read-only for everyone: it's changed in the editor, where the scan
-	// came from. Anyone can open a public scan; a hidden one only the owner.
+	// A published scan in the 3D viewer. Its Info is read-only here, for the owner too: it's
+	// changed in the editor, where the scan came from.
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
 	import { account } from '#lib/account.svelte.ts';
@@ -12,6 +8,7 @@
 	import Alert from '#lib/components/Alert.svelte';
 	import CloudInfo from '#lib/components/CloudInfo.svelte';
 	import DownloadButton from '#lib/components/DownloadButton.svelte';
+	import MapPlaceholder from '#lib/components/MapPlaceholder.svelte';
 	import Markers from '#lib/components/Markers.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import Progress from '#lib/components/Progress.svelte';
@@ -23,7 +20,7 @@
 	import { fmtSize } from '#lib/files.ts';
 	import { configured, fbMessage, NOT_SET_UP } from '#lib/firebase.ts';
 	import { hasOnlineInfo } from '#lib/info.ts';
-	import { openedTab, tabFromUrl, type TabIdT, type TabT } from '#lib/tabs.ts';
+	import { openedTab, tabFromUrl, VISITOR_TABS, type TabIdT, type TabT } from '#lib/tabs.ts';
 	import { asMarkers, tools } from '#lib/tools.svelte.ts';
 	import type { AlertT, CloudScanT } from '#lib/types/types.ts';
 	import { view } from '#lib/view.svelte.ts';
@@ -41,17 +38,9 @@
 	let id = $derived(page.params.id ?? '');
 	let tabs = $derived<TabT[]>(
 		account.owner
-			? [
-					{ id: 'view', label: 'View' },
-					{ id: 'info', label: 'Info' },
-					{ id: 'edit', label: 'Edit' },
-					{ id: 'publish', label: 'Publish' }
-				]
+			? [...VISITOR_TABS, { id: 'edit', label: 'Edit' }, { id: 'publish', label: 'Publish' }]
 			: scan && hasOnlineInfo(scan)
-				? [
-						{ id: 'view', label: 'View' },
-						{ id: 'info', label: 'Info' }
-					]
+				? VISITOR_TABS
 				: []
 	);
 	let shownTab = $derived(tabs.some((t) => t.id === tab) ? tab : 'view');
@@ -92,7 +81,6 @@
 			if (same) return; // signed in or out while looking at it: nothing to load again
 			const scope = `cloud:${scanId}`;
 			view.setScope(scope, s.levelled ? { up: [0, 0, 1], from: 'saved' } : null);
-			// The markers' photos, from the links their uploads were given.
 			const urls = new Map(s.markers.flatMap((m) => m.photos ?? []).map((f) => [f.name, f.url]));
 			tools.setScope(scope, false, asMarkers(s.markers), { url: (n) => urls.get(n) ?? '' });
 			loading = true;
@@ -134,19 +122,16 @@
 	onerror={(title, text) => (error = { title, text })}
 	ontogglepanel={() => (panelHidden = !panelHidden)}
 >
-	<div class="placeholder" class:full={panelHidden}>
-		<p class="big">
-			{view.unsupported
-				? "This browser can't show 3D (WebGL)"
-				: error
-					? error.title
-					: missing
-						? 'No such scan'
-						: loading
-							? 'Downloading the scan…'
-							: 'Opening…'}
-		</p>
-	</div>
+	<MapPlaceholder
+		full={panelHidden}
+		text={error
+			? error.title
+			: missing
+				? 'No such scan'
+				: loading
+					? 'Downloading the scan…'
+					: 'Opening…'}
+	/>
 </Viewport>
 
 <!-- Disabled until the scan's details are in; none if there's no scan to download. -->
@@ -223,29 +208,6 @@
 
 <style lang="scss">
 	@use 'variables' as *;
-
-	.placeholder {
-		position: fixed;
-		inset: 0 0 0 $panel-width;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		color: $muted;
-		pointer-events: none;
-
-		&.full {
-			left: 0;
-		}
-
-		.big {
-			font-size: 22px;
-		}
-	}
-
-	section.first {
-		border-top: 0;
-		padding-top: 0;
-	}
 
 	.title {
 		display: flex;

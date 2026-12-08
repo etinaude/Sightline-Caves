@@ -59,17 +59,20 @@ export class Gizmo {
 		renderer.setScissorTest(false);
 	}
 
+	// Its square's top left in a canvas of that size (CSS px): it sits in the bottom right corner.
+	private corner(width: number, height: number) {
+		return { left: width - this.size - this.margin, top: height - this.size - this.margin };
+	}
+
 	contains(x: number, y: number, width: number, height: number) {
-		const left = width - this.size - this.margin;
-		const top = height - this.size - this.margin;
+		const { left, top } = this.corner(width, height);
 		return x >= left && y >= top && x <= left + this.size && y <= top + this.size;
 	}
 
 	// The world direction of the axis label at (x, y) (CSS px in the canvas), if any.
 	hit(x: number, y: number, width: number, height: number) {
 		if (!this.contains(x, y, width, height)) return null;
-		const left = width - this.size - this.margin;
-		const top = height - this.size - this.margin;
+		const { left, top } = this.corner(width, height);
 		const ndc = new THREE.Vector2(
 			((x - left) / this.size) * 2 - 1,
 			-((y - top) / this.size) * 2 + 1
@@ -88,6 +91,7 @@ export class Gizmo {
 				o.material.dispose();
 			}
 		});
+		// The three sticks share one geometry.
 		(this.axes.children[0] as THREE.Mesh).geometry.dispose();
 	}
 

@@ -1,7 +1,6 @@
 <script lang="ts">
-	// One of the Info tab's tags: its icon and label, coloured by its group (the cave violet,
-	// hazards amber, access blue, good to know green), with its tip on hover. A toggle when
-	// `onclick` is given (the form); `compact` is the icon alone, for the Scans page's cards.
+	// One of the Info tab's tags, coloured by its group. A toggle when `onclick` is given; `compact`
+	// is the icon alone, for the Scans page's cards.
 	import { TAG_BY_ID } from '#lib/info.ts';
 
 	let {
@@ -61,6 +60,7 @@
 
 <style lang="scss">
 	@use 'variables' as *;
+	@use 'mixins' as *;
 
 	.cave {
 		--c: #c3a6ff;
@@ -124,11 +124,7 @@
 		color: var(--c);
 
 		.label {
-			position: absolute;
-			width: 1px;
-			height: 1px;
-			overflow: hidden;
-			clip-path: inset(50%);
+			@include visually-hidden;
 			white-space: nowrap;
 		}
 	}

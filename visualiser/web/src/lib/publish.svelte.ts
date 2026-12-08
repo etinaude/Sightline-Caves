@@ -10,7 +10,6 @@ import { disposition, toThumb } from '#lib/files.ts';
 import { cloud, removeOtherUploads } from '#lib/cloud.svelte.ts';
 import { fbMessage, fileStore, firebase } from '#lib/firebase.ts';
 import { toCloud } from '#lib/info.ts';
-import { uploadAttachment, uploadPhoto } from '#lib/info.svelte.ts';
 import { SPACING } from '#lib/spacing.ts';
 import type {
 	CloudFileT,
@@ -20,6 +19,14 @@ import type {
 	PublishPartT,
 	ScanDetailT
 } from '#lib/types/types.ts';
+import {
+	IMMUTABLE,
+	uploadAttachment,
+	uploadFolder,
+	uploadMarkerPhoto,
+	uploadPhoto,
+	uploaded
+} from '#lib/upload.ts';
 
 // What the Publish page asks (the name, cave and notes are the Info tab's).
 export type FormT = {
@@ -47,27 +54,6 @@ async function webp(png: Blob) {
 	} catch {
 		return null;
 	}
-}
-
-// One of the markers' photos, uploaded into an upload folder's photos/ (sent as it is: it was
-// made small when it was added).
-async function uploadMarkerPhoto(scanId: string, folder: string, name: string) {
-	const blob = await (await api(`library/${scanId}/photos/${name}`)).blob();
-	const { storage, st } = await fileStore();
-	const ref = st.ref(storage, `${folder}/photos/${name}`);
-	const contentType = blob.type || (name.endsWith('.webp') ? 'image/webp' : 'image/jpeg');
-	await st.uploadBytes(ref, blob, {
-		contentType,
-		cacheControl: 'public, max-age=31536000, immutable'
-	});
-	const file: CloudFileT = {
-		name,
-		size: blob.size,
-		contentType,
-		path: ref.fullPath,
-		url: await st.getDownloadURL(ref)
-	};
-	return file;
 }
 
 // The parts of a local scan's details a published scan keeps: only what the pages show, as plain
@@ -187,7 +173,7 @@ class Publisher {
 			const { storage, st } = await fileStore();
 			const docId = existing?.id ?? this.#target?.docId ?? fs.doc(fs.collection(db, 'scans')).id;
 			if (this.#target?.docId !== docId) {
-				this.#target = { docId, folder: `scans/${docId}/${Date.now().toString(36)}` };
+				this.#target = { docId, folder: uploadFolder(docId) };
 				this.#uploaded.clear();
 			}
 			const { folder } = this.#target;
@@ -203,7 +189,7 @@ class Publisher {
 				const before = sum(parts.slice(0, parts.indexOf(part)));
 				this.sent = before;
 				if (this.#uploaded.has(part)) continue;
-				if (this.#cancelled) throw new Error('Cancelled');
+				this.#stopIfCancelled();
 				this.current = f.name;
 				let blob = await (
 					await api(`library/${this.scanId}/publish/${f.name}?spacing=${this.spacing}`)
@@ -218,40 +204,44 @@ class Publisher {
 				const ref = st.ref(storage, `${folder}/${f.name}`);
 				const task = st.uploadBytesResumable(ref, blob, {
 					contentType: f.contentType,
-					cacheControl: 'public, max-age=31536000, immutable',
+					cacheControl: IMMUTABLE,
 					contentDisposition:
 						part === 'raw' || part === 'small'
 							? disposition(part === 'small' ? `${detail.name} (small)` : detail.name, f.name)
 							: undefined
 				});
 				this.#task = task;
-				await new Promise<void>((resolve, reject) =>
-					task.on(
-						'state_changed',
-						(s) => (this.sent = before + s.bytesTransferred),
-						reject,
-						resolve
-					)
-				);
+				await uploaded(task, (bytes) => (this.sent = before + bytes));
 				this.#task = null;
 				const url = await st.getDownloadURL(ref);
 				this.#uploaded.set(part, { ...f, path: ref.fullPath, url });
 			}
-			// The Info tab's photo of the entrance, and its files, go with them.
+			// The Info tab's photo of the entrance goes with them.
 			const photo = detail.info_photo && detail.info?.photo;
 			if (photo && !this.#uploaded.has('entrance')) {
-				if (this.#cancelled) throw new Error('Cancelled');
+				this.#stopIfCancelled();
 				this.current = photo;
 				this.#uploaded.set('entrance', await uploadPhoto(this.scanId, folder, photo));
 			}
+			// Then the Info's files and the markers' photos: each sent once (a retry skips those sent),
+			// its progress counted on from the bytes before it (`at`).
 			let before = sum(parts);
-			for (const a of detail.info_files) {
-				const key = `file:${a.name}:${a.size}`;
+			const sendOnce = async (
+				key: string,
+				size: number,
+				label: string,
+				send: (at: number) => Promise<CloudFileT>
+			) => {
 				this.sent = before;
 				if (!this.#uploaded.has(key)) {
-					if (this.#cancelled) throw new Error('Cancelled');
-					this.current = a.name;
-					const at = before;
+					this.#stopIfCancelled();
+					this.current = label;
+					this.#uploaded.set(key, await send(before));
+				}
+				before += size;
+			};
+			for (const a of detail.info_files)
+				await sendOnce(`file:${a.name}:${a.size}`, a.size, a.name, async (at) => {
 					const up = await uploadAttachment(
 						this.scanId,
 						folder,
@@ -260,20 +250,12 @@ class Publisher {
 						(task) => (this.#task = task)
 					);
 					this.#task = null;
-					this.#uploaded.set(key, up);
-				}
-				before += a.size;
-			}
-			for (const p of photos) {
-				const key = `photo:${p.name}`;
-				this.sent = before;
-				if (!this.#uploaded.has(key)) {
-					if (this.#cancelled) throw new Error('Cancelled');
-					this.current = `photos/${p.name}`;
-					this.#uploaded.set(key, await uploadMarkerPhoto(this.scanId, folder, p.name));
-				}
-				before += p.size;
-			}
+					return up;
+				});
+			for (const p of photos)
+				await sendOnce(`photo:${p.name}`, p.size, `photos/${p.name}`, () =>
+					uploadMarkerPhoto(this.scanId, folder, p.name)
+				);
 			this.sent = this.total;
 			this.current = '';
 			const files = Object.fromEntries(
@@ -320,6 +302,10 @@ class Publisher {
 	cancelUpload() {
 		this.#cancelled = true;
 		this.#task?.cancel();
+	}
+
+	#stopIfCancelled() {
+		if (this.#cancelled) throw new Error('Cancelled');
 	}
 
 	#forget() {

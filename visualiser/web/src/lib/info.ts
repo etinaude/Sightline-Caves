@@ -196,11 +196,9 @@ export const tagWords = (ids: readonly string[] | null | undefined) =>
 
 // Tags as stored: the known ones in the list's order, then any the list doesn't know (yet).
 export const sortTags = (ids: readonly string[]) => [
-	...TAGS.filter((t) => ids.includes(t.id)).map((t) => t.id),
+	...knownTags(ids).map((t) => t.id),
 	...ids.filter((id, i) => !TAG_BY_ID.has(id) && ids.indexOf(id) === i)
 ];
-
-// ------------------------------------------------------------ the data
 
 // WGS84 degrees, and metres above sea level when known.
 export type EntranceT = { lat: number; lon: number; alt: number | null };
@@ -209,7 +207,7 @@ export type EntranceT = { lat: number; lon: number; alt: number | null };
 // kept exactly on this computer). About a kilometre unless chosen otherwise: cave locations can
 // be sensitive (conservation, landowners), and an exact pin is easy to publish by mistake.
 export type ShareT = 'exact' | 'approximate' | 'none';
-export const DEFAULT_SHARE: ShareT = 'approximate';
+const DEFAULT_SHARE: ShareT = 'approximate';
 
 // info.json in a scan's folder, as the server reads it. A detail it doesn't set (name, cave,
 // notes) is null, and the scan's save gives it instead.
@@ -261,8 +259,6 @@ export const hasOnlineInfo = (s: Pick<CloudScanT, 'info' | 'notes' | 'attachment
 export const hasLocalInfo = (
 	s: Pick<ScanDetailT, 'info' | 'notes' | 'info_photo' | 'info_files'>
 ) => hasInfo(s.info, Boolean(s.info_photo), Boolean(s.notes || s.info_files.length));
-
-// ------------------------------------------------------------ files added to the Info
 
 export const FILE_MAX = 500 * 2 ** 20; // bytes in one file, as server.py takes (info.py)
 export const MAX_FILES = 100;
@@ -349,8 +345,6 @@ export function sameCloud(a: CloudInfoT | null | undefined, b: CloudInfoT | null
 		);
 	return norm(a) === norm(b);
 }
-
-// ------------------------------------------------------------ coordinates
 
 export type ParsedT = { lat: number; lon: number } | { error: string };
 

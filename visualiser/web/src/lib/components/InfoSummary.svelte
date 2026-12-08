@@ -1,7 +1,5 @@
 <script lang="ts">
-	// On the Publish page: what goes online with the scan from its Info tab, as saved in its folder
-	// (its name, cave and notes, and about the cave), and a warning when the Info tab has changes
-	// that aren't saved, so won't go.
+	// On the Publish page: what goes online from the scan's Info tab. Only what's saved goes.
 	import { drafts } from '#lib/info.svelte.ts';
 	import { knownTags } from '#lib/info.ts';
 	import type { ScanDetailT } from '#lib/types/types.ts';
@@ -72,18 +70,8 @@
 		}
 	}
 
-	.note {
-		margin: 0;
-		font-size: 13px;
-		line-height: 1.45;
-
-		a {
-			color: $accent;
-		}
-
-		&.warn {
-			color: $warn;
-			margin-top: 4px;
-		}
+	.note.warn {
+		color: $warn;
+		margin-top: 4px;
 	}
 </style>

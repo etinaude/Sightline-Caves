@@ -14,6 +14,11 @@ export type TabT = {
 	title?: string;
 };
 
+export const VISITOR_TABS: TabT[] = [
+	{ id: 'view', label: 'View' },
+	{ id: 'info', label: 'Info' }
+];
+
 export const NO_PUBLISHING = 'Publishing needs the online library set up: see the README';
 
 // The tab the URL asks for, when the page has it; else its first.

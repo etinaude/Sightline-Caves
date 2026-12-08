@@ -1,8 +1,6 @@
 <script lang="ts">
-	// Named spots on the map (a squeeze, a sump, a survey station), each with any photos taken
-	// there. Click one to fly there, or a photo to see it large. On the merge page they can be
-	// added, renamed and deleted, and photos added and taken off, and they go into the final scan;
-	// a saved scan shows its own, read-only.
+	// Named spots on the map (a squeeze, a sump, a survey station), each with the photos taken
+	// there. Editable only while the map is being edited.
 	import { tip } from '#lib/keys.ts';
 	import { CAMERA, tools } from '#lib/tools.svelte.ts';
 	import { view } from '#lib/view.svelte.ts';
@@ -120,7 +118,6 @@
 
 <style lang="scss">
 	@use 'variables' as *;
-	@use 'mixins' as *;
 
 	ul {
 		list-style: none;
@@ -168,9 +165,8 @@
 		stroke-linejoin: round;
 	}
 
-	// The camera: a file picker that looks like the row's other small buttons.
+	// The camera: looks like the row's other small buttons.
 	.pick {
-		position: relative;
 		padding: 3px 5px;
 		color: $muted;
 		border-radius: $radius;
@@ -178,17 +174,6 @@
 
 		&:hover {
 			color: $text;
-		}
-
-		&:focus-within {
-			@include focus-ring;
-		}
-
-		input {
-			position: absolute;
-			width: 1px;
-			height: 1px;
-			opacity: 0;
 		}
 	}
 

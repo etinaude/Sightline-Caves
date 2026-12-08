@@ -1,10 +1,6 @@
 <script lang="ts">
-	// Publish a scan on this computer to the online library (the owner, signed in). Its two copies
-	// are made here first: every point as LAZ (for downloading), and a thinned copy for the viewer,
-	// shown in 3D so it can be checked; the point spacing is slid or typed. Then the owner says who
-	// sees it, and publishes, with what its Info tab says (its name, cave, notes and the rest);
-	// nothing is listed online until every file is up. It's the scan's Publish tab: View and Edit
-	// go back to its page (an edit in hand carries on there).
+	// Publish a scan on this computer to the online library. Its copies (every point as LAZ, and a
+	// thinned one for the viewer) are made here first and shown in 3D, so they can be checked.
 	import { page } from '$app/state';
 	import { onMount, untrack } from 'svelte';
 	import { account } from '#lib/account.svelte.ts';
@@ -12,6 +8,7 @@
 	import { cloud, fetchFile, pointsText } from '#lib/cloud.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
 	import InfoSummary from '#lib/components/InfoSummary.svelte';
+	import MapPlaceholder from '#lib/components/MapPlaceholder.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import Progress from '#lib/components/Progress.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
@@ -107,9 +104,11 @@
 		if (m) options = { list: m.options, points: m.points, max: m.smallMax };
 	});
 
+	const boxText = (cm: number) => String(Number(cm.toFixed(1)));
+
 	// The box shows the spacing, but not over what's being typed in it.
 	$effect(() => {
-		const text = String(Number(shownSpacing.toFixed(1)));
+		const text = boxText(shownSpacing);
 		if (!typing) typed = text;
 	});
 
@@ -240,7 +239,6 @@
 		});
 	});
 
-	// Make the copies at another spacing; any being made at the one before stop.
 	async function chooseSpacing(cm: number) {
 		if ((cm === publisher.spacing || cm === m?.spacing) && publisher.stage !== 'failed') return;
 		chosen = true;
@@ -271,7 +269,7 @@
 	function typedSpacing(final: boolean) {
 		const cm = toSpacing(parseFloat(typed.replace(',', '.')));
 		if (cm === null) {
-			if (final) typed = String(Number(shownSpacing.toFixed(1))); // back to what it is
+			if (final) typed = boxText(shownSpacing); // back to what it is
 			return;
 		}
 		if (final) {
@@ -313,17 +311,10 @@
 	onerror={(title, text) => (error = { title, text })}
 	ontogglepanel={() => (panelHidden = !panelHidden)}
 >
-	<div class="placeholder" class:full={panelHidden}>
-		<p class="big">
-			{view.unsupported
-				? "This browser can't show 3D (WebGL)"
-				: error
-					? error.title
-					: preparing
-						? 'Making the copies…'
-						: 'Opening…'}
-		</p>
-	</div>
+	<MapPlaceholder
+		full={panelHidden}
+		text={error ? error.title : preparing ? 'Making the copies…' : 'Opening…'}
+	/>
 </Viewport>
 
 <Panel bind:hidden={panelHidden} bind:width={panelWidth} {tabs} tab="publish">
@@ -392,7 +383,7 @@
 							if (e.key === 'Enter') typedSpacing(true);
 							if (e.key === 'Escape') {
 								slid = null;
-								typed = String(Number(spacing.toFixed(1)));
+								typed = boxText(spacing);
 							}
 						}}
 						onblur={() => {
@@ -541,38 +532,14 @@
 <style lang="scss">
 	@use 'variables' as *;
 
-	.placeholder {
-		position: fixed;
-		inset: 0 0 0 $panel-width;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		color: $muted;
-		pointer-events: none;
-
-		&.full {
-			left: 0;
-		}
-
-		.big {
-			font-size: 22px;
-		}
-	}
-
-	section.first {
-		border-top: 0;
-		padding-top: 0;
-
-		h1 {
-			margin-top: 8px;
-		}
+	section.first h1 {
+		margin-top: 8px;
 	}
 
 	.warn {
 		color: $warn;
 	}
 
-	// The slider, and the box to type it in beside it.
 	.spacing {
 		display: flex;
 		align-items: center;
@@ -610,28 +577,6 @@
 		gap: 6px;
 		margin-top: 6px;
 		font-size: 13px;
-	}
-
-	.sub {
-		margin: 12px 0 4px;
-		font-size: 13px;
-		color: $muted;
-	}
-
-	input.label {
-		display: block;
-		width: 100%;
-		margin-top: 4px;
-	}
-
-	.note {
-		margin: 0;
-		font-size: 13px;
-		line-height: 1.45;
-
-		a {
-			color: $accent;
-		}
 	}
 
 	table {

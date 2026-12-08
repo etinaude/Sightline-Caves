@@ -15,6 +15,10 @@ export type MarkerT = { id: number; name: string; note: string; p: Vec3T; photos
 // changed) where a new one is sent, which answers with the name it's kept under.
 export type PhotoStoreT = { url: (name: string) => string; add?: (photo: Blob) => Promise<string> };
 
+// A measurement's name, on the map and in the list: A to Z, then A1 to Z1, and so on.
+export const letter = (i: number) =>
+	String.fromCharCode(65 + (i % 26)) + (i >= 26 ? Math.floor(i / 26) : '');
+
 export const MARKER_PHOTOS = 50; // photos on one marker, at most (server.py's)
 
 // A camera, as an SVG path on a 24 px grid (drawn with a stroke): a marker with photos.
@@ -148,8 +152,6 @@ class Tools {
 		}
 	}
 
-	// ------------------------------------------------------------ measuring
-
 	#measurePoint(p: Vec3T) {
 		const m = this.drawing ? this.measures.at(-1) : null;
 		if (!m) {
@@ -209,8 +211,6 @@ class Tools {
 		return { total, parts, levelled: frame.levelled };
 	}
 
-	// ------------------------------------------------------------ markers
-
 	// The marker waiting for its name, added; with photos, those go on it as they're sent.
 	addMarker(name: string, note = '', photos: File[] = []) {
 		if (!this.pending) return;
@@ -227,8 +227,12 @@ class Tools {
 		if (photos.length) this.addPhotos(id, photos);
 	}
 
+	#marker(id: number | undefined) {
+		return this.markers.find((x) => x.id === id);
+	}
+
 	renameMarker(id: number, name: string) {
-		const m = this.markers.find((x) => x.id === id);
+		const m = this.#marker(id);
 		if (m && name.trim()) m.name = name.trim();
 		this.#store();
 	}
@@ -238,8 +242,6 @@ class Tools {
 		if (this.showing?.id === id) this.showing = null;
 		this.#store();
 	}
-
-	// ------------------------------------------------------------ marker photos
 
 	get canAddPhotos() {
 		return this.editable && Boolean(this.photos?.add);
@@ -258,13 +260,13 @@ class Tools {
 		this.adding += files.length;
 		for (const [i, file] of files.entries()) {
 			try {
-				const m = this.markers.find((x) => x.id === id);
+				const m = this.#marker(id);
 				if (!m) throw new Error('its marker was deleted');
 				if (m.photos.length >= MARKER_PHOTOS)
 					throw new Error(`a marker takes ${MARKER_PHOTOS} photos at most`);
 				const name = await add(await smallPhoto(file));
 				if (run !== this.#photoRun) return; // another map now
-				const now = this.markers.find((x) => x.id === id);
+				const now = this.#marker(id);
 				if (!now) throw new Error('its marker was deleted');
 				now.photos.push(name);
 				this.#store();
@@ -282,7 +284,7 @@ class Tools {
 	}
 
 	removePhoto(id: number, name: string) {
-		const m = this.markers.find((x) => x.id === id);
+		const m = this.#marker(id);
 		if (!m || !this.editable) return;
 		m.photos = m.photos.filter((n) => n !== name);
 		this.#store();
@@ -293,17 +295,15 @@ class Tools {
 
 	// Open a marker's photos over the view, at the i-th; step through them; close them.
 	showPhotos(id: number, i = 0) {
-		const m = this.markers.find((x) => x.id === id);
+		const m = this.#marker(id);
 		if (m?.photos.length) this.showing = { id, i: Math.min(i, m.photos.length - 1) };
 	}
 
 	stepPhoto(by: number) {
 		const s = this.showing;
-		const n = this.markers.find((x) => x.id === s?.id)?.photos.length ?? 0;
+		const n = this.#marker(s?.id)?.photos.length ?? 0;
 		if (s && n) this.showing = { id: s.id, i: (s.i + by + n) % n };
 	}
-
-	// ------------------------------------------------------------ levelling
 
 	#levelPoint(p: Vec3T) {
 		this.levelPoints = [...this.levelPoints, p];

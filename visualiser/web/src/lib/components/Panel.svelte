@@ -1,6 +1,5 @@
 <script lang="ts">
-	// The side panel the map pages use: the way home, a button to hide it (H), in admin mode the
-	// View / Edit / Publish tabs, the page's sections, and a footer kept at the bottom, if given.
+	// The map pages' side panel: the way home, its tabs, the page's sections and a footer.
 	import type { Snippet } from 'svelte';
 	import { tip } from '#lib/keys.ts';
 	import type { TabIdT, TabT } from '#lib/tabs.ts';

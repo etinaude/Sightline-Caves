@@ -12,3 +12,6 @@
 // app's code (Firebase Auth, the local server's calls) altogether.
 export const EDITOR: boolean = __EDITOR__;
 export const EMULATORS: boolean = __EMULATORS__;
+
+// The website's address (VITE_SITE_URL), for links to a published scan; '' when it isn't set.
+export const SITE: string = (import.meta.env.VITE_SITE_URL ?? '').replace(/\/+$/, '');

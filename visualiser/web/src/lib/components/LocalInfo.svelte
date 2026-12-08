@@ -1,10 +1,7 @@
 <script lang="ts">
-	// A scan on this computer's Info tab. Signed in to edit, a form: its name, cave and notes; the
-	// entrance photo, the tags, the description, the entrance (on the map, or typed or pasted) with
-	// how precisely it goes online; and files added to it (only kept, to download). Nothing is
-	// written until Save info, which writes info.json, the photo and the files into the scan's own
-	// folder. When the scan is published, its online info can then be brought up to date without
-	// uploading the points again. Otherwise, read-only, as on the website.
+	// A scan on this computer's Info tab: a form for the owner, read-only otherwise. Nothing is
+	// written until Save info, and a published scan's online info can then be brought up to date
+	// without uploading its points again.
 	import { tick } from 'svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import { apiJson, message, tokenUrl } from '#lib/api.ts';
@@ -167,8 +164,7 @@
 		changed();
 	}
 
-	// Files chosen or dropped: added to the list (saved with the rest), each under a name every
-	// system can save, and not one the list has already.
+	// Each file goes in under a name every system can save, and not one the list has already.
 	function addFiles(list: FileList | null | undefined) {
 		if (!d || disabled || !list?.length) return;
 		const big: string[] = [];
@@ -562,17 +558,6 @@
 
 <style lang="scss">
 	@use 'variables' as *;
-	@use 'mixins' as *;
-
-	.note {
-		margin: 0;
-		font-size: 13px;
-		line-height: 1.45;
-
-		a {
-			color: $accent;
-		}
-	}
 
 	.warn {
 		color: $warn;
@@ -679,7 +664,6 @@
 		margin: 6px 0 0;
 	}
 
-	// Files dragged over the section: it takes them.
 	.files-drop {
 		transition: background 0.15s;
 
@@ -728,30 +712,6 @@
 			flex: none;
 			padding: 0 8px;
 			line-height: 22px;
-		}
-	}
-
-	// A file input that looks like the other buttons (as on ScanEdit's picture).
-	.pick {
-		@include button-look;
-		display: inline-block;
-		font-size: 14px;
-		position: relative;
-
-		&.disabled {
-			opacity: 0.45;
-			pointer-events: none;
-		}
-
-		input {
-			position: absolute;
-			width: 1px;
-			height: 1px;
-			opacity: 0;
-		}
-
-		&:focus-within {
-			@include focus-ring;
 		}
 	}
 

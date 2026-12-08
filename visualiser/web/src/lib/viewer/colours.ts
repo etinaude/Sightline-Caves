@@ -30,9 +30,9 @@ export const HEIGHT_CSS = `linear-gradient(to right, ${RAMP.map(
 ).join(', ')})`;
 export const INTENSITY_CSS = 'linear-gradient(to right, rgb(35,35,43), rgb(255,255,250))';
 
-// Viridis (perceptually even, colour-blind safe) for the fit colouring: the same polynomial as
-// the shader's.
-const V = [
+// Viridis (perceptually even, colour-blind safe) for the fit colouring: a polynomial in t, lowest
+// power first, per channel. The shader (shaders.ts) evaluates the same one.
+export const VIRIDIS = [
 	[0.2777273272234177, 0.005407344544966578, 0.3340998053353061],
 	[0.1050930431085774, 1.404613529898575, 1.384590162594685],
 	[-0.3308618287255563, 0.214847559468213, 0.09509516302823659],
@@ -49,7 +49,7 @@ export const viridis = (t: number): RgbT =>
 					1,
 					Math.max(
 						0,
-						V.reduceRight((acc, c) => acc * t + c[k], 0)
+						VIRIDIS.reduceRight((acc, c) => acc * t + c[k], 0)
 					)
 				)
 		)

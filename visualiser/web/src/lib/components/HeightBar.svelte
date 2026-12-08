@@ -1,8 +1,6 @@
 <script lang="ts">
-	// The height bar down the right of the view, like a slicer's layer slider: the map's heights
-	// from its lowest point to its highest, in the height colours. Hovering shows the height there.
-	// The top and bottom handles hide what's above and below them; dragging between them slides
-	// the slice that's left; right-click cuts at that height. It changes only what's drawn.
+	// The height bar down the right of the view, like a slicer's layer slider: its handles hide
+	// what's above and below them. It changes only what's drawn, not the scan.
 	import { RAMP } from '#lib/viewer/colours.ts';
 	import { view } from '#lib/view.svelte.ts';
 
@@ -28,7 +26,7 @@
 
 	const fmt = (h: number) => `${h.toFixed(1)} m`;
 	const snap = (h: number) => Math.round(h / STEP) * STEP;
-	// Percent down the bar for height h, and back.
+	// Percent down the bar for height h.
 	const pct = (h: number) => ((hi - h) / (hi - lo)) * 100;
 	const clamp = (h: number) => Math.min(hi, Math.max(lo, h));
 
@@ -226,6 +224,7 @@
 
 <style lang="scss">
 	@use 'variables' as *;
+	@use 'mixins' as *;
 
 	.bar {
 		position: fixed;
@@ -361,11 +360,7 @@
 		transform: translate(-100%, -8px);
 		margin-left: -8px;
 		min-width: 170px;
-		background: $panel-solid;
-		border: 1px solid $line;
-		border-radius: $radius;
-		padding: 4px;
-		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+		@include popup-menu;
 
 		p {
 			margin: 2px 8px 4px;
@@ -375,13 +370,9 @@
 		}
 
 		button {
+			@include menu-item;
 			display: flex;
 			justify-content: space-between;
-			width: 100%;
-			text-align: left;
-			background: none;
-			border: 0;
-			border-radius: 5px;
 			padding: 6px 8px;
 
 			span {

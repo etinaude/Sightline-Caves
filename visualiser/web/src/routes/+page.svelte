@@ -1,8 +1,6 @@
 <script lang="ts">
-	// Scans, the home page: the online library's published scans, the public ones (the owner, signed
-	// in, also sees the hidden ones and can hide or edit them). In the editor, below them, the scans
-	// on this computer, and a card for making a new one; signed in, the owner edits and publishes
-	// them. Each opens in the 3D viewer.
+	// The home page: the online library's scans (the hidden ones too for the owner) and, in the
+	// editor, the scans on this computer.
 	import { onMount, tick } from 'svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import { tokenUrl } from '#lib/api.ts';

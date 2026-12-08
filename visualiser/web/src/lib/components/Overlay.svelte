@@ -1,8 +1,6 @@
 <script lang="ts">
-	// Lines, points and labels over the 3D view: measurements, markers, the levelling picks and
-	// the point a click would land on. Re-projected from map coordinates on every frame drawn. A
-	// marker with photos is a camera, which shows the first on hover and opens them on a click.
-	import { CAMERA, tools } from '#lib/tools.svelte.ts';
+	// Lines, points and labels over the 3D view, re-projected from map coordinates on every frame.
+	import { CAMERA, letter, tools } from '#lib/tools.svelte.ts';
 	import { view } from '#lib/view.svelte.ts';
 	import { formatLength, vec, type Vec3T } from '#lib/viewer/coords.ts';
 
@@ -10,8 +8,6 @@
 
 	let name = $state('');
 
-	const letter = (i: number) =>
-		String.fromCharCode(65 + (i % 26)) + (i >= 26 ? Math.floor(i / 26) : '');
 	const mid = (a: PtT, b: PtT) => a && b && { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
 	const path = (pts: PtT[]) =>
 		pts.every(Boolean) ? pts.map((p, i) => `${i ? 'L' : 'M'}${p!.x},${p!.y}`).join(' ') : '';
@@ -263,21 +259,9 @@
 	// The new marker's photos: a file picker that looks like a button.
 	.pick {
 		@include button-look;
-		position: relative;
 		display: grid;
 		place-items: center;
 		padding: 0 9px;
-
-		&:focus-within {
-			@include focus-ring;
-		}
-
-		input {
-			position: absolute;
-			width: 1px;
-			height: 1px;
-			opacity: 0;
-		}
 	}
 
 	// A marker with photos, centred on its point, under the panel (z-index 10).

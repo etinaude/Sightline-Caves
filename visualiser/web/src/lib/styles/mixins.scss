@@ -28,3 +28,55 @@
 	outline: 2px solid $accent;
 	outline-offset: $offset;
 }
+
+// A list of downloadable files: the name on the left (cut short with …), its size on the right.
+@mixin file-list($margin) {
+	list-style: none;
+	padding: 0;
+	margin: $margin;
+
+	li {
+		display: flex;
+		justify-content: space-between;
+		gap: 8px;
+		padding: 2px 0;
+		font-size: 13px;
+	}
+
+	a {
+		color: $accent;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	span {
+		color: $muted;
+		flex: none;
+	}
+}
+
+@mixin popup-menu {
+	background: $panel-solid;
+	border: 1px solid $line;
+	border-radius: $radius;
+	padding: 4px;
+	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+@mixin menu-item {
+	width: 100%;
+	text-align: left;
+	background: none;
+	border: 0;
+	border-radius: 5px;
+}
+
+// Read by screen readers, but not shown.
+@mixin visually-hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+}

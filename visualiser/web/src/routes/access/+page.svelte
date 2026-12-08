@@ -1,6 +1,5 @@
 <script lang="ts">
-	// Where someone lands who signed in but can't edit: signing in is only for editing the scans,
-	// which anyone can view without it, and how to ask for access.
+	// Where someone lands who signed in but can't edit.
 	import { account } from '#lib/account.svelte.ts';
 
 	const CONTACT: string = import.meta.env.VITE_CONTACT_EMAIL ?? '';

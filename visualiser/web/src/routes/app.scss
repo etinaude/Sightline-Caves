@@ -46,6 +46,11 @@ h2 {
 section {
 	padding: 12px 0;
 	border-top: 1px solid $line;
+
+	&.first {
+		border-top: 0;
+		padding-top: 0;
+	}
 }
 
 button,
@@ -171,5 +176,56 @@ label.row {
 
 	input[type='range'] {
 		flex: 1;
+	}
+}
+
+p.note {
+	margin: 0;
+	font-size: 13px;
+	line-height: 1.45;
+
+	a {
+		color: $accent;
+	}
+}
+
+p.sub {
+	margin: 12px 0 4px;
+	font-size: 13px;
+	color: $muted;
+}
+
+// One of a list of names, each on its own line.
+input.label {
+	display: block;
+	width: 100%;
+	margin-top: 4px;
+}
+
+// A file input inside the label that's styled as its button: the input is invisible but keeps the
+// focus, so the label shows the ring.
+label.pick {
+	position: relative;
+
+	&:focus-within {
+		@include focus-ring;
+	}
+
+	input {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		opacity: 0;
+	}
+
+	&.button {
+		@include button-look;
+		display: inline-block;
+		font-size: 14px;
+
+		&.disabled {
+			opacity: 0.45;
+			pointer-events: none;
+		}
 	}
 }

@@ -1,7 +1,6 @@
 <script lang="ts">
-	// A published scan's Info tab: the same for everyone, read-only. The info is kept with the
-	// scan on the computer it was published from and changed there (the editor's Info tab), so the
-	// owner is told where, and in the editor given a link to it when it's on this computer.
+	// A published scan's Info tab, read-only for everyone: the info is changed on the computer the
+	// scan was published from, so the owner is told so, with a link when that's this one.
 	import { account } from '#lib/account.svelte.ts';
 	import InfoView from '#lib/components/InfoView.svelte';
 	import { hasOnlineInfo } from '#lib/info.ts';
@@ -17,9 +16,7 @@
 		(scan.attachments ?? []).map((f) => ({ name: f.name, size: f.size, href: f.url }))
 	);
 	// The local scan it was published from, when it's on this computer (the editor's only).
-	let source = $derived(
-		EDITOR && scan.source ? library.scans.find((s) => s.folder === scan.source?.folder) : undefined
-	);
+	let source = $derived(EDITOR && scan.source ? library.inFolder(scan.source.folder) : undefined);
 
 	$effect(() => {
 		if (EDITOR && account.owner && !library.loaded) library.refresh();

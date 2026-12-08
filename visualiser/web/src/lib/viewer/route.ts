@@ -45,17 +45,20 @@ export function routeSegments(route: RouteT) {
 	return { positions, ends: Uint32Array.from(ends) };
 }
 
-// How many of the pieces end at or before `row`.
-export function segmentsTo(ends: Uint32Array, row: number) {
+// How many of the values, in ascending order, are at most `value`.
+function countUpTo(sorted: ArrayLike<number>, value: number) {
 	let lo = 0;
-	let hi = ends.length;
+	let hi = sorted.length;
 	while (lo < hi) {
 		const mid = (lo + hi) >> 1;
-		if (ends[mid] <= row) lo = mid + 1;
+		if (sorted[mid] <= value) lo = mid + 1;
 		else hi = mid;
 	}
 	return lo;
 }
+
+// How many of the pieces end at or before `row`.
+export const segmentsTo = (ends: Uint32Array, row: number) => countUpTo(ends, row);
 
 // Where the scanner was at `time` (s), and how many points it had scanned by then: in between
 // rows, part of the way along (but not across a gap between parts).
@@ -67,13 +70,7 @@ export function routeAt(route: RouteT, time: number): RouteAtT {
 		xyz[3 * i + 1],
 		xyz[3 * i + 2]
 	];
-	let lo = 0; // the first row after `time`
-	let hi = k;
-	while (lo < hi) {
-		const mid = (lo + hi) >> 1;
-		if (t[mid] <= time) lo = mid + 1;
-		else hi = mid;
-	}
+	const lo = countUpTo(t, time); // the first row after `time`
 	if (lo === 0) return { time: t[0], count: counts[0], point: point(0), row: 0 };
 	if (lo === k) return { time: t[k - 1], count: counts[k - 1], point: point(k - 1), row: k - 1 };
 	const a = lo - 1;

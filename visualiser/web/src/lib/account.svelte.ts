@@ -7,7 +7,7 @@
 // The website loads sign-in only when the avatar is pressed, or at load when this browser was
 // signed in as the owner last time. The editor always does: editing scans needs it.
 import { goto } from '$app/navigation';
-import { auth, configured, fbMessage, firebase } from '#lib/firebase.ts';
+import { auth, configured, fbCode, fbMessage, firebase } from '#lib/firebase.ts';
 import { EDITOR, EMULATORS } from '#lib/mode.ts';
 
 export type UserT = { email: string | null; name: string | null; photo: string | null };
@@ -55,7 +55,7 @@ class Account {
 			this.ready = true;
 			return;
 		}
-		this.#listen().catch(() => {});
+		this.#listen().catch(() => {}); // shown through this.error
 	}
 
 	// Load sign-in and follow it.
@@ -128,7 +128,7 @@ class Account {
 			store(OWNER, uid);
 			return true;
 		} catch (err) {
-			if ((err as { code?: string }).code === 'permission-denied') return false;
+			if (fbCode(err) === 'permission-denied') return false;
 			return stored(OWNER) === uid;
 		}
 	}
@@ -147,8 +147,7 @@ class Account {
 				await authSdk.signInWithPopup(a, provider);
 			} catch (err) {
 				// A blocked popup: go to Google's page instead, and come back signed in.
-				if ((err as { code?: string }).code === 'auth/popup-blocked')
-					await authSdk.signInWithRedirect(a, provider);
+				if (fbCode(err) === 'auth/popup-blocked') await authSdk.signInWithRedirect(a, provider);
 				else throw err;
 			}
 		} catch (err) {

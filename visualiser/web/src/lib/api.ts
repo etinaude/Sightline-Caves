@@ -1,9 +1,9 @@
 // The editor's calls to map_merge.sh's local server. Every call carries the token the server put
-// in the page. (The website has no local server: nothing there imports this.)
+// in the page. The website has no local server, so it never makes them.
 
 let token: string | undefined;
 
-export function getToken(): string {
+function getToken(): string {
 	token ??= document.querySelector<HTMLMetaElement>('meta[name=token]')?.content ?? '';
 	return token;
 }
@@ -32,15 +32,19 @@ export async function api(
 		throw new Error("Can't reach map_merge.sh. Is it still running in its terminal?");
 	}
 	if (!res.ok) {
-		let msg = `${res.status} ${res.statusText}`;
-		try {
-			msg = (await res.json()).error || msg;
-		} catch {
-			// not JSON
-		}
-		throw new Error(msg);
+		const body = await res.text().catch(() => '');
+		throw new Error(serverError(body, `${res.status} ${res.statusText}`));
 	}
 	return res;
+}
+
+// The server's {"error": …} message, or the fallback when the body isn't one.
+function serverError(body: string, fallback: string): string {
+	try {
+		return JSON.parse(body).error || fallback;
+	} catch {
+		return fallback;
+	}
 }
 
 export const apiJson = async <T>(path: string, options?: OptionsT): Promise<T> =>
@@ -80,13 +84,7 @@ export function upload(path: string, file: File, label: string, onProgress: (f: 
 		};
 		xhr.onload = () => {
 			if (xhr.status === 200) return resolve();
-			let msg = xhr.statusText;
-			try {
-				msg = JSON.parse(xhr.responseText).error || msg;
-			} catch {
-				// not JSON
-			}
-			reject(new Error(msg));
+			reject(new Error(serverError(xhr.responseText, xhr.statusText)));
 		};
 		xhr.onerror = () => reject(new Error('Upload failed: is map_merge.sh still running?'));
 		xhr.onabort = () => reject(new Error('Removed'));
