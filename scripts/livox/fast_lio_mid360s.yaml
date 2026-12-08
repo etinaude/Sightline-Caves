@@ -53,7 +53,9 @@
             scan_bodyframe_pub_en: true
 
         pcd_save:
-            # Must be true for the map_save service, which writes the map to map_file_path.
-            # (FAST-LIO's own save on exit is commented out in its source.)
+            # With fast_lio.patch (setup.sh), the map is saved to map_file_path as it grows, and the
+            # lidar's path beside it (.path.csv), synced to the disk every sync_interval seconds: a
+            # power cut loses at most that much. The map_save service saves the rest now.
             pcd_save_en: true
-            interval: -1
+            interval: -1                 # unused: upstream's numbered scans_<n>.pcd files
+            sync_interval: 10.0          # CHANGED (added by the patch), s

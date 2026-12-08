@@ -2,8 +2,8 @@
 # Install the Livox Mid-360S software under ~/livox (LIVOX_HOME), without root:
 #   - Livox-SDK2, installed to ~/livox/sdk rather than /usr/local
 #   - livox_ros_driver2, built for ROS 2 Jazzy in the colcon workspace ~/livox/ws
-#   - FAST-LIO2 (for slam.sh) in the same workspace, if its apt dependencies are installed, with
-#     fast_lio_path.patch: the saved map keeps each point's time, and its path is saved beside it
+#   - FAST-LIO2 (for slam.sh and map_bag.sh) in the same workspace, if its apt dependencies are
+#     installed, with fast_lio.patch: the map and its path are saved as they grow
 #   - Livox Viewer 2 (x86_64 only) in ~/livox/viewer2
 #   - a NetworkManager profile that gives the lidar port 192.168.1.50/24
 # Safe to re-run. Steps that need root (apt packages, the firewall rule) are printed instead.
@@ -63,9 +63,10 @@ fi
 checkout "$FASTLIO_URL" "$fastlio" "$FASTLIO_REF"
 # Its CMakeLists forces C++14, but Jazzy's rclcpp headers need C++17.
 sed -i 's/c++14/c++17/g; s/CMAKE_CXX_STANDARD 14/CMAKE_CXX_STANDARD 17/' "$fastlio/CMakeLists.txt"
-# map_save also writes map.path.csv (where the lidar was, scan by scan), and each map point's
-# curvature field holds its scan's time: the map viewer draws the path and plays the map by it.
-git -C "$fastlio" apply "$here/fast_lio_path.patch"
+# The map and map.path.csv (where the lidar was, scan by scan) reach the disk as they grow, and
+# each map point's curvature field holds its scan's time: the map viewer draws the path and plays
+# the map by it. Also fixes for long sessions; the patch says what each change is for.
+git -C "$fastlio" apply "$here/fast_lio.patch"
 missing_debs=()
 for deb in "${FASTLIO_DEBS[@]}"; do
   dpkg -s "$deb" >/dev/null 2>&1 || missing_debs+=("$deb")

@@ -67,17 +67,24 @@ Power the lidar and plug its Ethernet into `eno2`, or set `LIVOX_IFACE` to the p
 (`ip -br link` lists them; on the NanoPi it's usually `eth0`). Then:
 
 ```bash
-scripts/livox/viewer.sh      # check it in Livox Viewer 2; close it before the others
-scripts/livox/visualise.sh   # live point cloud in RViz
-scripts/livox/record.sh      # record raw lidar + IMU to <session>/bag
-scripts/livox/slam.sh        # build the map live with FAST-LIO2; Ctrl-C saves <session>/map.pcd
+scripts/livox/viewer.sh              # check it in Livox Viewer 2; close it before the others
+scripts/livox/visualise.sh           # live point cloud in RViz
+scripts/livox/slam.sh                # build the map live with FAST-LIO2 into <session>/map.pcd
+scripts/livox/record.sh              # or record raw lidar + IMU to <session>/bag...
+scripts/livox/map_bag.sh <session>   # ...and map it later, as slam.sh would have
 ```
 
 - **Hold the rig still until the first scan shows in RViz** (~10 s) while FAST-LIO2 measures
-  gravity and the IMU biases, then walk slowly.
-- `<session>` is `~/cave_maps/livox_<date>_<time>/`, or `-o DIR`. `slam.sh` also saves the
-  scanner's route (`map.path.csv`), which the editor replays; `--record` keeps the raw bag too.
-  Closing RViz doesn't stop it: Ctrl-C does.
+  gravity and the IMU biases, then walk slowly. Do the same when recording.
+- **It's saved as it's made**: the map, the scanner's route (`map.path.csv`, which the editor
+  replays) and the bag reach the disk every 10 s (`LIVOX_SYNC_SECONDS`), so a power cut loses at
+  most the last 10 s. Ctrl-C saves the rest and stops; closing RViz doesn't. On long sessions
+  RViz shows only the latest million points.
+- **On long trips, record and map at home.** `record.sh` shows how long until the disk is full.
+  `map_bag.sh --rate 3` plays the bag three times as fast, several can run at once, and it opens
+  a bag cut off by a power cut.
+- `<session>` is `~/cave_maps/livox_<date>_<time>/`, or `-o DIR`. `slam.sh --record` keeps the
+  raw bag too.
 - The scripts find the lidar themselves, or take its IP as the first argument. Launch arguments
   such as `rviz:=false` go last (see `scripts/livox/mid360s.launch.py`); `--help` lists the rest.
 - `record.sh` records Livox's `CustomMsg`, which keeps each point's time for SLAM but which RViz
@@ -256,6 +263,7 @@ they make sure the system Python is used.
 | Lidar found but no points, or `bind failed`                     | Close Viewer 2 or the other script. With ufw on: `sudo ufw allow in on eno2 from 192.168.1.0/24`               |
 | `FAST-LIO isn't built`                                          | Re-run `./install.sh`                                                                                          |
 | The map smears or the path jumps                                | Start with the rig still and move more slowly; start sessions where there's detail (a junction, boulders)      |
+| The power was cut mid-scan                                      | The map is there up to its last 10 s. Map a bag with `map_bag.sh <session>`, which repairs it first            |
 | ROS build fails without numpy or catkin_pkg                     | A venv or conda env is active (PlatformIO's, say): build through `scripts/`                                    |
 | A published scan won't open (_Can't download the scan's files_) | `scripts/map_merge_firebase.sh cors`                                                                           |
 | _Sign-in isn't allowed from this address_                       | Add the domain to Firebase Auth's authorized domains; open the editor at `localhost`, not `127.0.0.1`          |

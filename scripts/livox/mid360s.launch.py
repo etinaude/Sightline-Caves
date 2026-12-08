@@ -9,9 +9,10 @@ Topics: /livox/lidar (PointCloud2, or Livox CustomMsg with xfer_format:=1 or sla
 /livox/imu (the built-in IMU, 200 Hz), both in frame livox_frame.
 
 With slam:=true, FAST-LIO2 also publishes /cloud_registered (latest scan), /Laser_map (the map so
-far), /Odometry and /path in frame camera_init, and
+far), /Odometry and /path in frame camera_init. It saves the map to <out_dir>/map.pcd as it
+grows (setup.sh's fast_lio.patch), and
     ros2 service call /map_save std_srvs/srv/Trigger
-writes the map to <out_dir>/map.pcd. slam.sh calls that when you press Ctrl-C.
+saves the rest now: slam.sh calls that when you press Ctrl-C.
 """
 
 import json
