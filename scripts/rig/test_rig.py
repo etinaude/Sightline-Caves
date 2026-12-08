@@ -1,0 +1,151 @@
+"""Tests for rig.py, with a fake record.sh:  python3 -m unittest discover scripts/rig"""
+
+import io
+import json
+import os
+import sys
+import tempfile
+import textwrap
+import time
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rig  # noqa: E402
+
+# Like record.sh: writes the bag until Ctrl-C, then closes it. FAIL=msg prints that and exits 1
+# before recording; DIE=n stops by itself after n writes.
+FAKE = textwrap.dedent('''\
+    #!/usr/bin/env bash
+    out=$2
+    if [ -n "${FAIL:-}" ]; then echo "$FAIL" >&2; exit 1; fi
+    trap 'echo "Bag: $out/bag" >&2; touch "$out/bag/metadata.yaml"; exit 0' INT
+    mkdir -p "$out/bag"
+    for i in $(seq 1000); do
+      head -c 262144 /dev/zero >> "$out/bag/bag_0.mcap"
+      if [ "$i" = "${DIE:-0}" ]; then exit 3; fi
+      sleep 0.05
+    done
+''')
+
+
+class RigTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.fake = root / 'record.sh'
+        self.fake.write_text(FAKE)
+        self.fake.chmod(0o755)
+        self.maps = root / 'maps'
+        for name, value in (('DATA_BYTES', 1 << 19), ('MEASURE_EVERY', 0.1), ('REPEAT', 0)):
+            patcher = mock.patch.object(rig, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.log = mock.patch.object(rig, 'log', lambda *a: None)
+        self.log.start()
+        self.addCleanup(self.log.stop)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def make(self, **env):
+        os.environ.update(env)
+        for key in env:
+            self.addCleanup(os.environ.pop, key, None)
+        return rig.Rig(self.maps, command=lambda s: [str(self.fake), '-o', str(s)], iface='nonexistent0')
+
+    def run_until(self, r, state, timeout=10):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            r.update(time.monotonic())
+            if r.state == state:
+                return
+            time.sleep(0.02)
+        self.fail(f'still {r.state} ({r.msg!r}), not {state}')
+
+    def test_press_records_and_press_stops(self):
+        r = self.make()
+        self.assertEqual(r.status(0)['state'], 'idle')
+        self.assertTrue(r.press(time.monotonic()))
+        self.assertEqual(r.state, 'starting')
+        self.run_until(r, 'rec')
+        self.assertEqual(r.count, 1)
+        self.assertEqual(r.status(time.monotonic())['hold'], rig.HOLD)
+        time.sleep(0.3)
+        r.update(time.monotonic())
+        self.assertTrue(r.press(time.monotonic()))
+        self.assertEqual(r.state, 'stopping')
+        self.run_until(r, 'idle')
+        status = r.status(time.monotonic())
+        self.assertEqual(status['msg'], '')
+        self.assertGreater(status['size'], 0)  # the last recording's, shown while idle
+        self.assertTrue((r.session / 'bag' / 'metadata.yaml').exists())
+        self.assertTrue(r.session.name.startswith('livox_'))
+
+    def test_failure_shows_the_reason(self):
+        r = self.make(FAIL='No lidar found. Pass its IP: 192.168.1.1XX')
+        r.press(time.monotonic())
+        self.run_until(r, 'error')
+        self.assertEqual(r.status(time.monotonic())['msg'], 'LiDAR not found')
+        r.press(time.monotonic())  # retry
+        self.assertEqual(r.state, 'starting')
+        self.assertEqual(r.status(time.monotonic())['msg'], '')
+
+    def test_recorder_dying_is_an_error(self):
+        r = self.make(DIE='6')
+        r.press(time.monotonic())
+        self.run_until(r, 'error')
+        status = r.status(time.monotonic())
+        self.assertEqual(status['msg'], 'Recording stopped')
+        self.assertGreater(status['size'], 0)
+
+    def test_cancel_while_starting_is_not_an_error(self):
+        r = self.make()
+        r.press(time.monotonic())
+        r.press(time.monotonic())
+        self.assertEqual(r.state, 'stopping')
+        self.run_until(r, 'idle')
+        self.assertEqual(r.count, 0)
+
+    def test_full_ssd_refuses_to_start(self):
+        r = self.make()
+        with mock.patch.object(rig, 'MIN_FREE', 1e18):
+            r.press(time.monotonic())
+        self.assertEqual((r.state, r.msg), ('error', 'SSD full'))
+        self.assertIsNone(r.recorder)
+
+    def test_status_fields(self):
+        r = self.make()
+        doc = rig.__doc__
+        example = json.loads(doc[doc.index('{"v"'):doc.index('}', doc.index('{"v"')) + 1]
+                             .replace('\n', ''))
+        self.assertEqual(set(r.status(0)), set(example))
+        self.assertGreater(r.status(0)['left'], 0)
+
+
+class ButtonTest(unittest.TestCase):
+    def test_one_press_per_steady_push(self):
+        levels = iter([0, 1, 0, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1])
+        b = rig.Button(lambda: bool(next(levels)))
+        presses = [b.poll(i * 0.02) for i in range(14)]
+        self.assertEqual(presses.count(True), 2)
+        self.assertEqual(presses.index(True), 5)  # after 30 ms steady, not on the bounce
+
+
+class LinkTest(unittest.TestCase):
+    def test_lines_are_compact_json(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rig.Link('-', 115200).send({'v': 1, 'state': 'idle'})
+        self.assertEqual(out.getvalue(), '{"v":1,"state":"idle"}\n')
+
+    def test_command(self):
+        self.assertEqual(rig.livox_command('record', '/m/s')[1:], ['-o', '/m/s'])
+        self.assertEqual(rig.livox_command('slam', '/m/s', '192.168.1.123')[1:],
+                         ['192.168.1.123', '-o', '/m/s', '--record', 'rviz:=false'])
+
+
+if __name__ == '__main__':
+    unittest.main()

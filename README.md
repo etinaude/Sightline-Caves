@@ -31,7 +31,8 @@ curl -fsSL https://raw.githubusercontent.com/etinaude/cave-mapping/main/install.
 It clones the project into `~/cave-mapping` (set `CAVE_MAPPING_DIR` to change), asks for sudo
 for apt, and installs ROS 2 Jazzy, Bun, the Livox SDK, driver, FAST-LIO2 and Viewer 2 (under
 `~/livox`), and the editor. From a clone, `./install.sh` does the same around it. Open a new
-terminal afterwards; re-run it to update.
+terminal afterwards; re-run it to update. On the rig, add `--rig` (`… | bash -s -- --rig`) to
+also set up its [record button and display](#-record-button--display).
 
 Publishing to an online library of your own needs accounts: see
 [Your own online library](#-your-own-online-library).
@@ -49,7 +50,7 @@ Publishing to an online library of your own needs accounts: see
 | [Lens cover](https://www.aliexpress.com/item/1005013069593717.html)                                                  |         £20 |
 | [D-tap cable](https://www.aliexpress.com/item/1005006029506887.html)                                                 |         £20 |
 | [Waterproof buttons](https://www.aliexpress.com/item/1005009644685488.html)                                          |         £10 |
-| ESP32 with mini OLED                                                                                                 |         £10 |
+| ESP32-2424S012: ESP32-C3 with a 1.28" round screen                                                                  |         £10 |
 | Cable glands                                                                                                         |          £5 |
 | Waterproof case (TBC)                                                                                                |         £30 |
 | **Total**                                                                                                            | **~£1,000** |
@@ -89,6 +90,36 @@ scripts/livox/slam.sh        # build the map live with FAST-LIO2; Ctrl-C saves <
   `/Odometry` and `/path`. For Foxglove instead of RViz, run
   `ros2 launch foxglove_bridge foxglove_bridge_launch.xml` and connect to `ws://localhost:8765`.
 - `nmcli connection down livox-mid360s` gives the port back to your normal network.
+
+## 🔘 Record button & display
+
+On the rig, a waterproof button starts and stops recording, and a round screen on an ESP32 shows
+how it's going. `install.sh --rig` (or `scripts/rig/setup.sh`) runs both as the `cave-rig`
+service, started at boot.
+
+<img src="docs/assets/display.png" alt="The display's screens: ready, starting, hold still, recording, saving, error, no signal" width="100%">
+
+- **Press** to record into `~/cave_maps/livox_<date>_<time>/`, and hold the rig still while the
+  screen counts down. **Press** again to stop, and wait for _Saving_ to end before pulling the
+  battery. Recording stops by itself before the SSD fills up.
+- Settings, such as the pins, the UART, and `RIG_MODE=slam` to build the map as it records, are
+  in `/etc/default/cave-rig`; then `sudo systemctl restart cave-rig`. `journalctl -u cave-rig -f`
+  shows what it's doing. Stop the service to use the scripts by hand.
+
+Wiring, on the NanoPi M5's 30-pin header (3.3 V logic):
+
+| Header pin                  | To                                      |
+| --------------------------- | --------------------------------------- |
+| 7 (`GPIO4_A5`) and 9 (GND)  | The button                              |
+| 4 (5 V) and 6 (GND)         | The display's 5 V and GND               |
+| 11 (UART8 TX, `/dev/ttyS8`) | The display's RX: GPIO20, UART0's RX    |
+
+Flash the display over USB with [PlatformIO](https://platformio.org), from the repo root:
+
+```bash
+pio run -t upload                                          # pins and panel: display/include/board.hpp
+scripts/rig/rig.py --button key --serial /dev/ttyACM0      # try it at a desk: Enter is the button
+```
 
 ## ✏️ Merge & refine
 
@@ -208,6 +239,8 @@ scripts/map_merge_firebase.sh test         # the security rules' tests
 scripts/map_merge_firebase.sh emulators    # Firebase on this computer, the website at http://localhost:5050
 MAP_MERGE_EMULATORS=1 scripts/map_merge.sh # the editor on the emulators
 scripts/build.sh && scripts/test.sh        # the rig's ROS packages in src/
+python3 -m unittest discover -s scripts/rig # the button and display service's tests
+pio run -e preview -t exec                 # draw every display screen to display/preview.png (needs libsdl2-dev)
 ```
 
 The emulators need Java 21 and the Firebase CLI; sign in on them by running
@@ -227,6 +260,9 @@ they make sure the system Python is used.
 | A published scan won't open (_Can't download the scan's files_) | `scripts/map_merge_firebase.sh cors`                                                                           |
 | _Sign-in isn't allowed from this address_                       | Add the domain to Firebase Auth's authorized domains; open the editor at `localhost`, not `127.0.0.1`          |
 | `vite: command not found` on Cloudflare                         | Remove `NODE_ENV=production` from the Pages variables                                                          |
+| The display says _No signal_                                    | `journalctl -u cave-rig`; check `RIG_SERIAL` exists (`ls /dev/ttyS*`) and its TX goes to the display's RX      |
+| The button does nothing                                         | `journalctl -u cave-rig` says why; `gpioinfo` lists the line names `RIG_BUTTON` takes                          |
+| The display's colours are inverted, or the picture is mirrored  | `PANEL_INVERT` or `PANEL_ROTATION` in `display/include/board.hpp`, then flash it again                         |
 
 ## License
 

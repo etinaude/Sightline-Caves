@@ -4,6 +4,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/etinaude/cave-mapping/main/install.sh | bash
 #   ./install.sh                          from a clone: installs around it, leaves git alone
+#   ... | bash -s -- --rig, ./install.sh --rig   on the rig: also the record button and display
 #
 #   CAVE_MAPPING_DIR=DIR    where to clone (default ~/cave-mapping)
 #   CAVE_MAPPING_REPO=URL   what to clone (a fork, say)
@@ -14,6 +15,7 @@
 #   - the rig's ROS packages in src/ (scripts/install_deps.sh, scripts/build.sh)
 #   - the Livox SDK, ROS driver, FAST-LIO2 and Viewer 2 under ~/livox (scripts/livox/setup.sh)
 #   - the editor's Python env (~/livox/venv) and interface (scripts/map_merge.sh --setup)
+#   - with --rig, the cave-rig service: the record button and status display (scripts/rig/setup.sh)
 set -euo pipefail
 
 REPO=${CAVE_MAPPING_REPO:-https://github.com/etinaude/cave-mapping.git}
@@ -25,6 +27,13 @@ die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 
 # Everything runs from here, so a piped bash has read the whole script before it starts.
 main() {
+  local rig=false arg
+  for arg in "$@"; do
+    case $arg in
+      --rig) rig=true ;;
+      *) die "unknown option $arg (--rig is the only one)" ;;
+    esac
+  done
   [ "$(id -u)" -ne 0 ] || die "run it as your normal user: it asks for sudo when it needs it"
   # shellcheck source=/dev/null
   . /etc/os-release
@@ -90,6 +99,11 @@ main() {
 
   step "The editor"
   scripts/map_merge.sh --setup
+
+  if $rig; then
+    step "The record button and status display (sudo)"
+    scripts/rig/setup.sh
+  fi
 
   step "Done"
   cat <<EOF

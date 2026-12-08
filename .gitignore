@@ -228,3 +228,7 @@ log/
 
 # Claude Code worktrees (separate checkouts of this repository)
 .claude/worktrees/
+
+# PlatformIO (the display firmware) and its screen preview
+.pio/
+display/preview.png
