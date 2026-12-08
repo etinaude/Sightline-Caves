@@ -1,13 +1,13 @@
 <script lang="ts">
-	// The avatar in the top right corner of every page. Signed out: an empty face; pressing it
-	// signs in with Google. Signed in (only the owner stays signed in): their picture, ringed, with
-	// "Editing" beside it; pressing it opens a menu with who it is and Sign out.
+	// The avatar in the top right corner of every page: it signs in, or, signed in, opens a menu to
+	// sign out. Only the owner stays signed in.
 	import { onMount } from 'svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import { configured } from '#lib/firebase.ts';
 
 	let open = $state(false);
 	let root = $state<HTMLDivElement>();
+	let avatar = $state<HTMLButtonElement>();
 
 	onMount(() => account.start());
 
@@ -17,7 +17,7 @@
 		if (open && e.key === 'Escape') {
 			e.stopPropagation();
 			open = false;
-			root?.querySelector<HTMLButtonElement>('.avatar')?.focus();
+			avatar?.focus();
 		}
 	}
 </script>
@@ -34,6 +34,7 @@
 		{#if account.user}
 			<span class="editing" title="Signed in: you can change scans">Editing</span>
 			<button
+				bind:this={avatar}
 				class="avatar on"
 				aria-haspopup="menu"
 				aria-expanded={open}
@@ -66,6 +67,7 @@
 			{/if}
 		{:else}
 			<button
+				bind:this={avatar}
 				class="avatar"
 				class:busy={account.busy || !account.ready}
 				aria-label="Sign in to edit"
@@ -90,6 +92,7 @@
 
 <style lang="scss">
 	@use 'variables' as *;
+	@use 'mixins' as *;
 
 	.account {
 		position: fixed;
@@ -136,7 +139,6 @@
 			}
 		}
 
-		// Signed in: a ring in the accent colour.
 		&.on {
 			border: 0;
 			box-shadow:
@@ -176,11 +178,7 @@
 		top: calc(100% + 10px);
 		right: 0;
 		min-width: 220px;
-		background: $panel-solid;
-		border: 1px solid $line;
-		border-radius: $radius;
-		padding: 4px;
-		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+		@include popup-menu;
 
 		.who {
 			display: grid;
@@ -198,11 +196,7 @@
 		}
 
 		button {
-			width: 100%;
-			text-align: left;
-			background: none;
-			border: 0;
-			border-radius: 5px;
+			@include menu-item;
 			padding: 7px 10px;
 
 			&:hover,

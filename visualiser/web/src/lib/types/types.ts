@@ -137,8 +137,7 @@ export type AlertT = {
 export type ColourModeT = 'height' | 'scan' | 'intensity' | 'fit';
 export type ShowT = 'points' | 'walls' | 'both';
 
-// ------------------------------------------------------------ the Scans page (library.py)
-
+// The scans on this computer, as library.py describes them.
 export type ScanKindT = 'final' | 'merge' | 'session' | 'cloud' | 'saving';
 export type BuildStateT = 'none' | 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
 
@@ -222,8 +221,6 @@ export type InfoStateT = {
 // What server.py's /info answers: the Info, and the scan's name, cave, notes and tags as it
 // now makes them.
 export type InfoAnswerT = InfoStateT & Pick<ScanT, 'name' | 'cave' | 'notes' | 'tags'>;
-
-// ------------------------------------------------------------ the online library (Firebase)
 
 // What publish.py prepare writes, as the local server describes it (manifest.json).
 export type PublishFileT = {

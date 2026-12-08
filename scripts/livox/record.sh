@@ -34,8 +34,7 @@ echo "Recording to $OUT_DIR/bag. Hold the rig still for 10 s first; Ctrl-C to st
 ) &
 heartbeat=$!
 livox_supervise ""
-pkill -INT -P "$heartbeat" 2>/dev/null || true  # its sleep (INT: TERM prints "Terminated")
-kill "$heartbeat" 2>/dev/null || true
+livox_stop_loop "$heartbeat"
 
 if [ -f "$OUT_DIR/bag/metadata.yaml" ]; then
   echo "Bag: $OUT_DIR/bag ($(du -sh "$OUT_DIR/bag" | cut -f 1))" >&2

@@ -1,6 +1,5 @@
 <script lang="ts">
-	// The drop zone and the dropped files: upload progress, errors, remove, and drag to reorder
-	// (the first file sets the merged map's frame).
+	// The files to merge: drop them, and drag to reorder (the first sets the merged map's frame).
 	import { EXTENSIONS, fmtSize } from '#lib/files.ts';
 	import { session } from '#lib/session.svelte.ts';
 

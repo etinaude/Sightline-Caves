@@ -9,7 +9,7 @@ export const newId = () =>
 	crypto.randomUUID ? crypto.randomUUID().slice(0, 13) : Math.random().toString(36).slice(2, 12);
 
 // A cloud's path file (where the scanner went): map.pcd's is map.path.csv.
-export const PATH_SUFFIX = '.path.csv';
+const PATH_SUFFIX = '.path.csv';
 const isPath = (name: string) => name.toLowerCase().endsWith(PATH_SUFFIX);
 
 export type FoundT = { file: File; label: string; inFolder?: boolean; path?: File };
@@ -17,26 +17,23 @@ export type FoundT = { file: File; label: string; inFolder?: boolean; path?: Fil
 // Files from a drop, including the contents of dropped folders (only point clouds, and for a pair
 // like merged.pcd + merged.ply in one folder, only the PCD). A cloud's path file, dropped with it
 // or in its folder, goes with it.
-export function filesFromDrop(dt: DataTransfer): Promise<FoundT[]> {
+export async function filesFromDrop(dt: DataTransfer): Promise<FoundT[]> {
 	// Entries must be taken before the first await: the drop data is gone after that.
 	const entries = [...dt.items]
 		.filter((i) => i.kind === 'file')
 		.map((i) => (i.webkitGetAsEntry ? i.webkitGetAsEntry() : null));
-	if (!entries.length || entries.some((e) => !e)) {
-		return Promise.resolve(withPaths([...dt.files].map((file) => ({ file, label: file.name }))));
-	}
-	return (async () => {
-		const found: FoundT[] = [];
-		for (const entry of entries as FileSystemEntry[]) await walk(entry, found, false);
-		const stems = new Set(
-			found.filter((f) => extOf(f.label) === '.pcd').map((f) => f.label.slice(0, -4))
-		);
-		return withPaths(
-			found.filter(
-				(f) => !(f.inFolder && extOf(f.label) === '.ply' && stems.has(f.label.slice(0, -4)))
-			)
-		);
-	})();
+	if (!entries.length || entries.some((e) => !e))
+		return withPaths([...dt.files].map((file) => ({ file, label: file.name })));
+	const found: FoundT[] = [];
+	for (const entry of entries as FileSystemEntry[]) await walk(entry, found, false);
+	const stems = new Set(
+		found.filter((f) => extOf(f.label) === '.pcd').map((f) => f.label.slice(0, -4))
+	);
+	return withPaths(
+		found.filter(
+			(f) => !(f.inFolder && extOf(f.label) === '.ply' && stems.has(f.label.slice(0, -4)))
+		)
+	);
 }
 
 // Path files given to the cloud of the same name beside them, and left out of the list. One with

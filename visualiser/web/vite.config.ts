@@ -11,7 +11,6 @@ export default defineConfig(({ mode }) => {
 	const editor = mode === 'editor' || mode === 'editor-emulators';
 	const out = editor ? 'build-editor' : 'build';
 	return {
-		// src/lib/mode.ts: which app, and whether it uses the Firebase emulators.
 		define: {
 			__EDITOR__: JSON.stringify(editor),
 			__EMULATORS__: JSON.stringify(mode.endsWith('emulators'))

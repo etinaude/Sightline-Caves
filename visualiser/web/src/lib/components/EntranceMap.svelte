@@ -1,8 +1,6 @@
 <script lang="ts">
 	// The Info tab's small map of the entrance: a pin where it is exactly, or a 1 km circle where it
-	// is roughly, on OpenStreetMap (or OpenTopoMap, with contours) tiles. Leaflet and the tiles load
-	// only once a map is shown. Editable, a click puts the pin there and dragging moves it. When the
-	// tiles can't load (offline) it says so over the map; the position still works without them.
+	// is roughly. Leaflet loads only once a map is shown.
 	import { onMount, untrack } from 'svelte';
 	import type * as Leaflet from 'leaflet';
 
@@ -21,11 +19,14 @@
 	} = $props();
 
 	const AREA_M = 1000;
+	// $accent and $accent-text (variables.scss): Leaflet draws these outside the stylesheet.
+	const ACCENT = '#3fb6a8';
+	const ACCENT_TEXT = '#06231f';
 	const OSM = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
 	const PIN =
 		'<svg viewBox="0 0 26 34" width="26" height="34" aria-hidden="true">' +
-		'<path d="M13 33s11-12.4 11-20.5a11 11 0 0 0-22 0C2 20.6 13 33 13 33z" fill="#3fb6a8" stroke="#06231f" stroke-width="1.5"/>' +
-		'<circle cx="13" cy="12.5" r="4.2" fill="#06231f"/></svg>';
+		`<path d="M13 33s11-12.4 11-20.5a11 11 0 0 0-22 0C2 20.6 13 33 13 33z" fill="${ACCENT}" stroke="${ACCENT_TEXT}" stroke-width="1.5"/>` +
+		`<circle cx="13" cy="12.5" r="4.2" fill="${ACCENT_TEXT}"/></svg>`;
 
 	let box: HTMLDivElement;
 	let status = $state<'loading' | 'ready' | 'failed'>('loading');
@@ -153,7 +154,7 @@
 			if (circle) circle.setLatLng(at).setStyle(style);
 			else
 				circle = l
-					.circle(at, { radius: AREA_M, color: '#3fb6a8', weight: 2, interactive: false, ...style })
+					.circle(at, { radius: AREA_M, color: ACCENT, weight: 2, interactive: false, ...style })
 					.addTo(map);
 		} else {
 			circle?.remove();

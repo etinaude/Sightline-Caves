@@ -1,8 +1,5 @@
 <script lang="ts">
-	// A marker's photos, large, over everything (tools.showing): one at a time, with the marker's
-	// name and note. ← → step through them and Esc closes (Viewport's keys), as does a click beside
-	// the photo; Go there flies to the marker. Where the markers can be changed, a photo can be
-	// taken off here too.
+	// A marker's photos, large, over everything (tools.showing). Its keys are Viewport's.
 	import { tools } from '#lib/tools.svelte.ts';
 	import { view } from '#lib/view.svelte.ts';
 

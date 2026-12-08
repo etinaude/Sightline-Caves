@@ -35,18 +35,19 @@ passage: 9.8 MB at 5 cm, 25 MB at 3 cm).
 """
 
 import argparse
+import contextlib
 import gzip
 import json
 import math
 import os
 import re
 import shutil
-import signal
 import sys
 
 import numpy as np
 
 import cloudio
+import progress
 import track
 import viewdata
 
@@ -69,10 +70,6 @@ class PublishError(Exception):
     """Something that stops the copies being made, explained for the user."""
 
 
-def _quiet(msg, progress=None):
-    pass
-
-
 def parse_spacing(value):
     """A point spacing in centimetres, from the page (a number) or the command line (text): 0.5
     to 100, to the millimetre. A whole number comes back as an int (5, not 5.0), so it names the
@@ -90,7 +87,7 @@ def parse_spacing(value):
     return mm // 10 if mm % 10 == 0 else mm / 10
 
 
-def small_copy(xyz, spacing, log=_quiet):
+def small_copy(xyz, spacing, log=progress.quiet):
     """The small copy, thinned as the merge thins: (spacing used in cm, indices kept, options).
     One real point (the first) is kept per cube of side `spacing` cm, so it's the same for the
     same points every time. If that keeps more than SMALL_MAX points, the next coarser of
@@ -120,7 +117,7 @@ def small_copy(xyz, spacing, log=_quiet):
 
 
 def write_laz(path, xyz, intensity, source, name, labels, scale=SCALE, exact_intensity=True,
-              log=_quiet):
+              log=progress.quiet):
     """The points as LAZ (LAS 1.4, point format 6) in steps of `scale` metres, written a chunk at
     a time so a big map needs little more memory. The intensity is rounded into the standard
     field, and with exact_intensity also kept as float32 in the extra-bytes field intensity_f;
@@ -170,10 +167,8 @@ def reuse(src, dest):
             shutil.copyfile(src, dest)
         return True
     except OSError:
-        try:
+        with contextlib.suppress(OSError):
             os.remove(dest)
-        except OSError:
-            pass
         return False
 
 
@@ -182,11 +177,9 @@ def write_gz(path, data):
         f.write(gzip.compress(data, compresslevel=6, mtime=0))
 
 
-def walls_mesh(path, log=_quiet):
+def walls_mesh(path, log=progress.quiet):
     """The walls' vertices and triangles, decimated to MESH_MAX triangles if there are more."""
-    import finish  # it imports viewdata; only needed for walls
-    o3d = finish._o3d()
-    mesh = o3d.io.read_triangle_mesh(path)
+    mesh = cloudio.o3d().io.read_triangle_mesh(path)
     if len(mesh.triangles) > MESH_MAX:
         log(f'Simplifying the walls: {len(mesh.triangles):,} triangles to {MESH_MAX:,}')
         mesh = mesh.simplify_quadric_decimation(MESH_MAX)
@@ -203,9 +196,7 @@ def run_prepare(args, log):
     n = len(xyz)
     log(f'Read {n:,} points', 0.2)
     route = track.read(args.cloud, log) if times is not None else None
-    labels = list(args.label or []) or [os.path.basename(args.cloud)]
-    if source is not None and len(source) and int(source.max()) >= len(labels):
-        labels += [f'scan {i + 1}' for i in range(len(labels), int(source.max()) + 1)]
+    labels = viewdata.scan_labels(args.cloud, args.label, source)
     name = args.name or os.path.splitext(os.path.basename(args.cloud))[0]
     os.makedirs(out, exist_ok=True)
 
@@ -239,7 +230,7 @@ def run_prepare(args, log):
         log('Reading the walls', 0.85)
         vertices, triangles = walls_mesh(args.walls, lambda m, p=None: log(m, 0.87))
         if len(triangles):
-            import finish
+            import finish  # it imports viewdata; only needed for walls
             # The vertices take their colours from the small copy, so they match the points.
             finish.mesh_view(out, vertices, triangles, s_xyz, s_inten, s_source, view['centre'])
             bin_path = os.path.join(out, 'mesh.bin')
@@ -281,35 +272,15 @@ def main(argv=None):
     p = argparse.ArgumentParser(prog='publish.py', description=__doc__.split('\n\n')[0])
     sub = p.add_subparsers(dest='step', required=True)
     b = sub.add_parser('prepare', help="make a saved scan's copies for the online library")
-    b.add_argument('cloud')
-    b.add_argument('out')
-    b.add_argument('--walls', help='its walls mesh (PLY)')
-    b.add_argument('--label', action='append', help='source scan names, in order')
+    viewdata.scan_arguments(b)
     b.add_argument('--spacing', type=spacing_cm, default=SPACING, metavar='CM',
                    help=f"the small copy's point spacing, cm 0.5-100 to the mm (default {SPACING})")
     b.add_argument('--raw-from', metavar='RAW.laz',
                    help='raw.laz made for another spacing of the same cloud, to reuse')
     b.add_argument('--name', help="the scan's name, kept in raw.laz and small.laz")
     b.add_argument('--json', action='store_true', help='progress as JSON lines')
-    args = p.parse_args(argv)
-
-    def log(msg, progress=None):
-        if not args.json:
-            print(msg, flush=True)
-            return
-        event = {'log': msg}
-        if progress is not None:
-            event['progress'] = round(progress, 3)
-        print(json.dumps(event), flush=True)
-    signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(143))
-    try:
-        done = run_prepare(args, log)
-    except (cloudio.CloudError, OSError, PublishError) as e:
-        print(json.dumps({'error': str(e)}) if args.json else f'Error: {e}', flush=True)
-        return 1
-    if args.json:
-        print(json.dumps({'done': done}), flush=True)
-    return 0
+    return progress.run(run_prepare, p.parse_args(argv),
+                        (cloudio.CloudError, OSError, PublishError))
 
 
 if __name__ == '__main__':

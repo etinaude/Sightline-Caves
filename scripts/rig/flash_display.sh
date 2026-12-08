@@ -20,9 +20,8 @@ esac
 
 if [ -z "$port" ]; then
   # What ESP32 boards show up as: the C3/S3's own USB, or a CH34x, CP210x or FTDI chip.
-  mapfile -t boards < <(ls /dev/serial/by-id/ 2>/dev/null |
-    grep -iE 'espressif|usb_jtag|1a86|ch34|ch910|cp210|silicon_labs|ftdi' |
-    sed 's|^|/dev/serial/by-id/|')
+  mapfile -t boards < <(printf '%s\n' /dev/serial/by-id/* |
+    grep -iE 'espressif|usb_jtag|1a86|ch34|ch910|cp210|silicon_labs|ftdi')
   if [ ${#boards[@]} -eq 1 ]; then
     port=${boards[0]}
   elif [ ${#boards[@]} -gt 1 ]; then

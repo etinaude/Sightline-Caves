@@ -1,9 +1,9 @@
 <script lang="ts">
-	// Every page: the global styles, and the avatar in the top right corner (sign in to edit).
 	import './app.scss';
+	import type { Snippet } from 'svelte';
 	import Account from '#lib/components/Account.svelte';
 
-	let { children } = $props();
+	let { children }: { children: Snippet } = $props();
 </script>
 
 {@render children()}

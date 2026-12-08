@@ -5,19 +5,15 @@ Run: scripts/test_map_merge.sh -k info"""
 import json
 import os
 import stat
-import sys
-import urllib.error
-import urllib.request
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.dirname(HERE), HERE]
-import numpy as np  # noqa: E402
+import numpy as np
 
-import info as scaninfo  # noqa: E402
-import library  # noqa: E402
-from synthetic import write_pcd  # noqa: E402
-from test_edit import finished, prepared, root, site  # noqa: E402,F401  (fixtures)
-from test_library import snapshot  # noqa: E402
+import info as scaninfo
+import library
+from serving import api, request
+from synthetic import write_pcd
+from test_edit import finished, prepared, root, site  # noqa: F401 (fixtures)
+from test_library import snapshot
 
 WEBP = b'RIFF\x24\x00\x00\x00WEBPVP8 ' + bytes(28)
 JPEG = b'\xff\xd8\xff\xe0' + bytes(60)
@@ -27,22 +23,13 @@ INFO = {'description': ' Shakehole by the wall, then a crawl. ', 'tags': ['wet',
 
 
 def send(app, path, method='GET', body=None, raw=None, ctype=None):
-    data = json.dumps(body).encode() if body is not None else raw
-    req = urllib.request.Request(f'http://127.0.0.1:{app.port}/api/{path}', method=method,
-                                 data=data, headers={'X-Token': app.token})
-    if ctype:
-        req.add_header('Content-Type', ctype)
-    try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            out = r.read()
-            return r.status, (json.loads(out) if r.headers['Content-Type'] == 'application/json'
-                              else (r.headers['Content-Type'], out))
-    except urllib.error.HTTPError as e:
-        return e.code, json.loads(e.read())
+    """(status, the answer's JSON, or (its content type, its body) if it isn't JSON)."""
+    status, headers, out = api(app, path, method, body, raw=raw, ctype=ctype)
+    kind = headers['Content-Type']
+    return status, json.loads(out) if kind == 'application/json' else (kind, out)
 
 
-def sid(rel):
-    return library.make_id(rel)
+sid = library.make_id
 
 
 def test_info_round_trip(site, root):
@@ -281,14 +268,12 @@ def test_files_added_to_the_info(site, root):
     (folder / 'attachments' / 'sub').rmdir()
     (folder / 'attachments' / '.hidden').unlink()
 
-    req = urllib.request.Request(
-        f'http://127.0.0.1:{site.port}/api/{url}/Survey%20%C3%A9t%C3%A9.pdf',
-        headers={'X-Token': site.token})
-    with urllib.request.urlopen(req) as r:
-        assert r.read() == survey
-        assert r.headers['Content-Disposition'] == (
-            "attachment; filename=\"Survey _t_.pdf\"; "
-            "filename*=UTF-8''Survey%20%C3%A9t%C3%A9.pdf")
+    status, headers, body = request(site, f'/api/{url}/Survey%20%C3%A9t%C3%A9.pdf',
+                                    headers={'X-Token': site.token})
+    assert status == 200 and body == survey
+    assert headers['Content-Disposition'] == (
+        "attachment; filename=\"Survey _t_.pdf\"; "
+        "filename*=UTF-8''Survey%20%C3%A9t%C3%A9.pdf")
     # The same name again replaces it.
     send(site, f'{url}/notes.txt', 'PUT', raw=b'hello again')
     assert send(site, f'{url}/notes.txt')[1][1] == b'hello again'

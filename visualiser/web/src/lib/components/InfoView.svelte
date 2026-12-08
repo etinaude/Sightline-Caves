@@ -1,7 +1,5 @@
 <script lang="ts">
-	// A scan's Info as everyone sees it (the website, and the editor signed out): the notes, the
-	// entrance photo, the tags, the description, the entrance on a small map with its coordinates,
-	// and the files added, to download. (Its name and cave are the panel's title.)
+	// A scan's Info, read-only. Its name and cave are the panel's title, so aren't repeated here.
 	import EntranceMap from '#lib/components/EntranceMap.svelte';
 	import Tag from '#lib/components/Tag.svelte';
 	import { fmtSize } from '#lib/files.ts';
@@ -108,31 +106,10 @@
 
 <style lang="scss">
 	@use 'variables' as *;
+	@use 'mixins' as *;
 
 	ul.files {
-		list-style: none;
-		padding: 0;
-		margin: 0;
-
-		li {
-			display: flex;
-			justify-content: space-between;
-			gap: 8px;
-			padding: 2px 0;
-			font-size: 13px;
-		}
-
-		a {
-			color: $accent;
-			overflow: hidden;
-			text-overflow: ellipsis;
-			white-space: nowrap;
-		}
-
-		span {
-			color: $muted;
-			flex: none;
-		}
+		@include file-list(0);
 	}
 
 	.photo {

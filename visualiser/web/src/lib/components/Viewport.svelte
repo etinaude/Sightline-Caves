@@ -1,7 +1,5 @@
 <script lang="ts">
-	// The 3D view and everything over it: measurements and markers (and their photos, opened
-	// large), the height bar, a chip for the cross-section, the point readout, the scale bar, tool
-	// hints, and the list of keys. Its keys work on every page with a map.
+	// The 3D view and everything drawn over it. Its keys work on every page with a map.
 	import { onMount, type Snippet } from 'svelte';
 	import HeightBar from '#lib/components/HeightBar.svelte';
 	import Overlay from '#lib/components/Overlay.svelte';
@@ -85,7 +83,7 @@
 		return tools.tool === 'level' ? `${tools.levelPoints.length} of 3 · ${text}` : text;
 	});
 
-	// One handler for the keys of KEYS (keys.ts). A marker's photos, open, take only ← → and Esc.
+	// A marker's photos, while open, take only ← → and Esc.
 	function keydown(e: KeyboardEvent) {
 		if (tools.showing) {
 			if (e.key === 'Escape') tools.escape();

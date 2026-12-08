@@ -1,6 +1,5 @@
 <script lang="ts">
-	// A page that isn't there (an old link, a mistyped address), or one the editor has and the
-	// website doesn't: say so, and the way back.
+	// Also what the website shows for the editor's pages, which it doesn't have.
 	import { page } from '$app/state';
 </script>
 

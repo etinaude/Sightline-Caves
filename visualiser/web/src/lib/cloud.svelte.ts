@@ -4,18 +4,17 @@
 import { account } from '#lib/account.svelte.ts';
 import { fbMessage, fileStore, firebase } from '#lib/firebase.ts';
 import { tagWords } from '#lib/info.ts';
-import type { SortT } from '#lib/library.svelte.ts';
+import { NO_CAVE, grouped, searcher, sorter, type SortT } from '#lib/scanlist.ts';
+import { counted, gunzip } from '#lib/streams.ts';
 import type { CloudScanT } from '#lib/types/types.ts';
 
 // The fields the owner edits on a published scan.
 export type EditT = Partial<Pick<CloudScanT, 'name' | 'cave' | 'notes' | 'labels' | 'public'>>;
 
-const NO_CAVE = 'No cave set';
-
 type TimestampLikeT = { toDate(): Date } | null | undefined;
 
 // A document as the page uses it: its id, and timestamps as Dates.
-export function fromDoc(id: string, data: Record<string, unknown>): CloudScanT {
+function fromDoc(id: string, data: Record<string, unknown>): CloudScanT {
 	const date = (t: unknown) => (t as TimestampLikeT)?.toDate?.() ?? null;
 	return {
 		...(data as Omit<CloudScanT, 'id' | 'createdAt' | 'updatedAt'>),
@@ -57,33 +56,21 @@ class Cloud {
 
 	// Searched and sorted as the Scans page asks, grouped by cave.
 	groups(search: string, sort: SortT): { title: string; scans: CloudScanT[] }[] {
-		const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-		const time = (s: CloudScanT) =>
-			(s.savedAt ? Date.parse(s.savedAt) : s.createdAt?.getTime()) || 0;
-		const by: Record<SortT, (a: CloudScanT, b: CloudScanT) => number> = {
-			newest: (a, b) => time(b) - time(a),
-			oldest: (a, b) => time(a) - time(b),
-			name: (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }),
-			size: (a, b) => (b.files.raw?.size ?? 0) - (a.files.raw?.size ?? 0),
-			points: (a, b) => b.points - a.points
-		};
-		const groups = new Map<string, CloudScanT[]>();
-		for (const s of this.scans
-			.filter((s) => {
-				const text = [s.name, s.cave, s.notes, ...s.labels, ...tagWords(s.info?.tags)]
-					.join(' ')
-					.toLowerCase();
-				return words.every((w) => text.includes(w));
-			})
-			.sort(by[sort])) {
-			const title = s.cave || NO_CAVE;
-			groups.set(title, [...(groups.get(title) ?? []), s]);
-		}
-		return [...groups]
-			.map(([title, scans]) => ({ title, scans }))
+		const matches = searcher(search);
+		const shown = this.scans
+			.filter((s) => matches([s.name, s.cave, s.notes, ...s.labels, ...tagWords(s.info?.tags)]))
 			.sort(
-				(a, b) => +(a.title === NO_CAVE) - +(b.title === NO_CAVE) || a.title.localeCompare(b.title)
+				sorter(sort, {
+					time: (s) => (s.savedAt ? Date.parse(s.savedAt) : s.createdAt?.getTime()) || 0,
+					size: (s) => s.files.raw?.size ?? 0,
+					points: (s) => s.points
+				})
 			);
+		return grouped(
+			shown,
+			(s) => s.cave || NO_CAVE,
+			(title) => +(title === NO_CAVE)
+		);
 	}
 
 	// The scan published from a local one (matched by its folder in the library), if any.
@@ -146,20 +133,9 @@ export async function fetchFile(
 	let body: ReadableStream<Uint8Array> = res.body;
 	if (onProgress) {
 		let bytes = 0;
-		body = body.pipeThrough(
-			new TransformStream<Uint8Array, Uint8Array>({
-				transform(chunk, out) {
-					onProgress((bytes += chunk.byteLength));
-					out.enqueue(chunk);
-				}
-			})
-		);
+		body = counted(body, (n) => onProgress((bytes += n)));
 	}
-	// (TypeScript's DOM types don't yet see a DecompressionStream as bytes in, bytes out.)
-	if (gzipped)
-		body = body.pipeThrough(
-			new DecompressionStream('gzip') as unknown as TransformStream<Uint8Array, Uint8Array>
-		);
+	if (gzipped) body = gunzip(body);
 	return new Response(body).arrayBuffer();
 }
 

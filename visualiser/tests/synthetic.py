@@ -120,6 +120,19 @@ def pose_error(T_est, T_true):
     return angle, float(np.linalg.norm(D[:3, 3]))
 
 
+def _write_float_pcd(path, rec):
+    """A binary PCD of rec, whose fields are all float32."""
+    n, fields = len(rec), rec.dtype.names
+    each = len(fields)
+    with open(path, 'wb') as f:
+        f.write((f'# .PCD v0.7 - Point Cloud Data file format\nVERSION 0.7\n'
+                 f'FIELDS {" ".join(fields)}\nSIZE {" ".join("4" * each)}\n'
+                 f'TYPE {" ".join("F" * each)}\nCOUNT {" ".join("1" * each)}\n'
+                 f'WIDTH {n}\nHEIGHT 1\nVIEWPOINT 0 0 0 1 0 0 0\nPOINTS {n}\nDATA binary\n')
+                .encode())
+        f.write(rec.tobytes())
+
+
 def write_pcd(path, p, intensity=None):
     """A minimal binary PCD, as FAST-LIO writes them (x y z intensity)."""
     if intensity is None:
@@ -127,12 +140,7 @@ def write_pcd(path, p, intensity=None):
     rec = np.empty(len(p), [('x', '<f4'), ('y', '<f4'), ('z', '<f4'), ('intensity', '<f4')])
     rec['x'], rec['y'], rec['z'] = p[:, 0], p[:, 1], p[:, 2]
     rec['intensity'] = intensity
-    with open(path, 'wb') as f:
-        f.write((f'# .PCD v0.7 - Point Cloud Data file format\nVERSION 0.7\n'
-                 f'FIELDS x y z intensity\nSIZE 4 4 4 4\nTYPE F F F F\nCOUNT 1 1 1 1\n'
-                 f'WIDTH {len(p)}\nHEIGHT 1\nVIEWPOINT 0 0 0 1 0 0 0\nPOINTS {len(p)}\n'
-                 f'DATA binary\n').encode())
-        f.write(rec.tobytes())
+    _write_float_pcd(path, rec)
 
 
 def walk(cave, start, end, speed=0.5, ahead=6.0, behind=1.5, per_scan=1500, noise=0.01, seed=0):
@@ -166,13 +174,7 @@ def write_session(folder, points, times, path_t, path_xyz):
     rec['x'], rec['y'], rec['z'] = points[:, 0], points[:, 1], points[:, 2]
     rec['intensity'] = 50
     rec['curvature'] = times
-    with open(f'{folder}/map.pcd', 'wb') as f:
-        f.write((f'# .PCD v0.7 - Point Cloud Data file format\nVERSION 0.7\n'
-                 f'FIELDS x y z normal_x normal_y normal_z intensity curvature\n'
-                 f'SIZE 4 4 4 4 4 4 4 4\nTYPE F F F F F F F F\nCOUNT 1 1 1 1 1 1 1 1\n'
-                 f'WIDTH {n}\nHEIGHT 1\nVIEWPOINT 0 0 0 1 0 0 0\nPOINTS {n}\nDATA binary\n')
-                .encode())
-        f.write(rec.tobytes())
+    _write_float_pcd(f'{folder}/map.pcd', rec)
     with open(f'{folder}/map.path.csv', 'w') as f:
         f.write('time,x,y,z,qx,qy,qz,qw\n')
         for t, (x, y, z) in zip(path_t, path_xyz):

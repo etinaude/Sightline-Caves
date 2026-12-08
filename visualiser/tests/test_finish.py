@@ -3,21 +3,15 @@ Run: scripts/test_map_merge.sh"""
 
 import json
 import os
-import sys
-import threading
-import time
-import urllib.error
-import urllib.request
 
 import numpy as np
 import pytest
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.dirname(HERE), HERE]
-import cloudio  # noqa: E402
-import finish  # noqa: E402
-import viewdata  # noqa: E402
-from synthetic import Cave, room, strays, write_pcd  # noqa: E402
+import cloudio
+import finish
+import viewdata
+import serving
+from synthetic import Cave, room, strays, write_pcd
 
 CAVE = Cave(7, length=24)
 
@@ -32,8 +26,6 @@ def passage(length=20, per_m=12000, seed=1):
 def wall():
     return passage()
 
-
-# ---------------------------------------------------------------- pieces and trimming
 
 def test_pieces_join_touching_points_only():
     line = np.c_[np.arange(0, 50, 0.01), np.zeros(5000), np.zeros(5000)]   # 50 m, many hops
@@ -60,7 +52,7 @@ def test_trim_removes_strays_and_keeps_walls(wall, strength):
     assert np.mean(~keep[n + nd + nb:]) >= streaks_caught
     for i in range(0, nb, 300):
         blob = blobs[i:i + 300]
-        if np.sqrt(finish._knn(wall, blob, 1)[1].min()) >= clear:
+        if np.sqrt(cloudio.knn(wall, blob, 1)[1].min()) >= clear:
             assert np.mean(~keep[n + nd + i:n + nd + i + 300]) > 0.95
     assert info['kept'] == keep.sum()
     assert info['points'] - info['kept'] == (info['alone'] + info['off_surface']
@@ -94,17 +86,15 @@ def test_trim_bunched_raw_map_like_a_thinned_one(wall):
     assert np.mean(keep) > 0.999
 
 
-# ---------------------------------------------------------------- walls
-
 def _facing_and_fit(v, tri, cave, start, end, spacing):
     a, b, c = v[tri[:, 0]], v[tri[:, 1]], v[tri[:, 2]]
     centre = (a + b + c) / 3
     axis = cave.centre[::5]
-    near = finish._knn(axis, centre, 1)[0][:, 0]
+    near = cloudio.knn(axis, centre, 1)[0][:, 0]
     inward = np.mean(np.einsum('ij,ij->i', np.cross(b - a, c - a), axis[near] - centre) > 0)
     truth = cave.sample(start, end, points_per_m=40000, noise=0.0, seed=9)
-    err = np.sqrt(finish._knn(truth, v, 1)[1][:, 0])
-    covered = np.mean(np.sqrt(finish._knn(v, truth[::10], 1)[1][:, 0]) < 2 * spacing)
+    err = np.sqrt(cloudio.knn(truth, v, 1)[1][:, 0])
+    covered = np.mean(np.sqrt(cloudio.knn(v, truth[::10], 1)[1][:, 0]) < 2 * spacing)
     return inward, float(np.median(err)), covered
 
 
@@ -136,12 +126,10 @@ def test_walls_leave_unscanned_gaps_open():
                    CAVE.sample(11, 18, points_per_m=8000, seed=2)])
     v, _, _ = finish.walls(p[cloudio.thin(p, 0.02)], 'coarse')
     # Where along the passage each vertex is: none in the middle of the gap.
-    along = finish._knn(CAVE.centre, v, 1)[0][:, 0] * CAVE.ds
+    along = cloudio.knn(CAVE.centre, v, 1)[0][:, 0] * CAVE.ds
     assert np.any(along < 8) and np.any(along > 11)
     assert not np.any((along > 8.6) & (along < 10.4))
 
-
-# ---------------------------------------------------------------- the finish.py steps
 
 @pytest.fixture(scope='module')
 def mapdir(tmp_path_factory, wall):
@@ -191,7 +179,7 @@ def test_steps_trim_walls_save(mapdir, capsys):
     assert files == ['cave.pcd', 'cave.ply', 'cave_walls.ply', 'cave_walls.obj', 'report.json']
     saved, _, src = cloudio.read_cloud(f'{d}/final/cave.pcd', with_source=True)
     assert len(saved) == info['kept'] and set(src.tolist()) == {0, 1}
-    m = finish._o3d().io.read_triangle_mesh(f'{d}/final/cave_walls.ply')
+    m = cloudio.o3d().io.read_triangle_mesh(f'{d}/final/cave_walls.ply')
     assert len(m.triangles) == w['triangles'] and m.has_vertex_colors()
     obj = open(f'{d}/final/cave_walls.obj').read().splitlines()
     assert sum(line.startswith('f ') for line in obj) == w['triangles']
@@ -234,7 +222,8 @@ def test_save_levelled_with_markers(mapdir, capsys):
     rot = finish.level_rotation(up)
     assert np.allclose(after, before @ rot.T, atol=1e-3)
     report = json.load(open(f'{d}/lev/report.json'))
-    assert np.allclose(report['levelled']['rotation'], rot) and report['levelled']['from'] == 'points'
+    assert np.allclose(report['levelled']['rotation'], rot)
+    assert report['levelled']['from'] == 'points'
     marker = json.load(open(f'{d}/lev/markers.json'))['markers'][0]
     assert marker['name'] == 'Sump' and np.allclose(marker['p'], [0, 0, 1], atol=1e-4)
     assert open(f'{d}/lev/markers.csv').read().splitlines()[1].startswith('Sump,')
@@ -272,46 +261,24 @@ def test_save_copies_the_markers_photos(mapdir, capsys):
     assert code == 1 and 'gone.webp' in ev[-1]['error'] and not os.path.exists(f'{d}/pic2')
 
 
-# ---------------------------------------------------------------- the web interface
-
 class Client:
-    def __init__(self, port, token):
-        self.base = f'http://127.0.0.1:{port}/api/'
-        self.token = token
+    def __init__(self, app):
+        self.app = app
 
-    def call(self, path, method='GET', json_body=None, data=None):
-        headers = {'X-Token': self.token}
-        if json_body is not None:
-            data = json.dumps(json_body).encode()
-            headers['Content-Type'] = 'application/json'
-        req = urllib.request.Request(self.base + path, data=data, method=method, headers=headers)
-        try:
-            with urllib.request.urlopen(req, timeout=60) as r:
-                body = r.read()
-                return r.status, (json.loads(body) if r.headers['Content-Type'] ==
-                                  'application/json' else body)
-        except urllib.error.HTTPError as e:
-            return e.code, json.loads(e.read())
+    def call(self, path, method='GET', json_body=None):
+        return serving.decoded(*serving.api(
+            self.app, path, method, json_body,
+            ctype='application/json' if json_body is not None else None))
 
     def wait(self, job, timeout=240):
-        end = time.time() + timeout
-        while time.time() < end:
-            _, s = self.call(f'jobs/{job}')
-            if s['state'] != 'running':
-                return s
-            time.sleep(0.3)
-        raise TimeoutError
+        return serving.wait(lambda: self.call(f'jobs/{job}')[1], ('running',), timeout, 0.3,
+                            f'job {job}')
 
 
 @pytest.fixture
 def server(tmp_path):
-    import server as srv
-    httpd, app = srv.make_server(str(tmp_path / 'out'), 0)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    yield Client(app.port, app.token), tmp_path / 'out'
-    httpd.shutdown()
-    httpd.server_close()
-    app.close()
+    with serving.running(tmp_path / 'out') as app:
+        yield Client(app), tmp_path / 'out'
 
 
 def test_interface_finish_flow(server, tmp_path):
@@ -323,10 +290,8 @@ def test_interface_finish_flow(server, tmp_path):
     status, _ = api.call(f'jobs/{job}/trim', 'POST', {'strength': 'normal'})
     assert status == 409                                      # nothing merged yet
     with open(tmp_path / 'one.pcd', 'rb') as f:
-        req = urllib.request.Request(api.base + f'jobs/{job}/files/f1', data=f.read(),
-                                     method='PUT', headers={'X-Token': api.token,
-                                                            'X-Label': 'one.pcd'})
-    urllib.request.urlopen(req).read()
+        assert serving.request(api.app, f'/api/jobs/{job}/files/f1', 'PUT', f.read(),
+                               {'X-Token': api.app.token, 'X-Label': 'one.pcd'})[0] == 200
     assert api.call(f'jobs/{job}/run', 'POST', {'order': ['f1']})[0] == 200
     s = api.wait(job)
     assert s['state'] == 'done' and len(s['stages']) == 1
@@ -346,7 +311,8 @@ def test_interface_finish_flow(server, tmp_path):
     s = api.wait(job)
     assert s['state'] == 'done' and s['stages'][1]['walls']
     mesh = api.call(f'jobs/{job}/mesh.json')[1]
-    assert len(api.call(f'jobs/{job}/mesh.bin')[1]) == 14 * mesh['vertices'] + 12 * mesh['triangles']
+    mesh_bin = api.call(f'jobs/{job}/mesh.bin')[1]
+    assert len(mesh_bin) == 14 * mesh['vertices'] + 12 * mesh['triangles']
 
     assert api.call(f'jobs/{job}/undo', 'POST')[0] == 200     # the walls
     _, s = api.call(f'jobs/{job}')

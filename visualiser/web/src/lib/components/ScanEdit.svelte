@@ -1,11 +1,6 @@
 <script lang="ts">
-	// The owner's changes to a published scan, on the website or in the editor. Its Edit tab
-	// (part 'edit'): the names of the scans it was merged from, its files (replace the full copy,
-	// delete the ones it can do without) and its picture. (Its name, cave and notes are its Info,
-	// changed in the editor where it came from.) Its Publish tab ('publish'):
-	// who sees it, where it came from, and deleting it. Each change is saved to the
-	// online library at once (the security rules let only the owner). Pictures are stored as WebP,
-	// which is several times smaller than PNG, so a long list of scans loads quickly.
+	// The owner's changes to a published scan, in its Edit tab (part 'edit') or its Publish tab
+	// ('publish'). Each change is saved to the online library at once.
 	import { goto } from '$app/navigation';
 	import { cloud } from '#lib/cloud.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
@@ -14,8 +9,9 @@
 	import { disposition, extOf, fmtSize, toThumb } from '#lib/files.ts';
 	import { fbMessage, fileStore, firebase } from '#lib/firebase.ts';
 	import { library } from '#lib/library.svelte.ts';
-	import { EDITOR } from '#lib/mode.ts';
+	import { EDITOR, SITE } from '#lib/mode.ts';
 	import type { CloudFileT, CloudScanT } from '#lib/types/types.ts';
+	import { IMMUTABLE, uploaded, uploadFolder } from '#lib/upload.ts';
 	import { view } from '#lib/view.svelte.ts';
 
 	let {
@@ -54,7 +50,6 @@
 		}
 	];
 	const THUMB = { width: 640, height: 400 }; // the largest picture kept (the cards are 16:10)
-	const SITE = (import.meta.env.VITE_SITE_URL ?? '').replace(/\/+$/, '');
 
 	let form = $state({ labels: [] as string[] });
 	let formFor = ''; // the scan the form was filled from
@@ -84,9 +79,7 @@
 	let edits = $derived({ labels: form.labels.map((l, i) => l.trim() || scan.labels[i]) });
 	let dirty = $derived(edits.labels.join('\n') !== scan.labels.join('\n'));
 	// The local scan it was published from, when it's on this computer.
-	let source = $derived(
-		EDITOR && scan.source ? library.scans.find((s) => s.folder === scan.source?.folder) : undefined
-	);
+	let source = $derived(EDITOR && scan.source ? library.inFolder(scan.source.folder) : undefined);
 
 	async function run(what: string, job: () => Promise<void>) {
 		busy = what;
@@ -131,25 +124,18 @@
 	async function replace(part: 'raw' | 'thumb', blob: Blob, name: string, contentType: string) {
 		const { storage, st } = await fileStore();
 		const { db, fs } = await firebase();
-		const path = `scans/${scan.id}/${Date.now().toString(36)}/${name}`;
+		const path = `${uploadFolder(scan.id)}/${name}`;
 		const ref = st.ref(storage, path);
 		const task = st.uploadBytesResumable(ref, blob, {
 			contentType,
-			cacheControl: 'public, max-age=31536000, immutable',
+			cacheControl: IMMUTABLE,
 			// Downloads are saved under the scan's name; the picture is only ever shown.
 			contentDisposition: part === 'raw' ? disposition(scan.name, name) : undefined
 		});
 		uploadTask = task;
 		upload = { part, progress: 0 };
 		try {
-			await new Promise<void>((resolve, reject) =>
-				task.on(
-					'state_changed',
-					(s) => upload && (upload.progress = s.bytesTransferred / Math.max(1, s.totalBytes)),
-					reject,
-					resolve
-				)
-			);
+			await uploaded(task, (sent) => upload && (upload.progress = sent / Math.max(1, blob.size)));
 		} finally {
 			uploadTask = null;
 			upload = null;
@@ -183,8 +169,9 @@
 		await run('raw', () => replace('raw', file, `raw${ext}`, RAW_TYPES[ext]));
 	}
 
-	// The picture as WebP (PNG where the browser can't make WebP), at most THUMB's size; cropped to
-	// the cards' shape when `crop`.
+	// The picture at most THUMB's size, cropped to the cards' shape when `crop`. It's stored as WebP
+	// (PNG where the browser can't make WebP), several times smaller than PNG, so a long list of
+	// scans loads quickly.
 	async function picture(img: CanvasImageSource, w: number, h: number, crop: boolean) {
 		let [sx, sy, sw, sh] = [0, 0, w, h];
 		if (crop) {
@@ -209,7 +196,6 @@
 			await replace('thumb', pic.blob, pic.name, pic.blob.type);
 		});
 
-	// The picture from an image file (any the browser can show).
 	async function pictureFromFile(e: Event & { currentTarget: HTMLInputElement }) {
 		const file = e.currentTarget.files?.[0];
 		e.currentTarget.value = '';
@@ -386,19 +372,6 @@
 
 <style lang="scss">
 	@use 'variables' as *;
-	@use 'mixins' as *;
-
-	.sub {
-		margin: 12px 0 4px;
-		font-size: 13px;
-		color: $muted;
-	}
-
-	input.label {
-		display: block;
-		width: 100%;
-		margin-top: 4px;
-	}
 
 	.ok {
 		color: $ok;
@@ -432,30 +405,6 @@
 		.del {
 			padding: 2px 8px;
 			font-size: 12.5px;
-		}
-	}
-
-	// A file input that looks like the other buttons.
-	.pick {
-		@include button-look;
-		display: inline-block;
-		font-size: 14px;
-		position: relative;
-
-		&.disabled {
-			opacity: 0.45;
-			pointer-events: none;
-		}
-
-		input {
-			position: absolute;
-			width: 1px;
-			height: 1px;
-			opacity: 0;
-		}
-
-		&:focus-within {
-			@include focus-ring;
 		}
 	}
 

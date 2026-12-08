@@ -3,10 +3,11 @@
 // left (search, filters, scroll), without waiting for the server.
 import { apiJson, message } from '#lib/api.ts';
 import { tagWords } from '#lib/info.ts';
+import { NO_CAVE, grouped, searcher, sorter, type SortT } from '#lib/scanlist.ts';
 import type { ScanKindT, ScanT } from '#lib/types/types.ts';
 
-export type SortT = 'newest' | 'oldest' | 'name' | 'size' | 'points';
-export type GroupT = { title: string; scans: ScanT[] };
+export type { SortT };
+type GroupT = { title: string; scans: ScanT[] };
 
 // The kinds the filter offers; a scan still saving is shown with the final scans.
 export const KINDS: { kind: ScanKindT; label: string }[] = [
@@ -16,7 +17,6 @@ export const KINDS: { kind: ScanKindT; label: string }[] = [
 	{ kind: 'cloud', label: 'Other clouds' }
 ];
 const filterKind = (s: ScanT) => (s.kind === 'saving' ? 'final' : s.kind);
-const NO_CAVE = 'No cave set';
 
 class Library {
 	root = $state('');
@@ -36,6 +36,11 @@ class Library {
 		return this.scans.some((s) => filterKind(s) === 'final') ? ['final'] : KINDS.map((k) => k.kind);
 	}
 
+	// The scan in this folder (relative to the library's), if it's here.
+	inFolder(folder: string) {
+		return this.scans.find((s) => s.folder === folder);
+	}
+
 	count(kind: ScanKindT) {
 		return this.scans.filter((s) => filterKind(s) === kind).length;
 	}
@@ -46,39 +51,30 @@ class Library {
 	}
 
 	get shown(): ScanT[] {
-		const words = this.search.toLowerCase().split(/\s+/).filter(Boolean);
+		const matches = searcher(this.search);
 		const kinds = this.kinds;
-		const time = (s: ScanT) => s.modified ?? 0;
-		const by: Record<SortT, (a: ScanT, b: ScanT) => number> = {
-			newest: (a, b) => time(b) - time(a),
-			oldest: (a, b) => time(a) - time(b),
-			name: (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }),
-			size: (a, b) => b.size - a.size,
-			points: (a, b) => (b.points ?? 0) - (a.points ?? 0)
-		};
 		return this.scans
 			.filter((s) => kinds.includes(filterKind(s)))
-			.filter((s) => {
-				const text = [s.name, s.cave, s.notes, s.folder, ...tagWords(s.tags)]
-					.join(' ')
-					.toLowerCase();
-				return words.every((w) => text.includes(w));
-			})
-			.sort(by[this.sort]);
+			.filter((s) => matches([s.name, s.cave, s.notes, s.folder, ...tagWords(s.tags)]))
+			.sort(
+				sorter(this.sort, {
+					time: (s) => s.modified ?? 0,
+					size: (s) => s.size,
+					points: (s) => s.points ?? 0
+				})
+			);
 	}
 
 	// By cave; scans with none set, by the folder they're in when that isn't the top one.
 	get groups(): GroupT[] {
-		const groups = new Map<string, ScanT[]>();
-		for (const s of this.shown) {
-			const parent = s.folder.includes('/') ? s.folder.slice(0, s.folder.lastIndexOf('/')) : '';
-			const title = s.cave ?? (parent ? `${parent}/` : NO_CAVE);
-			groups.set(title, [...(groups.get(title) ?? []), s]);
-		}
-		const rank = (t: string) => (t === NO_CAVE ? 2 : t.endsWith('/') ? 1 : 0);
-		return [...groups]
-			.map(([title, scans]) => ({ title, scans }))
-			.sort((a, b) => rank(a.title) - rank(b.title) || a.title.localeCompare(b.title));
+		return grouped(
+			this.shown,
+			(s) => {
+				const parent = s.folder.includes('/') ? s.folder.slice(0, s.folder.lastIndexOf('/')) : '';
+				return s.cave ?? (parent ? `${parent}/` : NO_CAVE);
+			},
+			(title) => (title === NO_CAVE ? 2 : title.endsWith('/') ? 1 : 0)
+		);
 	}
 
 	async refresh() {

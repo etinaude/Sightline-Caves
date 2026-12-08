@@ -1,7 +1,5 @@
 <script lang="ts">
-	// A new scan: drop scan files, merge them on the server, finish the map and save it (the Edit
-	// tab); look it over (View); publish what was saved (Publish, the Publish page). The editor's
-	// (served by map_merge.sh), reached from the Scans page's New scan card.
+	// A new scan: drop scan files, merge them on the server, then finish the map and save it.
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import Alert from '#lib/components/Alert.svelte';
 	import FileList from '#lib/components/FileList.svelte';
@@ -243,7 +241,6 @@
 	}
 
 	section.first {
-		border-top: 0;
 		padding: 0;
 	}
 

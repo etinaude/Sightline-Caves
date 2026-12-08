@@ -62,9 +62,16 @@ def read_cloud(path, label=None, with_source=False, with_time=False):
 
 
 def o3d():
+    """Open3D, quiet but for errors. Imported only when needed: the server imports this module,
+    and Open3D takes about a second to load."""
     import open3d
     open3d.utility.set_verbosity_level(open3d.utility.VerbosityLevel.Error)
     return open3d
+
+
+def cloud(points):
+    o = o3d()
+    return o.geometry.PointCloud(o.utility.Vector3dVector(np.asarray(points, np.float64)))
 
 
 def knn(points, queries, k, chunk=500_000):
@@ -84,33 +91,50 @@ def knn(points, queries, k, chunk=500_000):
     return idx, d2
 
 
+def cells(xyz, size):
+    """Each point's cube of side `size`, as int64 (N, 3) counted from 0, and how many cubes span
+    each axis."""
+    c = np.floor(xyz / size).astype(np.int64)
+    c -= c.min(0)
+    return c, c.max(0) + 1
+
+
+def cell_keys(c, span):
+    """One int64 per cube of cells(): unique while the product of span stays below 2**63."""
+    return (c[:, 0] * span[1] + c[:, 1]) * span[2] + c[:, 2]
+
+
 def thin(xyz, resolution):
     """Indices that keep one point (the first) per cube of side `resolution`, in input order."""
     if resolution <= 0 or len(xyz) == 0:
         return np.arange(len(xyz))
-    cells = np.floor(xyz / resolution).astype(np.int64)
-    cells -= cells.min(0)
-    span = cells.max(0) + 1
+    c, span = cells(xyz, resolution)
     if np.prod(span.astype(np.float64)) < 2.0 ** 62:
-        keys = (cells[:, 0] * span[1] + cells[:, 1]) * span[2] + cells[:, 2]
-        _, first = np.unique(keys, return_index=True)
+        _, first = np.unique(cell_keys(c, span), return_index=True)
     else:
-        _, first = np.unique(cells, axis=0, return_index=True)
+        _, first = np.unique(c, axis=0, return_index=True)
     return np.sort(first)
+
+
+def _records(xyz, intensity, source, time, extra=()):
+    """The points as records of x y z intensity source, the `extra` fields (left for the caller to
+    fill), then time if given."""
+    fields = [('x', '<f4'), ('y', '<f4'), ('z', '<f4'), ('intensity', '<f4'), ('source', 'u1'),
+              *extra] + ([('time', '<f4')] if time is not None else [])
+    rec = np.empty(len(xyz), fields)
+    rec['x'], rec['y'], rec['z'] = xyz[:, 0], xyz[:, 1], xyz[:, 2]
+    rec['intensity'] = intensity
+    rec['source'] = source
+    if time is not None:
+        rec['time'] = time
+    return rec
 
 
 def write_pcd(path, xyz, intensity, source, time=None):
     """Binary PCD with fields x y z intensity source (the input file each point came from), and
     time (when it was scanned, s; track.py) if given."""
-    timed = time is not None
-    rec = np.empty(len(xyz), [('x', '<f4'), ('y', '<f4'), ('z', '<f4'), ('intensity', '<f4'),
-                              ('source', 'u1')] + ([('time', '<f4')] if timed else []))
-    rec['x'], rec['y'], rec['z'] = xyz[:, 0], xyz[:, 1], xyz[:, 2]
-    rec['intensity'] = intensity
-    rec['source'] = source
-    if timed:
-        rec['time'] = time
-    more = (' time', ' 4', ' F', ' 1') if timed else ('',) * 4
+    rec = _records(xyz, intensity, source, time)
+    more = (' time', ' 4', ' F', ' 1') if time is not None else ('',) * 4
     header = ('# .PCD v0.7 - Point Cloud Data file format\nVERSION 0.7\n'
               f'FIELDS x y z intensity source{more[0]}\nSIZE 4 4 4 4 1{more[1]}\n'
               f'TYPE F F F F U{more[2]}\nCOUNT 1 1 1 1 1{more[3]}\n'
@@ -124,22 +148,14 @@ def write_pcd(path, xyz, intensity, source, time=None):
 def write_ply(path, xyz, intensity, source, time=None):
     """Binary PLY with x y z intensity source (and time, if given), coloured by height for viewers
     that want colour."""
-    timed = time is not None
-    rec = np.empty(len(xyz), [('x', '<f4'), ('y', '<f4'), ('z', '<f4'), ('intensity', '<f4'),
-                              ('source', 'u1'), ('red', 'u1'), ('green', 'u1'), ('blue', 'u1')]
-                   + ([('time', '<f4')] if timed else []))
-    rec['x'], rec['y'], rec['z'] = xyz[:, 0], xyz[:, 1], xyz[:, 2]
-    rec['intensity'] = intensity
-    rec['source'] = source
-    if timed:
-        rec['time'] = time
+    rec = _records(xyz, intensity, source, time, [('red', 'u1'), ('green', 'u1'), ('blue', 'u1')])
     rgb = height_colours(xyz[:, 2])
     rec['red'], rec['green'], rec['blue'] = rgb[:, 0], rgb[:, 1], rgb[:, 2]
     header = ('ply\nformat binary_little_endian 1.0\ncomment merged by cave-mapping map_merge\n'
               f'element vertex {len(xyz)}\n'
               'property float x\nproperty float y\nproperty float z\nproperty float intensity\n'
               'property uchar source\nproperty uchar red\nproperty uchar green\n'
-              'property uchar blue\n' + ('property float time\n' if timed else '')
+              'property uchar blue\n' + ('property float time\n' if time is not None else '')
               + 'end_header\n')
     with open(path, 'wb') as f:
         f.write(header.encode('ascii'))

@@ -66,6 +66,10 @@ export function defaultSlider(spacing: number | undefined) {
 const PICK = 15; // device pixels around the cursor searched for a point
 const LOOK = Math.tan(Math.PI / 6); // orthographic points drawn as big as perspective ones
 const GO_NEAR = 6; // metres from a marker or spot the camera comes to
+const GO_SECONDS = 0.35; // going there
+// A press that moves further (CSS px) or lasts longer (ms) than these is a drag, not a click.
+const CLICK_PX = 4;
+const CLICK_MS = 400;
 const START = new THREE.Vector3(0.55, 0.6, 0.6).normalize(); // the reset view's direction
 const FRESH = 0.03; // playing the scan: the share of its points shown brighter, as just recorded
 const TRAIL = 0xb8fff2; // the scanner's path: a light accent (the README animation's)
@@ -305,8 +309,6 @@ export class Viewer {
 		this.renderer.dispose();
 	}
 
-	// ------------------------------------------------------------ the view's size
-
 	// Pixels on the left covered by the panel: the picture is centred in the rest.
 	setLeftInset(px: number) {
 		this.leftInset = px;
@@ -351,8 +353,6 @@ export class Viewer {
 		else camera.clearViewOffset();
 		camera.updateProjectionMatrix();
 	}
-
-	// ------------------------------------------------------------ what's shown
 
 	show(header: ViewHeaderT, buf: ArrayBuffer, options: ShowOptionsT) {
 		const n = header.shown;
@@ -596,7 +596,7 @@ export class Viewer {
 		this.dirty = true;
 	}
 
-	// Fit colours: centimetres at the top of the ramp.
+	// Fit colours: metres at the top of the ramp.
 	setFitMax(metres: number) {
 		this.u.uFitMax.value = metres;
 		this.dirty = true;
@@ -613,8 +613,6 @@ export class Viewer {
 			fit: fit ? (fit.array as Uint8Array)[i] : null
 		};
 	}
-
-	// ------------------------------------------------------------ cuts
 
 	setCuts(cuts: CutsT) {
 		this.cuts = cuts;
@@ -668,8 +666,6 @@ export class Viewer {
 		this.place('elevation', this.frame.toWorld(s.centre), n.negate(), height);
 	}
 
-	// ------------------------------------------------------------ the camera
-
 	setProjection(projection: ProjectionT) {
 		const target = this.orbit.target.clone();
 		const dir = this.camera.position.clone().sub(target).normalize();
@@ -683,7 +679,7 @@ export class Viewer {
 
 	resetView() {
 		const d = (this.radius / Math.sin(THREE.MathUtils.degToRad(this.persp.fov / 2))) * 0.85;
-		const height = 2 * d * Math.tan(THREE.MathUtils.degToRad(this.persp.fov / 2));
+		const height = 2 * d * this.tanHalfFov();
 		this.place('3d', new THREE.Vector3(), START, height);
 	}
 
@@ -718,7 +714,7 @@ export class Viewer {
 		height = Math.max(0.2, height);
 		const d = dir.clone().normalize();
 		if (projection === '3d') {
-			const dist = height / 2 / Math.tan(THREE.MathUtils.degToRad(this.persp.fov / 2));
+			const dist = height / 2 / this.tanHalfFov();
 			this.persp.position.copy(target).addScaledVector(d, dist);
 			this.persp.up.set(0, 1, 0);
 			this.use(this.persp, 0, Math.PI);
@@ -764,7 +760,11 @@ export class Viewer {
 	private visibleHeight() {
 		if (this.camera === this.ortho) return (this.ortho.top - this.ortho.bottom) / this.ortho.zoom;
 		const d = this.persp.position.distanceTo(this.orbit.target);
-		return 2 * d * Math.tan(THREE.MathUtils.degToRad(this.persp.fov / 2));
+		return 2 * d * this.tanHalfFov();
+	}
+
+	private tanHalfFov() {
+		return Math.tan(THREE.MathUtils.degToRad(this.persp.fov / 2));
 	}
 
 	// Metres per CSS pixel: exact in plan and elevation, none in perspective (no single scale).
@@ -780,7 +780,6 @@ export class Viewer {
 		return { x: ((v.x + 1) / 2) * window.innerWidth, y: ((1 - v.y) / 2) * window.innerHeight };
 	}
 
-	// Orbit around map point p (fly to it).
 	// Go to map point p: look at it, and in 3D come within GO_NEAR of it.
 	lookAt(p: Vec3T) {
 		if (!this.frame || this.flying) return;
@@ -801,8 +800,6 @@ export class Viewer {
 		if (Math.abs(dir.y) > 0.9) this.place('plan', this.orbit.target.clone(), dir, height);
 		else this.place('elevation', this.orbit.target.clone(), dir, height);
 	}
-
-	// ------------------------------------------------------------ picking
 
 	setHover(on: boolean) {
 		this.hoverWanted = on;
@@ -899,7 +896,8 @@ export class Viewer {
 		const d = this.down;
 		this.down = null;
 		if (!d || e.button !== 0 || this.flying) return;
-		if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4 || e.timeStamp - d.t > 400) return; // a drag
+		if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > CLICK_PX || e.timeStamp - d.t > CLICK_MS)
+			return;
 		const r = this.canvas.getBoundingClientRect();
 		const x = e.clientX - r.left;
 		const y = e.clientY - r.top;
@@ -917,8 +915,6 @@ export class Viewer {
 		const hit = this.pick(e.clientX, e.clientY);
 		if (hit) this.lookAt(hit.map);
 	}
-
-	// ------------------------------------------------------------ flying
 
 	startFlying() {
 		if (!this.points) return;
@@ -965,8 +961,6 @@ export class Viewer {
 		return true;
 	}
 
-	// ------------------------------------------------------------ drawing
-
 	// The view as an image, `scale` times the screen's resolution, without the part under the
 	// panel.
 	capture(scale = 1) {
@@ -1003,7 +997,7 @@ export class Viewer {
 		} else {
 			if (this.targetAnim) {
 				const a = this.targetAnim;
-				a.t = Math.min(1, a.t + dt / 0.35);
+				a.t = Math.min(1, a.t + dt / GO_SECONDS);
 				const e = 1 - Math.pow(1 - a.t, 3);
 				this.orbit.target.lerpVectors(a.from, a.to, e);
 				this.orbit.object.position

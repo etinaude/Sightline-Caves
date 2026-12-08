@@ -1,6 +1,5 @@
 <script lang="ts">
-	// What's known about a saved scan, online or on this computer: how well its merge fitted, its
-	// points, trims, walls and whether it was levelled.
+	// What's known about a saved scan, online or on this computer.
 	import FitTable from '#lib/components/FitTable.svelte';
 	import type { ReportT, WallsInfoT } from '#lib/types/types.ts';
 

@@ -16,6 +16,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 user=$(id -un)
 unit=/etc/systemd/system/cave-rig.service
 rules=/etc/udev/rules.d/60-cave-rig-gpio.rules
+boot_config=/boot/firmware/config.txt
+uart_mark='# cave-mapping: the display'  # starts the lines this adds to $boot_config
 con=${LIVOX_NM_CON:-livox-mid360s}
 # shellcheck source=../machine.sh
 source "$here/../machine.sh"
@@ -26,7 +28,7 @@ check() {
   if [ "$RIG_BUTTON" = none ] || [ "$RIG_SERIAL" = none ]; then
     todo+=("This board's pins aren't known: set RIG_BUTTON and RIG_SERIAL in $CAVE_CONFIG.")
   elif [ ! -e "$RIG_SERIAL" ]; then
-    if grep -qs '^# cave-mapping: the display' /boot/firmware/config.txt; then
+    if grep -qs "^$uart_mark" "$boot_config"; then
       todo+=("Reboot to turn the display's UART on: sudo reboot")
     else
       todo+=("$RIG_SERIAL doesn't exist: turn that UART on, or set RIG_SERIAL in $CAVE_CONFIG.")
@@ -74,13 +76,12 @@ sudo udevadm control --reload-rules
 sudo udevadm trigger --subsystem-match=gpio
 sudo usermod -aG gpio,dialout "$user"
 
-if [[ $model == *"Raspberry Pi"* ]] && [ -f /boot/firmware/config.txt ]; then
+if [[ $model == *"Raspberry Pi"* ]] && [ -f "$boot_config" ]; then
   echo "== The display's UART on GPIO14/15 (header pins 8 and 10)"
-  if ! grep -q '^# cave-mapping: the display' /boot/firmware/config.txt; then
+  if ! grep -q "^$uart_mark" "$boot_config"; then
     uart="enable_uart=1"
     [[ $model == *"Raspberry Pi 5"* ]] && uart="dtparam=uart0=on"
-    printf '\n[all]\n# cave-mapping: the display'"'"'s UART\n%s\n' "$uart" |
-      sudo tee -a /boot/firmware/config.txt >/dev/null
+    printf '\n[all]\n%s'"'"'s UART\n%s\n' "$uart_mark" "$uart" | sudo tee -a "$boot_config" >/dev/null
   fi
   # A kernel console on it would talk over the display's data.
   if grep -q 'console=serial0,[0-9]* \?' /boot/firmware/cmdline.txt 2>/dev/null; then

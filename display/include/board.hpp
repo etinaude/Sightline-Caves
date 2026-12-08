@@ -5,13 +5,14 @@
 
 // The rig's status arrives on UART0, the ESP32's main serial port (the one its USB port speaks
 // on a board with a USB-serial chip). Wire the SBC's TX to LINK_RX_PIN, and GND to GND.
-#define LINK_BAUD 115200
-#define LINK_RX_PIN 20  // U0RXD on the C3
-#define LINK_TX_PIN 21  // U0TXD: not needed, nothing is sent back
+constexpr uint32_t LINK_BAUD = 115200;
+constexpr int8_t LINK_RX_PIN = 20;  // U0RXD on the C3
+constexpr int8_t LINK_TX_PIN = 21;  // U0TXD: not needed, nothing is sent back
 
-#define PANEL_INVERT true    // GC9A01 IPS panels want inverted colours: flip if black looks white
-#define PANEL_ROTATION 0     // 0-3 turns the picture 90 degrees at a time; 4-7 mirrors it too
-#define BRIGHTNESS 180       // 0-255: bright enough in daylight, not blinding in a cave
+// GC9A01 IPS panels want inverted colours: flip this if black looks white.
+constexpr bool PANEL_INVERT = true;
+constexpr uint8_t PANEL_ROTATION = 0;  // 0-3: quarter turns; 4-7: the same, mirrored
+constexpr uint8_t BRIGHTNESS = 180;    // 0-255: bright enough in daylight, not blinding in a cave
 
 class LGFX : public lgfx::LGFX_Device {
   lgfx::Panel_GC9A01 panel_;

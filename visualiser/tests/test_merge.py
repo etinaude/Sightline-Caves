@@ -1,19 +1,16 @@
-"""Tests for the scan merge. Run: ~/livox/venv/bin/python -m pytest visualiser/tests (or scripts/test_map_merge.sh)"""
+"""Tests for the scan merge. Run: scripts/test_map_merge.sh -k merge"""
 
 import json
 import os
 import shutil
-import sys
 
 import numpy as np
 import pytest
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.dirname(HERE), HERE]
-import cloudio  # noqa: E402
-import main  # noqa: E402
-import merge  # noqa: E402
-from synthetic import Cave, apply, pose_error, random_transform, room, write_pcd  # noqa: E402
+import cloudio
+import main
+import merge
+from synthetic import Cave, apply, pose_error, random_transform, room, write_pcd
 
 CAVE = Cave(1)
 ROOM_A = room([5, 4, 2.6], [([1, 1, 0], [2, 1.6, 0.8]), ([3.5, 0.2, 0], [4.8, 1, 1.9])], 1)
@@ -176,7 +173,7 @@ def test_coverage_tells_a_patch_on_a_wall_from_the_same_surface():
 
     flat = np.stack([rng.uniform(2, 3, 600), rng.uniform(-0.5, 0.5, 600), np.full(600, -2.0)], 1)
     v = 0.1
-    down = {k: merge._features(merge._cloud(p), v)[0] for k, p in
+    down = {k: merge._features(cloudio.cloud(p), v)[0] for k, p in
             (('tube', tube()), ('flat', flat), ('again', tube()))}
     eye = np.eye(4)
     assert merge.coverage(down['again'], down['tube'], eye, v) > 0.9

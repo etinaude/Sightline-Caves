@@ -1,11 +1,6 @@
 <script lang="ts">
-	// One scan on this computer in the 3D viewer: every way of looking at it (colours, cuts,
-	// measuring, plans). The first time, its view files are made on the server (kept in a cache
-	// outside the library folder). Signed in as the owner, the panel has four tabs: View; Info (its
-	// name, cave and notes, and about the cave: its entrance, a photo, tags, files; kept in the
-	// scan's folder); Edit (trim, walls, levelling and markers, saved as a new scan beside it: the
-	// scan itself is never changed); and Publish, the Publish page, to put it in the online
-	// library. Signed out, View, and Info (read-only) when it has some.
+	// A scan on this computer in the 3D viewer. Its view files are made on the server the first
+	// time it's opened. Edits are saved as a new scan beside it: the scan itself is never changed.
 	import { page } from '$app/state';
 	import { onDestroy, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -15,6 +10,7 @@
 	import Alert from '#lib/components/Alert.svelte';
 	import Finish from '#lib/components/Finish.svelte';
 	import LocalInfo from '#lib/components/LocalInfo.svelte';
+	import MapPlaceholder from '#lib/components/MapPlaceholder.svelte';
 	import Markers from '#lib/components/Markers.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import Progress from '#lib/components/Progress.svelte';
@@ -27,7 +23,14 @@
 	import { hasLocalInfo } from '#lib/info.ts';
 	import { KIND_LABEL, when } from '#lib/library.svelte.ts';
 	import { session } from '#lib/session.svelte.ts';
-	import { NO_PUBLISHING, openedTab, tabFromUrl, type TabIdT, type TabT } from '#lib/tabs.ts';
+	import {
+		NO_PUBLISHING,
+		openedTab,
+		tabFromUrl,
+		VISITOR_TABS,
+		type TabIdT,
+		type TabT
+	} from '#lib/tabs.ts';
 	import { asMarkers, tools, type MarkerT } from '#lib/tools.svelte.ts';
 	import type { AlertT, BuildT, MeshHeaderT, ScanDetailT, ViewHeaderT } from '#lib/types/types.ts';
 	import { load, view } from '#lib/view.svelte.ts';
@@ -57,8 +60,7 @@
 	let tabs = $derived<TabT[]>(
 		account.editing
 			? [
-					{ id: 'view', label: 'View' },
-					{ id: 'info', label: 'Info' },
+					...VISITOR_TABS,
 					{
 						id: 'edit',
 						label: 'Edit',
@@ -74,10 +76,7 @@
 					}
 				]
 			: detail && hasLocalInfo(detail)
-				? [
-						{ id: 'view', label: 'View' },
-						{ id: 'info', label: 'Info' }
-					]
+				? VISITOR_TABS
 				: []
 	);
 	let shownTab = $derived(tabs.some((t) => t.id === tab) ? tab : 'view');
@@ -185,7 +184,7 @@
 	}
 
 	async function cancel() {
-		await api(`library/${id}/cancel`, { method: 'POST' }).catch(() => {});
+		await api(`library/${id}/cancel`, { method: 'POST' }).catch(() => {}); // home either way
 		goto('/');
 	}
 
@@ -205,19 +204,16 @@
 	onerror={(title, text) => (error = { title, text })}
 	ontogglepanel={() => (panelHidden = !panelHidden)}
 >
-	<div class="placeholder" class:full={panelHidden}>
-		<p class="big">
-			{view.unsupported
-				? "This browser can't show 3D (WebGL)"
-				: error
-					? error.title
-					: preparing
-						? 'Preparing the view…'
-						: detail && !detail.viewable
-							? (detail.problem ?? 'Nothing to show')
-							: 'Opening…'}
-		</p>
-	</div>
+	<MapPlaceholder
+		full={panelHidden}
+		text={error
+			? error.title
+			: preparing
+				? 'Preparing the view…'
+				: detail && !detail.viewable
+					? (detail.problem ?? 'Nothing to show')
+					: 'Opening…'}
+	/>
 </Viewport>
 
 <Panel bind:hidden={panelHidden} bind:width={panelWidth} {tabs} bind:tab>
@@ -314,29 +310,9 @@
 
 <style lang="scss">
 	@use 'variables' as *;
-
-	.placeholder {
-		position: fixed;
-		inset: 0 0 0 $panel-width;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		color: $muted;
-		pointer-events: none;
-
-		&.full {
-			left: 0;
-		}
-
-		.big {
-			font-size: 22px;
-		}
-	}
+	@use 'mixins' as *;
 
 	section.first {
-		border-top: 0;
-		padding-top: 0;
-
 		h1 {
 			overflow: hidden;
 			text-overflow: ellipsis;
@@ -376,28 +352,6 @@
 	}
 
 	ul.files {
-		list-style: none;
-		padding: 0;
-		margin: 8px 0;
-
-		li {
-			display: flex;
-			justify-content: space-between;
-			gap: 8px;
-			padding: 2px 0;
-			font-size: 13px;
-		}
-
-		a {
-			color: $accent;
-			overflow: hidden;
-			text-overflow: ellipsis;
-			white-space: nowrap;
-		}
-
-		span {
-			color: $muted;
-			flex: none;
-		}
+		@include file-list(8px 0);
 	}
 </style>

@@ -1,7 +1,5 @@
 <script lang="ts">
-	// One scan in the Scans page's lists (online or on this computer): its picture from above, name,
-	// facts and badges, its Info tags as icons, opening it when there's something to show. Owner
-	// actions go below it.
+	// One scan in the Scans page's lists. Its children (the owner's actions) go below it.
 	import type { Snippet } from 'svelte';
 	import Tag from '#lib/components/Tag.svelte';
 	import { knownTags } from '#lib/info.ts';
@@ -37,6 +35,8 @@
 		plus?: boolean; // the card for making a new scan: a plus for its picture
 		children?: Snippet;
 	} = $props();
+
+	let known = $derived(knownTags(tags));
 </script>
 
 <li class:plus>
@@ -60,9 +60,9 @@
 					{#each badges as b (b)}<span class="badge">{b}</span>{/each}
 				</p>
 			{/if}
-			{#if knownTags(tags).length}
+			{#if known.length}
 				<p class="tags">
-					{#each knownTags(tags) as t (t.id)}<Tag id={t.id} compact />{/each}
+					{#each known as t (t.id)}<Tag id={t.id} compact />{/each}
 				</p>
 			{/if}
 			{#if problem}<p class="problem">{problem}</p>{/if}

@@ -7,6 +7,7 @@
 // picked; other browsers build it in memory, then download that.
 import { makeZip, predictLength } from 'client-zip';
 import { extOf } from '#lib/files.ts';
+import { counted, gunzip } from '#lib/streams.ts';
 import type { CloudFileT, CloudScanT, MeshHeaderT } from '#lib/types/types.ts';
 
 // The scan's Info (description, tags, the entrance in WGS84 degrees and metres). Older scans have
@@ -113,8 +114,6 @@ function wallsOf(scan: CloudScanT): { file: CloudFileT; header: MeshHeaderT } | 
 		? { file, header: h }
 		: null;
 }
-
-// ------------------------------------------------------------ the files made here
 
 // The details a reader of the zip wants, as plain JSON.
 export function scanJson(scan: CloudScanT, link: string | null, names: NamesT) {
@@ -354,8 +353,6 @@ export function readme(
 	return out.join('\n') + '\n';
 }
 
-// ------------------------------------------------------------ the zip
-
 // Everything the zip will hold, in the order it's written: the small files first, every point
 // last. All in one folder named after the scan, so unzipping never spills files about.
 export function zipPlan(scan: CloudScanT, link: string | null, now = new Date()): ZipPlanT {
@@ -445,18 +442,6 @@ async function get(e: EntryT, signal: AbortSignal): Promise<Response> {
 	return res;
 }
 
-// A response's body, telling `each` how many bytes each piece had, and stopping when cancelled.
-const counted = (res: Response, signal: AbortSignal, each: (bytes: number) => void) =>
-	res.body!.pipeThrough(
-		new TransformStream<Uint8Array, Uint8Array>({
-			transform(chunk, out) {
-				signal.throwIfAborted();
-				each(chunk.byteLength);
-				out.enqueue(chunk);
-			}
-		})
-	);
-
 // The zip's files, each fetched when the zip asks for it, telling `got` its bytes as they come
 // (the walls' gzipped bytes in proportion to the PLY they make, so the bar moves meanwhile).
 async function* inputs(plan: ZipPlanT, signal: AbortSignal, got: (bytes: number) => void) {
@@ -469,13 +454,10 @@ async function* inputs(plan: ZipPlanT, signal: AbortSignal, got: (bytes: number)
 			yield { ...meta, input: e.data };
 		} else if (e.walls) {
 			const scale = e.size / (e.fetches || e.size);
-			// (TypeScript's DOM types don't yet see a DecompressionStream as bytes in, bytes out.)
-			const body = counted(await get(e, signal), signal, (n) => got(n * scale)).pipeThrough(
-				new DecompressionStream('gzip') as unknown as TransformStream<Uint8Array, Uint8Array>
-			);
+			const body = gunzip(counted((await get(e, signal)).body!, (n) => got(n * scale), signal));
 			yield { ...meta, input: wallsPly(e.walls, await new Response(body).arrayBuffer()) };
 		} else {
-			yield { ...meta, input: counted(await get(e, signal), signal, got) };
+			yield { ...meta, input: counted((await get(e, signal)).body!, got, signal) };
 		}
 	}
 }

@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 import cloudio
+import progress
 import track
 
 # A point of a map "overlaps" the others if one of their points is within NEAR voxels of it, and
@@ -115,12 +116,6 @@ class Result:
     path: track.Path | None = None      # the maps' paths, in the output frame, end to end
 
 
-def _log(msg, progress=None):
-    """Default progress reporter: messages to stdout; msg is None for a progress-only update."""
-    if msg is not None:
-        print(msg, flush=True)
-
-
 def _sha256(path):
     h = hashlib.sha256()
     with open(path, 'rb') as f:
@@ -129,20 +124,15 @@ def _sha256(path):
     return h.hexdigest()
 
 
-def _o3d():
-    import open3d as o3d
-    o3d.utility.set_verbosity_level(o3d.utility.VerbosityLevel.Error)
-    return o3d
-
-
-def _cloud(points):
-    o3d = _o3d()
-    return o3d.geometry.PointCloud(o3d.utility.Vector3dVector(points))
-
-
-def load(paths, labels, opts, log=_log, warnings=None):
+def load(paths, labels, opts, log=progress.text, warnings=None):
     """Read, de-duplicate and thin the input files."""
     scans, seen = [], {}
+
+    def warn(msg):
+        log('  ' + msg)
+        if warnings is not None:
+            warnings.append(msg)
+
     for i, path in enumerate(paths):
         label = labels[i]
         log(f'Reading {label}', 0.1 * i / len(paths))
@@ -151,21 +141,13 @@ def load(paths, labels, opts, log=_log, warnings=None):
         except OSError as e:
             raise MergeError(f"{label}: can't open it ({e.strerror})") from e
         if digest in seen:
-            msg = f'{label} is the same file as {seen[digest]}, so it was left out'
-            log('  ' + msg)
-            if warnings is not None:
-                warnings.append(msg)
+            warn(f'{label} is the same file as {seen[digest]}, so it was left out')
             continue
         seen[digest] = label
         try:
             xyz, intensity, times = cloudio.read_cloud(path, label, with_time=True)
         except cloudio.CloudError as e:
             raise MergeError(str(e)) from e
-
-        def warn(msg):
-            log('  ' + msg)
-            if warnings is not None:
-                warnings.append(msg)
         route = track.read(path, warn) if times is not None else None
         keep = cloudio.thin(xyz, opts.resolution)
         scans.append(Scan(label, path, xyz[keep],
@@ -179,7 +161,7 @@ def load(paths, labels, opts, log=_log, warnings=None):
 
 def choose_voxel(scans):
     """A registration voxel that leaves the smallest map ~8000 points, within 5-25 cm."""
-    smallest = _cloud(min(scans, key=lambda s: len(s.xyz)).xyz)
+    smallest = cloudio.cloud(min(scans, key=lambda s: len(s.xyz)).xyz)
     for v in (0.25, 0.2, 0.15, 0.12, 0.1, 0.08, 0.06):
         if len(smallest.voxel_down_sample(v).points) >= 8000:
             return v
@@ -187,7 +169,7 @@ def choose_voxel(scans):
 
 
 def _features(pc, v):
-    o3d = _o3d()
+    o3d = cloudio.o3d()
     down = pc.voxel_down_sample(v)
     down.estimate_normals(o3d.geometry.KDTreeSearchParamHybrid(radius=2.5 * v, max_nn=30))
     fpfh = o3d.pipelines.registration.compute_fpfh_feature(
@@ -198,7 +180,7 @@ def _features(pc, v):
 def features(scan, v):
     """The scan downsampled to voxel v, with normals and FPFH descriptors (cached)."""
     if v not in scan.features:
-        scan.features[v] = _features(_cloud(scan.xyz), v)
+        scan.features[v] = _features(cloudio.cloud(scan.xyz), v)
     return scan.features[v]
 
 
@@ -221,7 +203,7 @@ def _constraint(p, n):
 
 def evaluate(src, tgt, T, v):
     """How well src, moved by T, lies on tgt (both downsampled, tgt with normals)."""
-    reg = _o3d().pipelines.registration
+    reg = cloudio.o3d().pipelines.registration
     corr = np.asarray(reg.evaluate_registration(src, tgt, NEAR * v, T).correspondence_set)
     if len(corr) == 0:
         return Fit(T, 0.0, 0.0, float('inf'), 0, 0, 0.0, voxel=v)
@@ -279,7 +261,8 @@ def free_space_conflict(src, tgt, T, v, sample=3000):
         p = p[np.all((p > lo) & (p < hi), axis=1)]  # only points near the other map matter
         if len(p) == 0:
             continue
-        clear = p[np.asarray(_cloud(p).compute_point_cloud_distance(_cloud(q))) > margin]
+        dist = np.asarray(cloudio.cloud(p).compute_point_cloud_distance(cloudio.cloud(q)))
+        clear = p[dist > margin]
         if len(clear) == 0:
             continue
         pick = clear if len(clear) <= sample else clear[rng.choice(len(clear), sample, False)]
@@ -298,14 +281,14 @@ def coverage(src, tgt, T, v):
     b = b[np.all((b > a.min(0) - reach) & (b < a.max(0) + reach), axis=1)]
     if len(b) == 0:
         return 0.0
-    d = np.asarray(_cloud(b).compute_point_cloud_distance(_cloud(a)))
+    d = np.asarray(cloudio.cloud(b).compute_point_cloud_distance(cloudio.cloud(a)))
     close = d < reach
     return float(np.mean(d[close] < NEAR * v)) if close.any() else 0.0
 
 
 def refine(src, tgt, T, v):
     """Coarse-to-fine robust point-to-plane ICP."""
-    reg = _o3d().pipelines.registration
+    reg = cloudio.o3d().pipelines.registration
     for dist in (4 * v, 2 * v, v):
         T = reg.registration_icp(
             src, tgt, dist, T,
@@ -340,7 +323,7 @@ def _parts(pts, v):
 
 
 def _ransac(src, src_fpfh, tgt, tgt_fpfh, v, seed):
-    o3d = _o3d()
+    o3d = cloudio.o3d()
     reg = o3d.pipelines.registration
     o3d.utility.random.seed(seed)
     return reg.registration_ransac_based_on_feature_matching(
@@ -353,7 +336,7 @@ def _ransac(src, src_fpfh, tgt, tgt_fpfh, v, seed):
 
 def register(src, src_fpfh, tgt, tgt_fpfh, v, tick=lambda done, total: None):
     """The best fit of src onto tgt (downsampled clouds with features)."""
-    o3d = _o3d()
+    o3d = cloudio.o3d()
     pts = np.asarray(src.points)
     parts = _parts(pts, v)
     total = 1 + len(RANSAC_SEEDS) + len(parts)
@@ -412,10 +395,10 @@ def _map_features(scans, placed, v):
     """The placed scans as one downsampled cloud with features, in the anchor's frame."""
     pts = [np.asarray(features(scans[i], v)[0].points) @ T[:3, :3].T + T[:3, 3]
            for i, T in placed.items()]
-    return _features(_cloud(np.vstack(pts)), v)
+    return _features(cloudio.cloud(np.vstack(pts)), v)
 
 
-def merge(paths, labels=None, opts=None, log=_log):
+def merge(paths, labels=None, opts=None, log=progress.text):
     t0 = time.time()
     opts = opts or Options()
     labels = list(labels or [os.path.basename(p) for p in paths])
@@ -496,7 +479,6 @@ def merge(paths, labels=None, opts=None, log=_log):
                 remaining.remove(i)
             work[1] += len(remaining)  # those left are fitted again, to the bigger map
 
-    # Express everything in the first file's frame.
     to_first = np.linalg.inv(placed[0])
     transforms = [to_first @ placed[i] for i in range(len(scans))]
     log('Combining', 0.93)

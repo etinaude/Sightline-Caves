@@ -1,6 +1,5 @@
 <script lang="ts">
-	// Editing the map (a new merge, or a scan from the library): trim stray points, make walls,
-	// level it, undo, and save it as a scan (published from the Publish tab).
+	// Finishing the map being edited (a new merge, or a scan from the library), and saving it.
 	import Alert from '#lib/components/Alert.svelte';
 	import Progress from '#lib/components/Progress.svelte';
 	import { tip } from '#lib/keys.ts';

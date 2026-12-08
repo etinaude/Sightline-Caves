@@ -35,7 +35,8 @@ fi
 build_web() {
   local web="$tool/web" out="$tool/web/build-editor" script=build:editor bun want log
   [ -n "$MAP_MERGE_EMULATORS" ] && [ "$MAP_MERGE_EMULATORS" != 0 ] && script=build:emulators
-  # (.env: the online library's Firebase config, kept out of git; see web/.env.example.)
+  # The .env files hold the online library's Firebase config (see web/.env.example), which the
+  # build bakes in.
   want=$(cd "$web" && { find src static package.json bun.lock vite.config.ts tsconfig.json -type f -print0
                         find . -maxdepth 1 -name '.env*' -type f -print0; } \
          | sort -z | xargs -0 sha1sum | { cat; echo "$script"; } | sha1sum | cut -d' ' -f1)

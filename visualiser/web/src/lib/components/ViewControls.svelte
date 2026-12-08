@@ -1,8 +1,5 @@
 <script lang="ts">
-	// How the map is drawn: 3D, plan or elevation; points or walls; colours and their legend
-	// (the height bar is height's); depth shading, point info, the scanner's path (if it was
-	// saved), flying through, and playing the scan as it was recorded. The website colours by
-	// height or intensity only (MODES).
+	// How the map is drawn. The website colours by height or intensity only (MODES).
 	import Segmented from '#lib/components/Segmented.svelte';
 	import { tip } from '#lib/keys.ts';
 	import type { ViewHeaderT } from '#lib/types/types.ts';
@@ -19,7 +16,6 @@
 	});
 	let fit = $derived(header.fit ?? null);
 	const cm = (v: number | null) => (v === null ? '—' : `${v.toFixed(1)} cm`);
-	// Playing the scan: from the start, on from where it was stopped, or again.
 	let playLabel = $derived(
 		view.playing
 			? 'Pause'

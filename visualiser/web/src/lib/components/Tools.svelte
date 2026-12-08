@@ -1,15 +1,11 @@
 <script lang="ts">
-	// Measuring and the vertical cross-section: their buttons, the measurements made (copy,
-	// delete), and the section's controls while there is one. Height cuts are the height bar's.
+	// Measuring and the vertical cross-section. Height cuts are the height bar's.
 	import { tip } from '#lib/keys.ts';
-	import { tools, type MeasureT } from '#lib/tools.svelte.ts';
+	import { letter, tools, type MeasureT } from '#lib/tools.svelte.ts';
 	import { view } from '#lib/view.svelte.ts';
 	import { formatLength } from '#lib/viewer/coords.ts';
 
 	let section = $derived(view.cuts.section);
-
-	const letter = (i: number) =>
-		String.fromCharCode(65 + (i % 26)) + (i >= 26 ? Math.floor(i / 26) : '');
 
 	function describe(m: MeasureT) {
 		const l = tools.lengths(m);

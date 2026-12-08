@@ -40,8 +40,6 @@ uint32_t dim(uint32_t rgb, float k) {
   return ch(16) | ch(8) | ch(0);
 }
 
-// --- Text ------------------------------------------------------------------------------------
-
 void text(LGFX_Sprite& c, const char* s, int y, const lgfx::IFont* f, uint32_t col,
           int x = CX) {
   c.setFont(f);
@@ -116,19 +114,17 @@ void line(LGFX_Sprite& c, int baseline, std::initializer_list<Piece> pieces, int
 // Up to two lines, split at the space nearest the middle if it's too wide for `maxW`.
 int wrap(LGFX_Sprite& c, const char* s, const lgfx::IFont* f, int maxW, char out[2][40]) {
   c.setFont(f);
-  snprintf(out[0], 40, "%s", s);
+  snprintf(out[0], sizeof out[0], "%s", s);
   out[1][0] = '\0';
   if (c.textWidth(s) <= maxW) return 1;
   int len = strlen(s), best = -1;
   for (int i = 0; i < len; ++i)
     if (s[i] == ' ' && (best < 0 || abs(i - len / 2) < abs(best - len / 2))) best = i;
   if (best < 0) return 1;
-  snprintf(out[0], 40, "%.*s", best, s);
-  snprintf(out[1], 40, "%s", s + best + 1);
+  snprintf(out[0], sizeof out[0], "%.*s", best, s);
+  snprintf(out[1], sizeof out[1], "%s", s + best + 1);
   return 2;
 }
-
-// --- Numbers ---------------------------------------------------------------------------------
 
 // Writes the number into buf and returns its unit.
 const char* size(char* buf, size_t n, uint32_t mb) {
@@ -163,8 +159,6 @@ void quantity(LGFX_Sprite& c, int y, const char* num, const char* unit, const lg
   c.drawString(unit, x + nw + gap, baseline);
 }
 
-// --- The ring --------------------------------------------------------------------------------
-
 // LovyanGFX's angles: degrees clockwise from 3 o'clock, so the top is -90.
 void arc(LGFX_Sprite& c, float from, float sweep, uint32_t col, int rin = RING_IN,
          int rout = RING_OUT) {
@@ -189,8 +183,6 @@ void spinner(LGFX_Sprite& c, uint32_t col, uint32_t now, uint32_t periodMs = 120
   arc(c, (now % periodMs) * 360.0f / periodMs - 90, 70, col);
 }
 
-// --- Shared pieces ---------------------------------------------------------------------------
-
 // The note row: a warning if there is one (amber, readable), else `quiet` in small grey.
 void note(LGFX_Sprite& c, const Status& s, const char* quiet) {
   if (s.warn[0])
@@ -206,6 +198,7 @@ void footer(LGFX_Sprite& c, const Status& s) {
   const char* unit = size(free, sizeof free, s.freeMb);
   bool hours = s.leftMin >= 60;
   snprintf(left, sizeof left, "%u", (unsigned)(hours ? s.leftMin / 60 : s.leftMin));
+  // rig.py stops recording below MIN_FREE (2 GB) and warns below LOW_FREE (10 GB).
   uint32_t col = s.freeMb < 2000 ? RED : (s.freeMb < 10000 || s.leftMin < 60) ? AMBER : WHITE;
   if (s.totalMb == 0)
     line(c, Y_SSD, {txt("SSD", SMALL, GREY), txt("not found", BODY, AMBER)}, 6);
@@ -226,8 +219,6 @@ void footer(LGFX_Sprite& c, const Status& s) {
     line(c, Y_INFO, {dot(lidarCol, 4), txt("LiDAR", SMALL, GREY)}, 4, 4);
   }
 }
-
-// --- One function per screen -----------------------------------------------------------------
 
 void ready(LGFX_Sprite& c, const Status& s) {
   ring(c, TEAL);

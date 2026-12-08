@@ -82,8 +82,6 @@ def reason(lines, fallback):
     return fallback
 
 
-# --- What the rig measures -------------------------------------------------------------------
-
 def dir_size(path):
     total = 0
     for root, _, files in os.walk(path):
@@ -113,8 +111,6 @@ def temperature():
             temps.append(t)
     return max(temps, default=None)
 
-
-# --- The button ------------------------------------------------------------------------------
 
 class Button:
     """Turns a level (True = pressed) into one True per press, once it has been steady."""
@@ -174,6 +170,9 @@ def gpio_reader(spec):
         if not chip.startswith('/'):
             chip = f'/dev/{chip}'
     rockchip = re.fullmatch(r'GPIO(\d)_([A-D])([0-7])', spec, re.I)
+    if rockchip:
+        rockchip_chip = f'gpio{rockchip[1]}'
+        rockchip_offset = 'ABCD'.index(rockchip[2].upper()) * 8 + int(rockchip[3])
 
     if hasattr(gpiod, 'request_lines'):  # libgpiod 2
         from gpiod.line import Bias, Direction, Value
@@ -186,9 +185,8 @@ def gpio_reader(spec):
                         break
                     except (OSError, ValueError):  # not on this chip
                         pass
-                    if rockchip and c.get_info().label == f'gpio{rockchip[1]}':
-                        chip = path
-                        offset = 'ABCD'.index(rockchip[2].upper()) * 8 + int(rockchip[3])
+                    if rockchip and c.get_info().label == rockchip_chip:
+                        chip, offset = path, rockchip_offset
             except OSError as e:
                 log(f'Skipping {path}: {e}')
         if chip is None or offset is None:
@@ -203,8 +201,7 @@ def gpio_reader(spec):
     else:
         line = gpiod.find_line(spec)
         if line is None and rockchip:
-            line = gpiod.Chip(f'gpio{rockchip[1]}', gpiod.Chip.OPEN_BY_LABEL).get_line(
-                'ABCD'.index(rockchip[2].upper()) * 8 + int(rockchip[3]))
+            line = gpiod.Chip(rockchip_chip, gpiod.Chip.OPEN_BY_LABEL).get_line(rockchip_offset)
         if line is None:
             raise LookupError(f'no GPIO line {spec} (gpioinfo lists them)')
     line.request(consumer='cave-rig', type=gpiod.LINE_REQ_DIR_IN,
@@ -223,8 +220,6 @@ def make_button(spec):
         log(f'No button: {e}. Carrying on without one.')
         return NoButton()
 
-
-# --- The display link ------------------------------------------------------------------------
 
 class Link:
     """Writes lines to the display's serial port, reopening it if it goes away."""
@@ -271,8 +266,6 @@ class Link:
             os.close(self.fd)
             self.fd = None
 
-
-# --- Recording -------------------------------------------------------------------------------
 
 class Recorder:
     """One run of record.sh or slam.sh, in its own process group, its output kept for errors."""
@@ -346,7 +339,6 @@ class Rig:
         self.escalated = 0
         self.measure(0.0)
 
-    # The button.
     def press(self, now):
         if now - self.pressed_at < REPEAT:
             return False
@@ -393,7 +385,6 @@ class Rig:
             self.end_at = now
         self.recorder.signal(signal.SIGINT)  # what Ctrl-C does: record.sh closes the bag
 
-    # Once per loop.
     def update(self, now):
         """Advance the state machine; True if the display should hear about it now."""
         before = (self.state, self.msg)
@@ -470,7 +461,6 @@ class Rig:
             (t0, s0), (t1, s1) = self.samples[0], self.samples[-1]
             self.rate = (s1 - s0) / (t1 - t0) if t1 > t0 else 0.0
 
-    # What the display shows.
     def warning(self, now):
         if self.state == 'rec':
             if self.lidar == 0:
@@ -512,8 +502,6 @@ class Rig:
             'warn': self.warning(now),
         }
 
-
-# --- The service -----------------------------------------------------------------------------
 
 def saved_settings():
     """The settings install.sh saved for this computer (scripts/machine.sh): KEY=value lines."""

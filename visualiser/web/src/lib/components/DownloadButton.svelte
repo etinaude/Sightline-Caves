@@ -1,19 +1,16 @@
 <script lang="ts">
-	// A published scan's one download, for the panel's footer: a zip of everything about it
-	// (lib/download.ts), with its size. While it downloads, its progress and Cancel take the
-	// button's place, and leaving the page asks first. How it went shows in the button for a few
-	// seconds (so the footer keeps its height), or, if it failed, in a line under it.
+	// A published scan's one download, a zip of everything about it, for the panel's footer. How it
+	// went shows in the button for a few seconds, so the footer keeps its height; a failure shows in
+	// a line under it.
 	import { beforeNavigate } from '$app/navigation';
 	import { onDestroy } from 'svelte';
 	import Progress from '#lib/components/Progress.svelte';
 	import { contents, saveZip, zipPlan, zipSize } from '#lib/download.ts';
 	import { fmtSize } from '#lib/files.ts';
-	import { EDITOR } from '#lib/mode.ts';
+	import { EDITOR, SITE } from '#lib/mode.ts';
 	import type { CloudScanT } from '#lib/types/types.ts';
 
 	let { scan }: { scan: CloudScanT | null } = $props(); // null while it loads
-
-	const SITE = (import.meta.env.VITE_SITE_URL ?? '').replace(/\/+$/, '');
 
 	let job = $state<{ done: number; total: number } | null>(null);
 	let done = $state<string | null>(null); // how the last one went: Downloaded, Cancelled
@@ -129,6 +126,7 @@
 
 <style lang="scss">
 	@use 'variables' as *;
+	@use 'mixins' as *;
 
 	.primary {
 		display: flex;
@@ -166,13 +164,8 @@
 		}
 	}
 
-	// For screen readers only.
 	.said {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		overflow: hidden;
-		clip-path: inset(50%);
+		@include visually-hidden;
 	}
 
 	.error {

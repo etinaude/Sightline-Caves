@@ -207,8 +207,6 @@ class View {
 		this.viewer?.setRouteShown(on);
 	}
 
-	// ------------------------------------------------------------ playing the scan
-
 	// The map unveiled as it was recorded: its points appear in the order they were saved (as SLAM
 	// recorded them, scan after scan; a merge's one session after another), over PLAY_SECONDS.
 	// With a path, by the recording's clock: the scanner walks it, and the points appear as it
@@ -216,7 +214,7 @@ class View {
 	// points), or null for all of it.
 	play() {
 		if (!this.viewer || !this.header) return;
-		if (this.hasMesh && this.showing === 'walls') this.setShow('points'); // it's the points
+		this.#showPoints();
 		let share = this.reveal === null || this.reveal >= 1 ? 0 : this.reveal;
 		let last = performance.now();
 		this.playing = true;
@@ -240,8 +238,13 @@ class View {
 	// Dragged to a moment of it: stays there until played or shown whole.
 	scrub(share: number) {
 		this.pause();
-		if (this.hasMesh && this.showing === 'walls') this.setShow('points');
+		this.#showPoints();
 		this.#reveal(share);
+	}
+
+	// Playing unveils the points: walls alone would hide it.
+	#showPoints() {
+		if (this.hasMesh && this.showing === 'walls') this.setShow('points');
 	}
 
 	showAll() {
@@ -265,8 +268,6 @@ class View {
 		viewer.setReveal(share >= 1 ? viewer.pointCount : at.count);
 		viewer.setRouteProgress(at);
 	}
-
-	// ------------------------------------------------------------ the camera
 
 	setProjection(p: ProjectionT) {
 		this.viewer?.setProjection(p);
@@ -299,8 +300,6 @@ class View {
 			});
 		}, 300);
 	}
-
-	// ------------------------------------------------------------ levelling and cuts
 
 	setLevel(level: LevelT | null) {
 		this.level = level;
@@ -370,8 +369,6 @@ class View {
 		if (this.cuts.section) this.viewer?.faceSection(this.cuts.section);
 		this.#rested();
 	}
-
-	// ------------------------------------------------------------ what's under the cursor
 
 	setReadout(on: boolean) {
 		this.readout = on;
