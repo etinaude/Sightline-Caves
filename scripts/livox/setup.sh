@@ -61,7 +61,7 @@ cp -r "$driver/launch_ROS2" "$driver/launch"
 echo "== FAST-LIO2 -> $LIVOX_WS"
 fastlio="$LIVOX_WS/src/FAST_LIO"
 if [ -d "$fastlio/.git" ]; then
-  # Undo the changes below before checkout.
+  # Undo the last run's sed and patch, so the checkout and the patch below start clean.
   git -C "$fastlio" checkout --quiet -- CMakeLists.txt src/laserMapping.cpp
 fi
 checkout "$FASTLIO_URL" "$fastlio" "$FASTLIO_REF"
@@ -120,13 +120,14 @@ fi
 echo "== Checks"
 livox_source_ws
 ros2 pkg prefix livox_ros_driver2
-missing=$(ldd "$LIVOX_WS/install/livox_ros_driver2/lib/liblivox_ros_driver2.so" | grep 'not found' || true)
+driver_lib="$LIVOX_WS/install/livox_ros_driver2/lib/liblivox_ros_driver2.so"
+missing=$(ldd "$driver_lib" | grep 'not found' || true)
 if [ -n "$missing" ]; then
   echo "Driver library has unresolved dependencies:" >&2
   echo "$missing" >&2
   exit 1
 fi
-echo "Driver library links against $(ldd "$LIVOX_WS/install/livox_ros_driver2/lib/liblivox_ros_driver2.so" | grep -o '/[^ ]*liblivox_lidar_sdk_shared.so')"
+echo "Driver library links against $(ldd "$driver_lib" | grep -o '/[^ ]*liblivox_lidar_sdk_shared.so')"
 
 if [ ${#missing_debs[@]} -gt 0 ]; then
   cat <<EOF

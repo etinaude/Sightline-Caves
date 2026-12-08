@@ -33,22 +33,14 @@ FAKE = textwrap.dedent('''\
 
 class RigTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        root = Path(self.tmp.name)
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.fake = root / 'record.sh'
         self.fake.write_text(FAKE)
         self.fake.chmod(0o755)
         self.maps = root / 'maps'
-        for name, value in (('DATA_BYTES', 1 << 19), ('MEASURE_EVERY', 0.1), ('REPEAT', 0)):
-            patcher = mock.patch.object(rig, name, value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        self.log = mock.patch.object(rig, 'log', lambda *a: None)
-        self.log.start()
-        self.addCleanup(self.log.stop)
-
-    def tearDown(self):
-        self.tmp.cleanup()
+        for name, value in (('DATA_BYTES', 1 << 19), ('MEASURE_EVERY', 0.1), ('REPEAT', 0),
+                            ('log', lambda *a: None)):
+            self.enterContext(mock.patch.object(rig, name, value))
 
     def make(self, **env):
         os.environ.update(env)

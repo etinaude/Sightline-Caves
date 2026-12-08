@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the editor's tests (visualiser/tests) in map_merge.sh's venv. Takes ~3 minutes.
+# Run the editor's tests (visualiser/tests) in map_merge.sh's venv. Takes ~6 minutes.
 # Extra arguments go to pytest, e.g. -k rooms.
 set -eo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"

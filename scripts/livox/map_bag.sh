@@ -18,7 +18,7 @@ session="" out="" rate=1 skip=8
 while [ $# -gt 0 ]; do
   case "$1" in
     -h | --help)
-      sed -n '2,/^[^#]/{/^#/s/^# \{0,1\}//p}' "$0"
+      livox_usage
       exit 0
       ;;
     -o | --out) out=$(realpath -m "${2:?$1 needs a folder}") && shift ;;
@@ -130,8 +130,7 @@ if ! $stopping; then
     last=$size
     sleep 5
   done
-  pkill -INT -P "$progress" 2>/dev/null || true  # its sleep (INT: TERM prints "Terminated")
-  kill "$progress" 2>/dev/null || true
+  livox_stop_loop "$progress"
 fi
 kill -INT "$fastlio_pid" 2>/dev/null || true
 for _ in $(seq 30); do

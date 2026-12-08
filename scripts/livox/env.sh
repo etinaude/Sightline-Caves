@@ -15,7 +15,6 @@ LIVOX_SDK="$LIVOX_HOME/sdk"
 LIVOX_WS="$LIVOX_HOME/ws"
 LIVOX_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Source the driver workspace built by setup.sh.
 livox_source_ws() {
   if [ ! -f "$LIVOX_WS/install/setup.bash" ]; then
     echo "The Livox driver isn't built yet: run scripts/livox/setup.sh first." >&2
@@ -65,6 +64,18 @@ livox_find_lidar() {
   return 1
 }
 
+# The calling script's header comment, which is its usage.
+livox_usage() {
+  sed -n '2,/^[^#]/{/^#/s/^# \{0,1\}//p}' "$0"
+}
+
+# Stop a background loop started with ( while sleep N; do ...; done ) &. Its sleep gets INT
+# because TERM would print "Terminated".
+livox_stop_loop() {
+  pkill -INT -P "$1" 2>/dev/null || true
+  kill "$1" 2>/dev/null || true
+}
+
 # Parse the arguments visualise.sh, record.sh and slam.sh share into LIDAR_IP, OUT_DIR (and
 # LIVOX_OUT_GIVEN), LIVOX_RECORD and LIVOX_LAUNCH_ARGS (name:=value launch arguments, passed on).
 livox_parse_args() {
@@ -76,7 +87,7 @@ livox_parse_args() {
   while [ $# -gt 0 ]; do
     case "$1" in
       -h | --help)
-        sed -n '2,/^[^#]/{/^#/s/^# \{0,1\}//p}' "$0"  # the calling script's header comment
+        livox_usage
         exit 0
         ;;
       -o | --out)
@@ -146,8 +157,7 @@ livox_supervise() {
     wait "$LIVOX_LAUNCH_PID" || true
   done
   trap - INT TERM HUP
-  pkill -INT -P "$syncer" 2>/dev/null || true  # its sleep (INT: TERM prints "Terminated")
-  kill "$syncer" 2>/dev/null || true
+  livox_stop_loop "$syncer"
   livox_sync_bag  # the bag's index and metadata.yaml, written as it closed
 }
 
