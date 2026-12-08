@@ -27,6 +27,10 @@ VIEWER_NAME=Viewer2_2.5.9_Linux
 VIEWER_URL="https://terra-1-g.djicdn.com/65c028cd298f4669a7f0e40e50ba1131/Mid-360S/Livox%20Viewer%202-%20Ubuntu/$VIEWER_NAME.zip"
 VIEWER_SHA256=be5f9240c799b3e1c3498ad8be05d86855a7c73382b4fc76492a9e98d43a33d5
 
+# Compiling FAST-LIO takes up to ~2 GB a job, so a 4 GB board gets two jobs, not one per core.
+jobs=$(awk '/MemTotal/ {print int($2 / 2097152)}' /proc/meminfo)
+jobs=$((jobs < 1 ? 1 : jobs > $(nproc) ? $(nproc) : jobs))
+
 checkout() {  # url dir ref
   if [ ! -d "$2/.git" ]; then
     git clone --quiet "$1" "$2"
@@ -43,7 +47,7 @@ sdk_src="$LIVOX_HOME/Livox-SDK2"
 checkout "$SDK_URL" "$sdk_src" "$SDK_REF"
 cmake -S "$sdk_src" -B "$sdk_src/build" -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$LIVOX_SDK" >/dev/null
-cmake --build "$sdk_src/build" -j "$(nproc)" >/dev/null
+cmake --build "$sdk_src/build" -j "$jobs" >/dev/null
 cmake --install "$sdk_src/build" >/dev/null
 
 echo "== livox_ros_driver2 -> $LIVOX_WS"
@@ -80,7 +84,8 @@ fi
 echo "== colcon build"
 # The driver's CMake only looks for the SDK in /usr/local, so point it at ours, and bake the SDK
 # path into the library's RPATH so nothing needs LD_LIBRARY_PATH at run time.
-(cd "$LIVOX_WS" && colcon build --base-paths src "${skip[@]}" --cmake-args \
+(cd "$LIVOX_WS" && MAKEFLAGS="-j$jobs" colcon build --base-paths src --executor sequential \
+  "${skip[@]}" --cmake-args \
   -DROS_EDITION=ROS2 -DDISTRO_ROS="$ROS_DISTRO" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
   -DCMAKE_LIBRARY_PATH="$LIVOX_SDK/lib" -DCMAKE_INCLUDE_PATH="$LIVOX_SDK/include" \
   -DCMAKE_INSTALL_RPATH="$LIVOX_SDK/lib")

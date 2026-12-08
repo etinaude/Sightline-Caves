@@ -1,20 +1,45 @@
 #!/usr/bin/env bash
-# On the rig's SBC: run the record button and the status display (rig.py) as the cave-rig
-# systemd service, started at boot.
+# On the rig's single-board computer: run the record button and status display (rig.py) as the
+# cave-rig systemd service, started at boot. install.sh runs this on a single-board computer.
 #   scripts/rig/setup.sh            install or update it, and (re)start it
 #   scripts/rig/setup.sh --remove   stop and remove it
-# Run it as the user who records, after ./install.sh; it asks for sudo. It:
+#   scripts/rig/setup.sh --check    only say what still needs doing by hand
+# Run it as the user who records, after the rest of install.sh; it asks for sudo. It:
 #   - installs libgpiod, and lets the gpio and dialout groups use the GPIO chips and the UART
-#   - writes /etc/default/cave-rig, the service's settings, if it isn't there (yours to edit)
+#   - takes its settings from ~/.config/cave-mapping/config (scripts/machine.sh writes it, with
+#     the button's and the display's pins on boards it knows)
+#   - turns the display's UART on (Raspberry Pi), and stops any login console on it
 #   - makes the lidar's NetworkManager profile connect by itself: a service can't ask for it
-#   - stops any login console on the display's UART, which would change its speed
+#   - flashes the display if it's plugged in by USB (scripts/rig/flash_display.sh)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 user=$(id -un)
 unit=/etc/systemd/system/cave-rig.service
-conf=/etc/default/cave-rig
 rules=/etc/udev/rules.d/60-cave-rig-gpio.rules
 con=${LIVOX_NM_CON:-livox-mid360s}
+# shellcheck source=../machine.sh
+source "$here/../machine.sh"
+
+# What still needs a person, worked out from how things are now.
+check() {
+  local todo=() line
+  if [ "$RIG_BUTTON" = none ] || [ "$RIG_SERIAL" = none ]; then
+    todo+=("This board's pins aren't known: set RIG_BUTTON and RIG_SERIAL in $CAVE_CONFIG.")
+  elif [ ! -e "$RIG_SERIAL" ]; then
+    if grep -qs '^# cave-mapping: the display' /boot/firmware/config.txt; then
+      todo+=("Reboot to turn the display's UART on: sudo reboot")
+    else
+      todo+=("$RIG_SERIAL doesn't exist: turn that UART on, or set RIG_SERIAL in $CAVE_CONFIG.")
+    fi
+  fi
+  case $(findmnt -no SOURCE -T "$RIG_MAPS" 2>/dev/null) in
+    /dev/mmcblk*) todo+=("Recordings would go to the SD card or eMMC: mount the SSD at $RIG_MAPS.") ;;
+  esac
+  systemctl is-active --quiet cave-rig || todo+=("The cave-rig service isn't running: journalctl -u cave-rig")
+  for line in "${todo[@]}"; do
+    echo "To do: $line"
+  done
+}
 
 if [ "$(id -u)" -eq 0 ]; then
   echo "Run it as the user who records: it asks for sudo when it needs it." >&2
@@ -25,9 +50,19 @@ if [ "${1:-}" = --remove ]; then
   sudo systemctl disable --now cave-rig 2>/dev/null || true
   sudo rm -f "$unit" "$rules"
   sudo systemctl daemon-reload
-  echo "Removed the service (kept $conf)."
+  echo "Removed the service (kept $CAVE_CONFIG)."
   exit 0
 fi
+
+cave_config_init
+cave_config_load
+mkdir -p "$RIG_MAPS"
+if [ "${1:-}" = --check ]; then
+  check
+  exit 0
+fi
+model=$(machine_model)
+echo "Board: ${model:-unknown}. Settings: $CAVE_CONFIG"
 
 echo "== libgpiod (sudo)"
 sudo apt-get install -y python3-libgpiod gpiod
@@ -39,44 +74,39 @@ sudo udevadm control --reload-rules
 sudo udevadm trigger --subsystem-match=gpio
 sudo usermod -aG gpio,dialout "$user"
 
-if [ ! -f "$conf" ]; then
-  echo "== Settings -> $conf"
-  sudo tee "$conf" >/dev/null <<EOF
-# The cave-rig service's settings (scripts/rig/rig.py --help explains them). systemd reads
-# this file, so keep comments on lines of their own. After editing: sudo systemctl restart cave-rig
-# The button's GPIO line: header pin 7. The button joins it to GND (pin 9).
-RIG_BUTTON=GPIO4_A5
-# The display's UART: UART8, TX on header pin 11, to the display's RX.
-RIG_SERIAL=/dev/ttyS8
-# record: raw data (record.sh); slam: build the map as well (slam.sh --record).
-RIG_MODE=record
-RIG_MAPS=$HOME/cave_maps
-# The lidar's IP, to skip looking for it (192.168.1.1XX).
-RIG_LIDAR_IP=
-# The Ethernet port the lidar is plugged into (ip -br link lists them).
-LIVOX_IFACE=${LIVOX_IFACE:-eth0}
-EOF
+if [[ $model == *"Raspberry Pi"* ]] && [ -f /boot/firmware/config.txt ]; then
+  echo "== The display's UART on GPIO14/15 (header pins 8 and 10)"
+  if ! grep -q '^# cave-mapping: the display' /boot/firmware/config.txt; then
+    uart="enable_uart=1"
+    [[ $model == *"Raspberry Pi 5"* ]] && uart="dtparam=uart0=on"
+    printf '\n[all]\n# cave-mapping: the display'"'"'s UART\n%s\n' "$uart" |
+      sudo tee -a /boot/firmware/config.txt >/dev/null
+  fi
+  # A kernel console on it would talk over the display's data.
+  if grep -q 'console=serial0,[0-9]* \?' /boot/firmware/cmdline.txt 2>/dev/null; then
+    sudo sed -i 's/console=serial0,[0-9]* \?//' /boot/firmware/cmdline.txt
+  fi
 fi
-# shellcheck source=/dev/null
-. "$conf"
 
 echo "== Lidar network: '$con' connects by itself on $LIVOX_IFACE"
 if nmcli -g NAME connection show | grep -qxF "$con"; then
   sudo nmcli connection modify "$con" connection.interface-name "$LIVOX_IFACE" \
     connection.autoconnect yes connection.autoconnect-priority 100
 else
-  echo "No '$con' profile: run ./install.sh first (scripts/livox/setup.sh makes it)." >&2
+  echo "No '$con' profile: scripts/livox/setup.sh makes it (install.sh runs it)." >&2
 fi
 
-tty=$(basename "$RIG_SERIAL")
-if [ ! -e "$RIG_SERIAL" ]; then
-  echo "Warning: $RIG_SERIAL doesn't exist. Enable that UART in the device tree, or set" >&2
-  echo "RIG_SERIAL in $conf to one that does (ls /dev/ttyS*)." >&2
-elif systemctl is-enabled --quiet "serial-getty@$tty.service" 2>/dev/null ||
-  systemctl is-active --quiet "serial-getty@$tty.service"; then
-  echo "== Stopping the login console on $tty"
-  sudo systemctl mask --now "serial-getty@$tty.service"
+if [ "$RIG_SERIAL" != none ]; then
+  tty=$(basename "$(readlink -f "$RIG_SERIAL")")
+  if [ -e "$RIG_SERIAL" ] && { systemctl is-enabled --quiet "serial-getty@$tty.service" 2>/dev/null ||
+    systemctl is-active --quiet "serial-getty@$tty.service"; }; then
+    echo "== Stopping the login console on $tty"
+    sudo systemctl mask --now "serial-getty@$tty.service"
+  fi
 fi
+
+echo "== The display's firmware"
+"$here/flash_display.sh" --if-found || echo "Flashing failed: run scripts/rig/flash_display.sh to retry." >&2
 
 echo "== The cave-rig service"
 sudo tee "$unit" >/dev/null <<EOF
@@ -87,7 +117,7 @@ After=network.target
 [Service]
 User=$user
 SupplementaryGroups=gpio dialout
-EnvironmentFile=$conf
+EnvironmentFile=$CAVE_CONFIG
 ExecStart=/usr/bin/python3 -u $here/rig.py
 Restart=always
 RestartSec=3
@@ -102,11 +132,8 @@ EOF
 sudo systemctl daemon-reload
 sudo systemctl enable cave-rig >/dev/null
 sudo systemctl restart cave-rig
-sleep 2
-systemctl --no-pager --lines 5 status cave-rig || true
-cat <<EOF
 
-The button and the display now work whenever the rig is on.
-  journalctl -u cave-rig -f     what it's doing (and record.sh's output)
-  sudo systemctl stop cave-rig  free the button and UART, e.g. to use the scripts by hand
-EOF
+sleep 1
+echo
+echo "The record button and the display work whenever the rig is on (journalctl -u cave-rig -f)."
+check
