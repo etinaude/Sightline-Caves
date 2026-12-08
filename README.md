@@ -22,17 +22,27 @@ time, and a browser-based editor merges, cleans up and publishes the maps.
 
 ## 🚀 Install
 
-On Ubuntu 24.04 or a derivative (KDE neon, …), as your normal user:
+On Ubuntu 24.04 or a derivative: a PC (KDE neon, …), or the rig's single-board computer (a
+NanoPi M5 with FriendlyElec's Ubuntu 24.04, a Raspberry Pi 4 or 5 with Ubuntu Server 24.04, …).
+Plug everything in first: the lidar, powered, on Ethernet; the button and display
+[on the header](#-record-button--display); and the display's USB, so it can be flashed. Then, as
+your normal user:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/etinaude/cave-mapping/main/install.sh | bash
 ```
 
 It clones the project into `~/cave-mapping` (set `CAVE_MAPPING_DIR` to change), asks for sudo
-for apt, and installs ROS 2 Jazzy, Bun, the Livox SDK, driver, FAST-LIO2 and Viewer 2 (under
-`~/livox`), and the editor. From a clone, `./install.sh` does the same around it. Open a new
-terminal afterwards; re-run it to update. On the rig, add `--rig` (`… | bash -s -- --rig`) to
-also set up its [record button and display](#-record-button--display).
+for apt, and installs ROS 2 Jazzy, Bun, the Livox SDK, driver, FAST-LIO2 and Viewer 2 (x86-64
+only) under `~/livox`, and the editor. On a single-board computer it also flashes the display and
+starts the [record button and display](#-record-button--display) at boot; `--rig` or `--no-rig`
+(`… | bash -s -- --rig`) overrides that. It finds the lidar's Ethernet port and the
+board's pins, saves them in `~/.config/cave-mapping/config` (yours to edit), and ends with
+anything left to do by hand, such as a reboot to turn a Pi's UART on. From a clone,
+`./install.sh` does the same around it. Open a new terminal afterwards; re-run it to update.
+
+- If the system isn't on the SSD (an SD card or eMMC), mount the SSD at `~/cave_maps`: recordings
+  go there.
 
 Publishing to an online library of your own needs accounts: see
 [Your own online library](#-your-own-online-library).
@@ -60,11 +70,13 @@ Publishing to an online library of your own needs accounts: see
 - 🔋 **~6.5 h per NP-F970**: the lidar draws 5.5 W and the NanoPi 1.6 W idle, 3.6 W logging.
   Batteries swap without powering down.
 - 💾 **~15 GB per hour** of raw recording, so the 1 TB SSD holds around 65 hours.
+- 🖥️ Any Ubuntu 24.04 board with Ethernet can stand in for the NanoPi. The installer knows the
+  pins of the NanoPi M5 and the Raspberry Pi 4 and 5.
 
 ## 📸 Scan
 
-Power the lidar and plug its Ethernet into `eno2`, or set `LIVOX_IFACE` to the port it's in
-(`ip -br link` lists them; on the NanoPi it's usually `eth0`). Then:
+Power the lidar and plug it into the Ethernet port the installer found (`LIVOX_IFACE` in
+`~/.config/cave-mapping/config`; `ip -br link` lists the ports). Then:
 
 ```bash
 scripts/livox/viewer.sh      # check it in Livox Viewer 2; close it before the others
@@ -94,8 +106,8 @@ scripts/livox/slam.sh        # build the map live with FAST-LIO2; Ctrl-C saves <
 ## 🔘 Record button & display
 
 On the rig, a waterproof button starts and stops recording, and a round screen on an ESP32 shows
-how it's going. `install.sh --rig` (or `scripts/rig/setup.sh`) runs both as the `cave-rig`
-service, started at boot.
+how it's going. On a single-board computer, the installer runs both as the `cave-rig` service,
+started at boot.
 
 <img src="docs/assets/display.png" alt="The display's screens: ready, starting, hold still, recording, saving, error, no signal" width="100%">
 
@@ -103,23 +115,25 @@ service, started at boot.
   screen counts down. **Press** again to stop, and wait for _Saving_ to end before pulling the
   battery. Recording stops by itself before the SSD fills up.
 - Settings, such as the pins, the UART, and `RIG_MODE=slam` to build the map as it records, are
-  in `/etc/default/cave-rig`; then `sudo systemctl restart cave-rig`. `journalctl -u cave-rig -f`
-  shows what it's doing. Stop the service to use the scripts by hand.
+  in `~/.config/cave-mapping/config`; then `sudo systemctl restart cave-rig`.
+  `journalctl -u cave-rig -f` shows what it's doing. Stop the service to use the scripts by hand.
 
-Wiring, on the NanoPi M5's 30-pin header (3.3 V logic):
+Wiring, by header pin number (3.3 V logic). On other boards, set `RIG_BUTTON` and `RIG_SERIAL`.
 
-| Header pin                  | To                                      |
-| --------------------------- | --------------------------------------- |
-| 7 (`GPIO4_A5`) and 9 (GND)  | The button                              |
-| 4 (5 V) and 6 (GND)         | The display's 5 V and GND               |
-| 11 (UART8 TX, `/dev/ttyS8`) | The display's RX: GPIO20, UART0's RX    |
-
-Flash the display over USB with [PlatformIO](https://platformio.org), from the repo root:
+| To                        | NanoPi M5 (30-pin)         | Raspberry Pi 4 or 5 (40-pin) |
+| ------------------------- | -------------------------- | ---------------------------- |
+| The button                | 7 (`GPIO4_A5`) and 9 (GND) | 11 (`GPIO17`) and 9 (GND)    |
+| The display's 5 V and GND | 4 and 6                    | 4 and 6                      |
+| The display's RX (GPIO20) | 11 (UART8 TX)              | 8 (UART0 TX)                 |
 
 ```bash
-pio run -t upload                                          # pins and panel: display/include/board.hpp
-scripts/rig/rig.py --button key --serial /dev/ttyACM0      # try it at a desk: Enter is the button
+scripts/rig/flash_display.sh                            # flash the display on USB, from any computer
+scripts/rig/rig.py --button key --serial /dev/ttyACM0   # try it at a desk: Enter is the button
 ```
+
+The installer flashes the display on the rig; the flash script installs
+[PlatformIO](https://platformio.org) if it's missing. The display's pins and panel settings are
+in `display/include/board.hpp`.
 
 ## ✏️ Merge & refine
 
@@ -251,7 +265,7 @@ they make sure the system Python is used.
 
 | Symptom                                                         | Fix                                                                                                            |
 | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `No Ethernet link on eno2`                                      | Power the lidar and plug it into `eno2`, or set `LIVOX_IFACE=<port>`                                           |
+| `No Ethernet link on <port>`                                    | Power the lidar and plug it into that port, or set `LIVOX_IFACE` in `~/.config/cave-mapping/config`            |
 | `No lidar found`                                                | Wait a few seconds after power-on, or pass its IP: `192.168.1.1XX`, XX being the last two digits of its serial |
 | Lidar found but no points, or `bind failed`                     | Close Viewer 2 or the other script. With ufw on: `sudo ufw allow in on eno2 from 192.168.1.0/24`               |
 | `FAST-LIO isn't built`                                          | Re-run `./install.sh`                                                                                          |
@@ -260,7 +274,7 @@ they make sure the system Python is used.
 | A published scan won't open (_Can't download the scan's files_) | `scripts/map_merge_firebase.sh cors`                                                                           |
 | _Sign-in isn't allowed from this address_                       | Add the domain to Firebase Auth's authorized domains; open the editor at `localhost`, not `127.0.0.1`          |
 | `vite: command not found` on Cloudflare                         | Remove `NODE_ENV=production` from the Pages variables                                                          |
-| The display says _No signal_                                    | `journalctl -u cave-rig`; check `RIG_SERIAL` exists (`ls /dev/ttyS*`) and its TX goes to the display's RX      |
+| The display says _No signal_                                    | `scripts/rig/setup.sh --check`, then `journalctl -u cave-rig`; check the TX pin goes to the display's RX       |
 | The button does nothing                                         | `journalctl -u cave-rig` says why; `gpioinfo` lists the line names `RIG_BUTTON` takes                          |
 | The display's colours are inverted, or the picture is mirrored  | `PANEL_INVERT` or `PANEL_ROTATION` in `display/include/board.hpp`, then flash it again                         |
 

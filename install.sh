@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Install Cave Mapping and everything it needs on Ubuntu 24.04 or a derivative (KDE neon, ...).
+# Install Cave Mapping and everything it needs on Ubuntu 24.04 or a derivative (KDE neon, ...):
+# a PC, or the rig's single-board computer (Raspberry Pi, NanoPi, ...) with everything plugged in.
 # Safe to re-run; re-running updates it.
 #
 #   curl -fsSL https://raw.githubusercontent.com/etinaude/cave-mapping/main/install.sh | bash
 #   ./install.sh                          from a clone: installs around it, leaves git alone
-#   ... | bash -s -- --rig, ./install.sh --rig   on the rig: also the record button and display
+#   --rig, --no-rig                       set up the rig's button and display, or don't (default:
+#                                         on a single-board computer only), e.g. | bash -s -- --rig
 #
 #   CAVE_MAPPING_DIR=DIR    where to clone (default ~/cave-mapping)
 #   CAVE_MAPPING_REPO=URL   what to clone (a fork, say)
@@ -15,7 +17,10 @@
 #   - the rig's ROS packages in src/ (scripts/install_deps.sh, scripts/build.sh)
 #   - the Livox SDK, ROS driver, FAST-LIO2 and Viewer 2 under ~/livox (scripts/livox/setup.sh)
 #   - the editor's Python env (~/livox/venv) and interface (scripts/map_merge.sh --setup)
-#   - with --rig, the cave-rig service: the record button and status display (scripts/rig/setup.sh)
+#   - on the rig, the record button and status display, and the display's firmware
+#     (scripts/rig/setup.sh)
+# It works out the lidar's Ethernet port and the board's pins (scripts/machine.sh) and saves them
+# in ~/.config/cave-mapping/config, which re-running keeps.
 set -euo pipefail
 
 REPO=${CAVE_MAPPING_REPO:-https://github.com/etinaude/cave-mapping.git}
@@ -27,11 +32,12 @@ die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 
 # Everything runs from here, so a piped bash has read the whole script before it starts.
 main() {
-  local rig=false arg
+  local rig=auto arg model
   for arg in "$@"; do
     case $arg in
       --rig) rig=true ;;
-      *) die "unknown option $arg (--rig is the only one)" ;;
+      --no-rig) rig=false ;;
+      *) die "unknown option $arg (--rig or --no-rig)" ;;
     esac
   done
   [ "$(id -u)" -ne 0 ] || die "run it as your normal user: it asks for sudo when it needs it"
@@ -90,6 +96,21 @@ main() {
   fi
   cd "$dir"
 
+  step "This computer"
+  # shellcheck source=scripts/machine.sh
+  . scripts/machine.sh
+  cave_config_init
+  cave_config_load
+  model=$(machine_model)
+  if [ "$rig" = auto ]; then
+    rig=false
+    [ -z "$model" ] || rig=true  # a device tree: a single-board computer, so the rig
+  fi
+  echo "${model:-A PC}. The lidar's port: $LIVOX_IFACE. The rig's button and display: $rig."
+  echo "Settings, yours to change: $CAVE_CONFIG"
+  [ -e "/sys/class/net/$LIVOX_IFACE" ] ||
+    echo "There's no port $LIVOX_IFACE: set LIVOX_IFACE in $CAVE_CONFIG to the lidar's (ip -br link)."
+
   step "The rig's ROS packages (sudo, for rosdep)"
   scripts/install_deps.sh
   scripts/build.sh
@@ -106,6 +127,12 @@ main() {
   fi
 
   step "Done"
+  if $rig; then
+    echo "The rig is ready: press the button to record, and again to stop. The display shows"
+    echo "how it's going."
+    scripts/rig/setup.sh --check
+    echo
+  fi
   cat <<EOF
 Cave Mapping is in $dir. Open a new terminal (so bun is on PATH), then:
 
@@ -118,7 +145,7 @@ EOF
     cat <<EOF
 
 ufw is on: if the lidar is found but no points arrive, let its traffic in:
-  sudo ufw allow in on ${LIVOX_IFACE:-eno2} from 192.168.1.0/24 comment 'Livox Mid-360S'
+  sudo ufw allow in on $LIVOX_IFACE from 192.168.1.0/24 comment 'Livox Mid-360S'
 EOF
   fi
 }

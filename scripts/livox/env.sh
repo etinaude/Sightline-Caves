@@ -1,8 +1,10 @@
 # Sourced by scripts/livox/*.sh: where the Livox software lives and how the lidar is wired.
-# Override any LIVOX_* variable from the environment, e.g. LIVOX_IFACE=enx00e04c680001 for a
-# USB-Ethernet adapter.
+# Set any LIVOX_* variable in ~/.config/cave-mapping/config (install.sh saves the lidar's port
+# there), or in the environment for one run, e.g. LIVOX_IFACE=enx00e04c680001 for a USB adapter.
 
 source "$(dirname "${BASH_SOURCE[0]}")/../ros_env.sh"  # system python + ROS 2 Jazzy
+source "$(dirname "${BASH_SOURCE[0]}")/../machine.sh"
+cave_config_load
 
 LIVOX_HOME="${LIVOX_HOME:-$HOME/livox}"         # SDK, driver workspace, Viewer 2, downloads
 LIVOX_IFACE="${LIVOX_IFACE:-eno2}"              # Ethernet port the lidar is plugged into

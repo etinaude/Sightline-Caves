@@ -515,8 +515,27 @@ class Rig:
 
 # --- The service -----------------------------------------------------------------------------
 
+def saved_settings():
+    """The settings install.sh saved for this computer (scripts/machine.sh): KEY=value lines."""
+    default = Path.home() / '.config' / 'cave-mapping' / 'config'
+    settings = {}
+    try:
+        text = Path(os.environ.get('CAVE_MAPPING_CONFIG', default)).read_text()
+    except OSError:
+        return settings
+    for line in text.splitlines():
+        key, sep, value = line.partition('=')
+        if sep and re.fullmatch(r'[A-Z_][A-Z0-9_]*', key):
+            settings[key] = value
+    return settings
+
+
 def main(argv=None):
-    env = os.environ.get
+    saved = saved_settings()
+
+    def env(key, default):  # the environment, then the saved settings, then the default
+        return os.environ.get(key, saved.get(key, default))
+
     p = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     p.add_argument('--button', default=env('RIG_BUTTON', 'GPIO4_A5'),
                    help='GPIO line name or CHIP:OFFSET; key = Enter; none (default %(default)s)')
