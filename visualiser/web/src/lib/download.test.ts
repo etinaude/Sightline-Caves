@@ -390,6 +390,9 @@ describe('README', () => {
 		expect(r).toStartWith(
 			'Cave 1\nSome cave · saved 2026-12-05 14:03\nhttps://site.test/scans/abc\n\nDownloaded 2026-12-06. Units are metres.'
 		);
+		expect(readme(scan({ cave: 'Cave 1' }), names(), '', now)).toStartWith(
+			'Cave 1\nsaved 2026-12-05 14:03\n'
+		);
 		for (const s of [
 			'Cave 1.laz           Every point: 1,234,567 points, LAZ.',
 			'The small copy: 150,000 points',

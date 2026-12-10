@@ -108,12 +108,12 @@ def test_edit_a_final_scan_and_save_it_twice(site, root):
     sid = prepared(site, 'big_room')
     before, original = snapshot(root), snapshot(root / 'big_room')
     status, body = call(site, f'library/{sid}/edit', 'POST')
-    assert status == 200 and body['suggested'] == 'big_room_2' and server.ID.match(body['id'])
+    assert status == 200 and body['suggested'] == 'Migovec_2' and server.ID.match(body['id'])
     assert snapshot(root) == before  # opening it wrote nothing in out_root
     job = body['id']
 
     s = call(site, f'jobs/{job}')[1]
-    assert s['source'] == {'id': sid, 'name': 'big_room', 'kind': 'final'}
+    assert s['source'] == {'id': sid, 'name': 'Migovec', 'kind': 'final'}  # named by its cave
     assert (s['state'], s['task'], s['progress'], s['view'], s['saved']) == (
         'done', 'merge', 1.0, True, None)
     assert s['result'] == {'out_dir': None, 'report': MERGE, 'labels': ['a.pcd', 'b.pcd'],
@@ -162,8 +162,8 @@ def test_edit_a_final_scan_and_save_it_twice(site, root):
     assert snapshot(root / 'big_room') == original  # the scan edited is as it was
     kinds = {s.rel: s.kind for s in site.library.refresh()}
     assert kinds['big_room_2'] == kinds['big_room_3'] == 'final'
-    # Opened again, the next free name.
-    assert call(site, f'library/{sid}/edit', 'POST')[1]['suggested'] == 'big_room_4'
+    # Opened again, the next free name after its cave's.
+    assert call(site, f'library/{sid}/edit', 'POST')[1]['suggested'] == 'Migovec_2'
 
 
 def test_edit_a_merge_and_a_session(site, root):

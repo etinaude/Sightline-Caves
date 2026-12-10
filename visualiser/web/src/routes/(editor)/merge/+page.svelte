@@ -15,7 +15,7 @@
 	import { savedId } from '#lib/library.svelte.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import { NO_PUBLISHING, openedTab, tabFromUrl, type TabIdT, type TabT } from '#lib/tabs.ts';
-	import { view } from '#lib/view.svelte.ts';
+	import { pointsAndSize, view } from '#lib/view.svelte.ts';
 
 	let panelHidden = $state(false);
 	let panelWidth = $state(0);
@@ -188,6 +188,7 @@
 	{:else if view.header}
 		<ViewControls header={view.header} />
 		<Tools />
+		<p class="hint">{pointsAndSize(view.header.total, view.header)}</p>
 	{/if}
 </Panel>
 

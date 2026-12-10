@@ -1,7 +1,8 @@
 <script lang="ts">
-	// What's known about a saved scan, online or on this computer.
+	// What's known about a saved scan, online or on this computer: the Info tab's Details.
 	import FitTable from '#lib/components/FitTable.svelte';
-	import type { ReportT, WallsInfoT } from '#lib/types/types.ts';
+	import type { ReportT, ViewHeaderT, WallsInfoT } from '#lib/types/types.ts';
+	import { pointsAndSize } from '#lib/view.svelte.ts';
 
 	let {
 		merge,
@@ -9,7 +10,8 @@
 		trims,
 		removed = null,
 		walls,
-		levelled
+		levelled,
+		header = null
 	}: {
 		merge: ReportT | null;
 		points: number | null;
@@ -17,16 +19,17 @@
 		removed?: number | null; // stray points the trims removed, when known
 		walls: WallsInfoT | null;
 		levelled: boolean;
+		header?: ViewHeaderT | null; // its view, once loaded: how big it is
 	} = $props();
 </script>
 
 <section>
-	<h2>About</h2>
+	<h2>Details</h2>
 	{#if merge?.files?.length}
 		<FitTable report={merge} />
 	{/if}
 	<ul>
-		{#if points !== null}<li>{points.toLocaleString()} points</li>{/if}
+		{#if points !== null}<li>{pointsAndSize(points, header)}</li>{/if}
 		{#if trims}
 			<li>
 				Trimmed {trims === 1 ? 'once' : `${trims} times`}{removed !== null

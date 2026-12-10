@@ -1,10 +1,10 @@
-"""A scan's Info (the Info tab): what it's called, which cave, notes, and about the cave: where
+"""A scan's Info (the Info tab): which cave (its name too), notes, and about the cave: where
 the entrance is, a photo of it, a description, tags and files added to it; and its markers (the
 Publish tab): named spots, with photos taken there. They're kept in the scan's own folder (a loose
 cloud, which shares its folder with others, keeps them beside it under its file name instead:
 cave.pcd.info.json, cave.pcd.markers.json, cave.pcd.photos/…; see Place):
 
-    info.json       {"name": str, "cave": str, "notes": str, "description": str, "tags": [id],
+    info.json       {"cave": str, "notes": str, "description": str, "tags": [id],
                      "entrance": {"lat", "lon", "alt"} | null, "photo": "entrance.webp" | null,
                      "entrance_online": "exact" | "approximate" | "none"}
     entrance.webp   the photo, at most about 1600 px (entrance.jpg from a browser without WebP)
@@ -15,9 +15,9 @@ cave.pcd.info.json, cave.pcd.markers.json, cave.pcd.photos/…; see Place):
     markers.csv     the same, for a spreadsheet
     photos/         the markers' photos, named by add_marker_photo
 
-name, cave and notes, when info.json has them, are the scan's own (library.py), in place of
-report.json's from its save: a cave of '' is no cave, but a name of '' is the save's name again.
-A new scan saved from this one (Save as a new scan) takes the rest, not the name.
+cave and notes, when info.json has them, are the scan's own (library.py), in place of
+report.json's from its save: a cave of '' is no cave. A scan is named by its cave (library.py
+Scan.name), so a new scan saved from this one (Save as a new scan) takes its name with the rest.
 
 Markers are placed on the Publish tab, as they go online with what's shown there rather than with
 the points. A new scan saved from this one takes them as they are then (finish.py save, which turns
@@ -51,7 +51,7 @@ DEFAULT_SHARE = 'approximate'
 TAG = re.compile(r'^[a-z0-9][a-z0-9-]{0,31}$')
 MAX_TAGS = 32
 MAX_DESCRIPTION = 5000
-TEXTS = {'name': 200, 'cave': 200, 'notes': 5000}  # the details, and their most characters
+TEXTS = {'cave': 200, 'notes': 5000}  # the details, and their most characters
 FILES = 'attachments'        # the folder of files added to the Info
 FILE_MAX = 500 << 20         # bytes in one file
 MAX_FILES = 100
@@ -74,7 +74,7 @@ class InfoError(Exception):
 
 
 def empty():
-    return {'name': None, 'cave': None, 'notes': None, 'description': '', 'tags': [],
+    return {'cave': None, 'notes': None, 'description': '', 'tags': [],
             'entrance': None, 'photo': None, 'entrance_online': DEFAULT_SHARE}
 
 
@@ -117,8 +117,8 @@ def _text(value, most):
 
 
 def normalise(raw):
-    """info.json as read: what's usable of it, with defaults for the rest. A detail (name, cave,
-    notes) it doesn't have is None: the save's (report.json) stands."""
+    """info.json as read: what's usable of it, with defaults for the rest. A detail (cave, notes)
+    it doesn't have is None: the save's (report.json) stands."""
     raw = raw if isinstance(raw, dict) else {}
     photo = raw.get('photo')
     share = raw.get('entrance_online')
@@ -371,9 +371,8 @@ def link_or_copy(src, dest):
 
 def copy(src, dest):
     """Carry a scan's info (from its folder, or a Place) over to a new scan saved from it, in the
-    folder dest (Save as a new scan): info.json but its name (the new scan is named as saved), its
-    photo and its files (linked where they can be: they're never changed in place). True if there
-    was any."""
+    folder dest (Save as a new scan): info.json, its photo and its files (linked where they can
+    be: they're never changed in place). True if there was any."""
     if not src:
         return False
     src, to = _at(src), Place(dest)
@@ -382,9 +381,7 @@ def copy(src, dest):
     if not has_info and not names:
         return False
     if has_info:
-        raw = _raw(src)
-        raw.pop('name', None)
-        _put_json(to.path(FILE), raw)
+        _put_json(to.path(FILE), _raw(src))
         photo = (read(src) or {}).get('photo')
         if photo:
             shutil.copyfile(src.path(photo), to.path(photo))

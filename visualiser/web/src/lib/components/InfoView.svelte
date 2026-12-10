@@ -1,5 +1,6 @@
 <script lang="ts">
-	// A scan's Info, read-only. Its name and cave are the panel's title, so aren't repeated here.
+	// A scan's Info, read-only. Its cave is the panel's title (the scan's name), so isn't repeated
+	// here.
 	import EntranceMap from '#lib/components/EntranceMap.svelte';
 	import Tag from '#lib/components/Tag.svelte';
 	import { fmtSize } from '#lib/files.ts';
@@ -45,14 +46,6 @@
 	</section>
 {/if}
 
-{#if photo}
-	<section class="photo">
-		<a href={photo} target="_blank" rel="noopener" title="The photo at full size">
-			<img src={photo} alt="The cave's entrance" />
-		</a>
-	</section>
-{/if}
-
 {#if tags.length}
 	<section>
 		<ul class="tags" aria-label="Tags">
@@ -82,6 +75,11 @@
 	{:else}
 		<p class="hint">{noEntrance}</p>
 	{/if}
+	{#if photo}
+		<a class="photo" href={photo} target="_blank" rel="noopener" title="The photo at full size">
+			<img src={photo} alt="The cave's entrance" />
+		</a>
+	{/if}
 </section>
 
 {#if files.length}
@@ -107,16 +105,15 @@
 	}
 
 	.photo {
-		a {
-			display: block;
-			border-radius: $radius;
-			overflow: hidden;
-			border: 1px solid $line;
+		display: block;
+		margin-top: 10px;
+		border-radius: $radius;
+		overflow: hidden;
+		border: 1px solid $line;
 
-			&:focus-visible {
-				outline: 2px solid $accent;
-				outline-offset: 2px;
-			}
+		&:focus-visible {
+			outline: 2px solid $accent;
+			outline-offset: 2px;
 		}
 
 		img {

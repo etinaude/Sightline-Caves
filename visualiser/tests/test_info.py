@@ -39,7 +39,7 @@ def test_info_round_trip(site, root):
     status, body = send(site, f'library/{sid("big_room")}/info')
     assert status == 200
     assert body == {'info': None, 'info_photo': None, 'info_files': [], 'info_problem': None,
-                    'info_writable': True, 'name': 'big_room', 'cave': 'Migovec', 'notes': None,
+                    'info_writable': True, 'name': 'Migovec', 'cave': 'Migovec', 'notes': None,
                     'tags': []}
     detail = send(site, f'library/{sid("big_room")}')[1]
     assert (detail['info'], detail['info_writable'], detail['tags']) == (None, True, [])
@@ -48,7 +48,7 @@ def test_info_round_trip(site, root):
     status, body = send(site, f'library/{sid("big_room")}/info', 'PUT', INFO)
     assert status == 200, body
     assert body['info'] == {
-        'name': None, 'cave': None, 'notes': None,
+        'cave': None, 'notes': None,
         'description': 'Shakehole by the wall, then a crawl.', 'tags': ['wet', 'squeeze'],
         'entrance': {'lat': 51.2345679, 'lon': -2.3456, 'alt': 312.0}, 'photo': None,
         'entrance_online': 'exact'}
@@ -66,7 +66,7 @@ def test_info_round_trip(site, root):
     # Keys a later version adds are kept; the defaults fill what's missing.
     (folder / 'info.json').write_text(json.dumps({'tags': ['bats'], 'zip': {'v': 2}}))
     assert send(site, f'library/{sid("big_room")}/info')[1]['info'] == {
-        'name': None, 'cave': None, 'notes': None, 'description': '', 'tags': ['bats'],
+        'cave': None, 'notes': None, 'description': '', 'tags': ['bats'],
         'entrance': None, 'photo': None, 'entrance_online': 'approximate'}
     status, body = send(site, f'library/{sid("big_room")}/info', 'PUT',
                         {'description': 'x', 'tags': [], 'entrance': None})
@@ -85,9 +85,8 @@ def test_info_is_checked(site, root):
                 {**INFO, 'description': 5},
                 {**INFO, 'description': 'x' * 5001},
                 {**INFO, 'entrance_online': 'public'},
-                {**INFO, 'name': 5},
                 {**INFO, 'cave': ['Migovec']},
-                {**INFO, 'name': 'x' * 201},
+                {**INFO, 'cave': 'x' * 201},
                 {**INFO, 'notes': 'x' * 5001}):
         status, body = send(site, f'library/{sid("big_room")}/info', 'PUT', bad)
         assert status == 400, (bad, body)
@@ -271,7 +270,7 @@ def test_a_loose_cloud_keeps_its_markers_beside_it(site, root, tmp_path):
 
 def test_save_as_a_new_scan_carries_the_info_over(site, root):
     scan = prepared(site, 'big_room')
-    send(site, f'library/{scan}/info', 'PUT', {**INFO, 'name': 'The Big Room', 'cave': 'Xitu'})
+    send(site, f'library/{scan}/info', 'PUT', {**INFO, 'cave': 'Xitu'})
     send(site, f'library/{scan}/info/photo', 'PUT', raw=WEBP)
     send(site, f'library/{scan}/info/files/survey.pdf', 'PUT', raw=b'%PDF')
     job = send(site, f'library/{scan}/edit', 'POST', {})[1]['id']
@@ -281,19 +280,19 @@ def test_save_as_a_new_scan_carries_the_info_over(site, root):
     finished(site, job)
     new = root / 'big_room_2'
     saved = json.loads((new / 'info.json').read_text())
-    assert saved['tags'] == ['starter'] and saved['cave'] == 'Xitu' and 'name' not in saved
+    assert saved['tags'] == ['starter'] and saved['cave'] == 'Xitu'
     assert (new / 'entrance.webp').read_bytes() == WEBP
     assert (new / 'attachments' / 'survey.pdf').read_bytes() == b'%PDF'
     detail = send(site, f'library/{sid("big_room_2")}')[1]
     assert detail['info']['photo'] == 'entrance.webp' and detail['tags'] == ['starter']
-    assert detail['name'] == 'big_room_2' and detail['cave'] == 'Xitu'  # named as saved
+    assert detail['name'] == 'Xitu' and detail['cave'] == 'Xitu'  # named by its cave
     assert [f['name'] for f in detail['info_files']] == ['survey.pdf']
     assert {'info.json', 'entrance.webp'} <= {f['name'] for f in detail['files']}
 
 
 def test_the_details_are_the_scans_own(site, root):
-    """Name, cave and notes set in Info are the scan's, in place of its save's; a cave cleared
-    there is none, and a name cleared is the saved one again."""
+    """Cave and notes set in Info are the scan's, in place of its save's, and it's named by its
+    cave; a cave cleared there is none, and it's then named as saved."""
     report = root / 'big_room' / 'report.json'
     data = json.loads(report.read_text())
     report.write_text(json.dumps({**data, 'cave': 'Migovec', 'notes': 'From the save'}))
@@ -303,21 +302,21 @@ def test_the_details_are_the_scans_own(site, root):
         s = {s['folder']: s for s in send(site, 'library')[1]['scans']}['big_room']
         return s['name'], s['cave'], s['notes']
 
-    assert listed() == ('big_room', 'Migovec', 'From the save')
+    assert listed() == ('Migovec', 'Migovec', 'From the save')
     status, body = send(site, f'library/{scan}/info', 'PUT',
-                        {**INFO, 'name': ' Big Room ', 'cave': 'Vrtiglavica', 'notes': 'Trip 3'})
+                        {**INFO, 'cave': ' Vrtiglavica ', 'notes': 'Trip 3'})
     assert status == 200, body
-    assert (body['name'], body['cave'], body['notes']) == ('Big Room', 'Vrtiglavica', 'Trip 3')
-    assert body['info']['name'] == 'Big Room'
-    assert listed() == ('Big Room', 'Vrtiglavica', 'Trip 3')
+    assert (body['name'], body['cave'], body['notes']) == ('Vrtiglavica', 'Vrtiglavica', 'Trip 3')
+    assert 'name' not in body['info']
+    assert listed() == ('Vrtiglavica', 'Vrtiglavica', 'Trip 3')
     detail = send(site, f'library/{scan}')[1]
-    assert detail['name'] == 'Big Room' and detail['saved_name'] == 'big_room'
+    assert detail['name'] == 'Vrtiglavica' and detail['saved_name'] == 'big_room'
 
     # A save from an older page (no details) keeps them.
     send(site, f'library/{scan}/info', 'PUT', INFO)
     assert listed()[1] == 'Vrtiglavica'
     body = send(site, f'library/{scan}/info', 'PUT',
-                {**INFO, 'name': '', 'cave': '', 'notes': None})[1]
+                {**INFO, 'cave': '', 'notes': None})[1]
     assert (body['name'], body['cave'], body['notes']) == ('big_room', None, None)
     assert listed() == ('big_room', None, None)
     assert json.loads(report.read_text())['cave'] == 'Migovec'  # the save's is as it was

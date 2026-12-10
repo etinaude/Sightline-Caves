@@ -19,7 +19,6 @@
 	import Viewport from '#lib/components/Viewport.svelte';
 	import { fmtSize } from '#lib/files.ts';
 	import { configured, fbMessage, NOT_SET_UP } from '#lib/firebase.ts';
-	import { hasOnlineInfo } from '#lib/info.ts';
 	import { openedTab, tabFromUrl, VISITOR_TABS, type TabIdT, type TabT } from '#lib/tabs.ts';
 	import { asMarkers, tools } from '#lib/tools.svelte.ts';
 	import type { AlertT, CloudScanT } from '#lib/types/types.ts';
@@ -39,7 +38,7 @@
 	let tabs = $derived<TabT[]>(
 		account.owner
 			? [...VISITOR_TABS, { id: 'edit', label: 'Edit' }, { id: 'publish', label: 'Publish' }]
-			: scan && hasOnlineInfo(scan)
+			: scan
 				? VISITOR_TABS
 				: []
 	);
@@ -145,8 +144,11 @@
 		{/if}
 	</div>
 	{#if scan}
+		<!-- The cave, unless it's the name already (scans are named by their cave). -->
 		<p class="hint">
-			{[scan.cave, scan.savedAt?.replace('T', ' ').slice(0, 16)].filter(Boolean).join(' · ')}
+			{[scan.cave !== scan.name && scan.cave, scan.savedAt?.replace('T', ' ').slice(0, 16)]
+				.filter(Boolean)
+				.join(' · ')}
 		</p>
 	{/if}
 {/snippet}
@@ -181,19 +183,18 @@
 			<Tools />
 			{#if tools.markers.length}<Markers />{/if}
 		{/if}
-		{#if scan}
-			<ScanAbout
-				merge={scan.merge}
-				points={scan.points}
-				trims={scan.trims}
-				walls={scan.walls}
-				levelled={scan.levelled}
-			/>
-		{/if}
 	{/if}
 
 	{#if scan && shownTab === 'info'}
 		<CloudInfo {scan} />
+		<ScanAbout
+			merge={scan.merge}
+			points={scan.points}
+			trims={scan.trims}
+			walls={scan.walls}
+			levelled={scan.levelled}
+			header={view.header}
+		/>
 	{/if}
 
 	{#if scan && account.owner}

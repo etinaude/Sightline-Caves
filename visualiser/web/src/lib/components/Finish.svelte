@@ -166,7 +166,7 @@
 		</div>
 		<p class="hint">
 			{session.source
-				? 'It keeps this scan’s Info (cave, notes, photo, files…), named as saved.'
+				? 'It keeps this scan’s Info (cave, description, photo, files…).'
 				: 'Its cave, notes and the rest go in its Info tab, once saved.'}
 		</p>
 		{#if job.saved}

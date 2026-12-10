@@ -246,7 +246,8 @@ export function readme(
 
 	out.push(scan.name);
 	const saved = scan.savedAt ? `saved ${scan.savedAt.replace('T', ' ').slice(0, 16)}` : null;
-	const sub = [scan.cave, saved].filter(Boolean).join(' · ');
+	// The cave, unless it's the name already (scans are named by their cave).
+	const sub = [scan.cave !== scan.name && scan.cave, saved].filter(Boolean).join(' · ');
 	if (sub) out.push(sub);
 	if (link) out.push(link);
 	out.push('', `Downloaded ${day(now)}. Units are metres.`, '', 'FILES');
