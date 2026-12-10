@@ -197,7 +197,7 @@
 		<h2>Keys</h2>
 		<dl>
 			{#each Object.entries(KEYS) as [id, k] (id)}
-				{#if tools.editable || (id !== 'marker' && id !== 'level')}
+				{#if (id !== 'marker' || tools.canMark) && (id !== 'level' || tools.canLevel)}
 					<dt><kbd>{k.keys}</kbd></dt>
 					<dd>{k.what}</dd>
 				{/if}

@@ -4,7 +4,6 @@
 	import Alert from '#lib/components/Alert.svelte';
 	import FileList from '#lib/components/FileList.svelte';
 	import Finish from '#lib/components/Finish.svelte';
-	import Markers from '#lib/components/Markers.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import Progress from '#lib/components/Progress.svelte';
 	import Result from '#lib/components/Result.svelte';
@@ -16,7 +15,6 @@
 	import { savedId } from '#lib/library.svelte.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import { NO_PUBLISHING, openedTab, tabFromUrl, type TabIdT, type TabT } from '#lib/tabs.ts';
-	import { tools } from '#lib/tools.svelte.ts';
 	import { view } from '#lib/view.svelte.ts';
 
 	let panelHidden = $state(false);
@@ -187,13 +185,9 @@
 		{#if session.stage}
 			<Finish stage={session.stage} />
 		{/if}
-		{#if view.header}
-			<Markers editable />
-		{/if}
 	{:else if view.header}
 		<ViewControls header={view.header} />
 		<Tools />
-		{#if tools.markers.length}<Markers editable={false} />{/if}
 	{/if}
 </Panel>
 

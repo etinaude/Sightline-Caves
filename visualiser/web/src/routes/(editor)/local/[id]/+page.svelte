@@ -5,7 +5,7 @@
 	import { onDestroy, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { account } from '#lib/account.svelte.ts';
-	import { api, apiBuffer, apiJson, jobPhotos, message, scanPhotos, tokenUrl } from '#lib/api.ts';
+	import { api, apiBuffer, apiJson, message, scanPhotos, tokenUrl } from '#lib/api.ts';
 	import { cloud } from '#lib/cloud.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
 	import Finish from '#lib/components/Finish.svelte';
@@ -33,7 +33,7 @@
 	} from '#lib/tabs.ts';
 	import { asMarkers, tools, type MarkerT } from '#lib/tools.svelte.ts';
 	import type { AlertT, BuildT, MeshHeaderT, ScanDetailT, ViewHeaderT } from '#lib/types/types.ts';
-	import { load, view } from '#lib/view.svelte.ts';
+	import { view } from '#lib/view.svelte.ts';
 
 	const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -156,7 +156,8 @@
 		}
 	}
 
-	// The markers get a scope of their own while editing, so ones added survive a reload.
+	// The edit gets a scope of its own, for its measurements and levelling. Its markers are the
+	// scan's, only shown: they're changed on the Publish page, and a save takes them as they are.
 	async function startEditing(scanId: string) {
 		editFor = scanId;
 		const d = detail;
@@ -165,9 +166,7 @@
 			if (!(await session.resume(scanId))) await session.edit(d);
 			if (editFor !== scanId) return;
 			session.onScreen = true;
-			const scope = `edit:${scanId}`;
-			const kept = load<{ markers?: MarkerT[] }>(scope, 'notes')?.markers;
-			tools.setScope(scope, true, kept ? null : markers, jobPhotos(session.jobId!));
+			tools.setScope(`edit:${scanId}`, true, markers, scanPhotos(scanId));
 		} catch (err) {
 			if (editFor === scanId) {
 				editFor = null;
@@ -245,7 +244,6 @@
 	{#if shownTab === 'edit'}
 		{#if editing && session.stage}
 			<Finish stage={session.stage} />
-			<Markers editable />
 		{:else if canEdit && !error}
 			<section><p class="hint">Opening it for editing…</p></section>
 		{/if}
@@ -265,7 +263,7 @@
 		{#if view.header}
 			<ViewControls header={view.header} />
 			<Tools />
-			{#if tools.markers.length}<Markers editable={false} />{/if}
+			{#if tools.markers.length}<Markers />{/if}
 		{/if}
 
 		<ScanAbout

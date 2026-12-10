@@ -1,8 +1,10 @@
 // The tools that take clicks on the map: measuring, markers, levelling from three floor points,
 // and placing a cross-section. One at a time; Esc always leaves. Measurements and markers are in
-// map coordinates and remembered per map for this browser tab; markers go into the final scan.
-// A marker can have photos: kept by name, wherever the map's PhotoStoreT says.
+// map coordinates. Measurements are remembered per map for this browser tab. Markers are the
+// scan's, kept wherever the map's MarkerStoreT says: they're changed only on the Publish page, as
+// they go online with what's shown there, not with the points. A marker can have photos, by name.
 import { smallPhoto } from '#lib/files.ts';
+import type { SavedMarkerT } from '#lib/types/types.ts';
 import { load, save, view } from '#lib/view.svelte.ts';
 import { split, upFromPoints, vec, type Vec3T } from '#lib/viewer/coords.ts';
 import type { PickT } from '#lib/viewer/viewer.ts';
@@ -11,15 +13,19 @@ export type ToolT = 'none' | 'measure' | 'marker' | 'level' | 'section';
 export type MeasureT = { id: number; points: Vec3T[] };
 export type MarkerT = { id: number; name: string; note: string; p: Vec3T; photos: string[] };
 
-// Where a map's marker photos are: a link to each, by its name, and (on a map whose markers can be
-// changed) where a new one is sent, which answers with the name it's kept under.
-export type PhotoStoreT = { url: (name: string) => string; add?: (photo: Blob) => Promise<string> };
+// Where a map's markers are: a link to each photo, by its name; and, where they can be changed,
+// where a new photo is sent (which answers with the name it's kept under) and where they're kept.
+export type MarkerStoreT = {
+	url: (name: string) => string;
+	add?: (photo: Blob) => Promise<string>;
+	save?: (markers: SavedMarkerT[]) => Promise<void>;
+};
 
 // A measurement's name, on the map and in the list: A to Z, then A1 to Z1, and so on.
 export const letter = (i: number) =>
 	String.fromCharCode(65 + (i % 26)) + (i >= 26 ? Math.floor(i / 26) : '');
 
-export const MARKER_PHOTOS = 50; // photos on one marker, at most (server.py's)
+export const MARKER_PHOTOS = 50; // photos on one marker, at most (info.py's)
 
 // A camera, as an SVG path on a 24 px grid (drawn with a stroke): a marker with photos.
 export const CAMERA =
@@ -54,45 +60,50 @@ class Tools {
 	levelPoints = $state.raw<Vec3T[]>([]);
 	levelTilt = $state<number | null>(null); // degrees the last levelling turned the map by
 	note = $state(''); // a short message over the view
-	editable = $state(true); // markers and levelling can be changed: not a saved scan's, nor in View
-	photos = $state.raw<PhotoStoreT | null>(null); // where this map's marker photos are
+	canLevel = $state(true); // a map being edited, outside its View tab
+	canMark = $state(false); // markers can be changed: the Publish page's, signed in
+	store = $state.raw<MarkerStoreT | null>(null); // where this map's markers are
 	adding = $state(0); // photos being made small and sent
+	saving = $state(false); // markers being kept
 	photoError = $state<string | null>(null);
+	saveError = $state<string | null>(null);
 	showing = $state.raw<{ id: number; i: number } | null>(null); // the marker photo open
 
 	#scope = '';
-	#own = true; // the markers are this map's, kept with it (not a saved scan's, read-only)
-	#locked = false; // the View tab of a map being edited: looking only
+	#levels = true; // the map can be levelled: one being edited
+	#locked = false; // looking only (lock)
 	#nextId = 1;
 	#noteTimer: ReturnType<typeof setTimeout> | undefined;
-	#photoRun = 0; // photos still being sent belong to this map while it's the same
+	#run = 0; // photos being sent, and markers being kept, belong to this map while it's the same
+	#keepAgain = false; // the markers changed while being kept
 
 	constructor() {
 		view.onClick = (hit) => this.#click(hit);
 	}
 
-	// A new map: its own measurements and markers (a saved scan's markers, read-only), and where
-	// their photos are.
+	// A new map: its own measurements, and the scan's markers (none for a new merge) with where
+	// they're kept. levels: it's being edited, so it can be levelled.
 	setScope(
 		scope: string,
-		editable: boolean,
-		markers: MarkerT[] | null = null,
-		photos: PhotoStoreT | null = null
+		levels: boolean,
+		markers: MarkerT[] = [],
+		store: MarkerStoreT | null = null
 	) {
 		this.use('none');
 		this.#scope = scope;
-		this.#own = editable;
-		this.editable = editable && !this.#locked;
-		const saved = load<{ measures: MeasureT[]; markers?: MarkerT[] }>(scope, 'notes');
-		this.measures = saved?.measures ?? [];
-		this.markers = (markers ?? saved?.markers ?? []).map((m) => ({ ...m, photos: m.photos ?? [] }));
+		this.#levels = levels;
+		this.store = store;
+		this.#allow();
+		this.measures = load<{ measures: MeasureT[] }>(scope, 'notes')?.measures ?? [];
+		this.markers = markers.map((m) => ({ ...m }));
 		this.#nextId =
 			Math.max(0, ...this.measures.map((m) => m.id), ...this.markers.map((m) => m.id)) + 1;
 		this.levelTilt = null;
-		this.photos = photos;
-		this.#photoRun++;
+		this.#run++;
 		this.adding = 0;
-		this.photoError = null;
+		this.saving = false;
+		this.#keepAgain = false;
+		this.photoError = this.saveError = null;
 		this.showing = null;
 	}
 
@@ -106,21 +117,52 @@ class Tools {
 	}
 
 	#store() {
-		const notes = $state.snapshot({ measures: this.measures, markers: this.markers });
-		save(this.#scope, 'notes', this.#own ? notes : { measures: notes.measures });
+		save(this.#scope, 'notes', { measures: $state.snapshot(this.measures) });
 	}
 
-	// The View tab (on): the markers and levelling stay as they are, whatever the map.
+	// Markers changed: kept where the store says, one save at a time, then the latest again if
+	// they changed meanwhile, so the last one kept is them as they are.
+	async #keep() {
+		const save = this.store?.save;
+		if (!save) return;
+		if (this.saving) {
+			this.#keepAgain = true;
+			return;
+		}
+		const run = this.#run;
+		this.saving = true;
+		try {
+			do {
+				this.#keepAgain = false;
+				const list = $state.snapshot(this.markers);
+				await save(list.map(({ name, note, p, photos }) => ({ name, note, p, photos })));
+			} while (this.#keepAgain && run === this.#run);
+			if (run === this.#run) this.saveError = null;
+		} catch (err) {
+			const why = err instanceof Error ? err.message : String(err);
+			if (run === this.#run) this.saveError = `Couldn’t keep the markers: ${why}`;
+		} finally {
+			if (run === this.#run) this.saving = false;
+		}
+	}
+
+	// Looking only (on): the View tab of a map being edited, or the Publish page signed out.
 	lock(on: boolean) {
 		this.#locked = on;
-		this.editable = this.#own && !on;
-		if (!this.editable && (this.tool === 'marker' || this.tool === 'level')) this.use('none');
+		this.#allow();
+	}
+
+	#allow() {
+		this.canLevel = this.#levels && !this.#locked;
+		this.canMark = Boolean(this.store?.save) && !this.#locked;
+		if ((this.tool === 'marker' && !this.canMark) || (this.tool === 'level' && !this.canLevel))
+			this.use('none');
 	}
 
 	// Switch to a tool, or (the same one again, or 'none') back to just looking.
 	use(tool: ToolT) {
 		if (tool !== 'none' && (!view.header || view.flying)) return;
-		if ((tool === 'marker' || tool === 'level') && !this.editable) return;
+		if ((tool === 'marker' && !this.canMark) || (tool === 'level' && !this.canLevel)) return;
 		this.#finishDrawing();
 		this.pending = null;
 		this.levelPoints = [];
@@ -223,7 +265,7 @@ class Tools {
 			photos: []
 		});
 		this.pending = null;
-		this.#store();
+		this.#keep();
 		if (photos.length) this.addPhotos(id, photos);
 	}
 
@@ -234,28 +276,28 @@ class Tools {
 	renameMarker(id: number, name: string) {
 		const m = this.#marker(id);
 		if (m && name.trim()) m.name = name.trim();
-		this.#store();
+		this.#keep();
 	}
 
 	removeMarker(id: number) {
 		this.markers = this.markers.filter((m) => m.id !== id);
 		if (this.showing?.id === id) this.showing = null;
-		this.#store();
+		this.#keep();
 	}
 
 	get canAddPhotos() {
-		return this.editable && Boolean(this.photos?.add);
+		return this.canMark && Boolean(this.store?.add);
 	}
 
 	photoUrl(name: string) {
-		return this.photos?.url(name) ?? '';
+		return this.store?.url(name) ?? '';
 	}
 
 	// Photos for a marker, each made small, sent, then put on it, in the order chosen.
 	async addPhotos(id: number, files: File[]) {
-		const add = this.photos?.add;
-		if (!add || !this.editable || !files.length) return;
-		const run = this.#photoRun;
+		const add = this.store?.add;
+		if (!add || !this.canMark || !files.length) return;
+		const run = this.#run;
 		this.photoError = null;
 		this.adding += files.length;
 		for (const [i, file] of files.entries()) {
@@ -265,13 +307,13 @@ class Tools {
 				if (m.photos.length >= MARKER_PHOTOS)
 					throw new Error(`a marker takes ${MARKER_PHOTOS} photos at most`);
 				const name = await add(await smallPhoto(file));
-				if (run !== this.#photoRun) return; // another map now
+				if (run !== this.#run) return; // another map now
 				const now = this.#marker(id);
 				if (!now) throw new Error('its marker was deleted');
 				now.photos.push(name);
-				this.#store();
+				this.#keep();
 			} catch (err) {
-				if (run !== this.#photoRun) return;
+				if (run !== this.#run) return;
 				const why = err instanceof Error ? err.message : String(err);
 				this.photoError = `Couldn’t add ${file.name}: ${why}`;
 				if (!this.markers.some((x) => x.id === id)) {
@@ -285,9 +327,9 @@ class Tools {
 
 	removePhoto(id: number, name: string) {
 		const m = this.#marker(id);
-		if (!m || !this.editable) return;
+		if (!m || !this.canMark) return;
 		m.photos = m.photos.filter((n) => n !== name);
-		this.#store();
+		this.#keep();
 		const s = this.showing;
 		if (s?.id === id)
 			this.showing = m.photos.length ? { id, i: Math.min(s.i, m.photos.length - 1) } : null;

@@ -8,12 +8,11 @@ Pages; it has no server of ours.)
 After a merge, the Finish tools work on it in steps, each a `finish.py --json` subprocess: trim
 stray points (a new stage of the map, which Undo drops), make walls (a mesh on the current
 stage), and save the current stage, with its walls, as the final scan in a named folder.
-Photos added to markers are sent here as they're added (made small by the page), kept in the
-job's photos/ folder, and copied into the saved scan's own photos/ with the markers that have them.
 
 The Scans page lists the scans saved in out_root and opens them view-only (library.py): nothing
-it asks for writes there, but for a scan's Info (info.json, its entrance photo and files, or a
-loose cloud's beside it: info.py).
+it asks for writes there, but for a scan's Info and markers (info.json, markers.json, their
+photos and files, or a loose cloud's beside it: info.py). Markers are placed on the Publish page,
+their photos sent here as they're added (made small by the page).
 Their view files are made in a cache folder by `viewdata.py build` subprocesses, one at a time
 and at low priority. A scan can also be opened to edit: a job like a merge's, whose one stage is
 the scan as saved (shown from its view files), finished with the same tools and saved, like any
@@ -72,7 +71,6 @@ VERBS = {'merge': 'merge', 'trim': 'trim', 'walls': 'make the walls', 'save': 's
 PUBLISH_FILES = ('raw.laz', 'small.laz', 'small.ply', 'view.json', 'view.bin.gz', 'mesh.json',
                  'mesh.bin.gz', 'thumb.png', 'manifest.json')
 PUBLISH_LIMIT = 10 << 30  # bytes of publish copies kept, least recently used go first
-MARKER_PHOTOS = 50  # photos on one marker, at most
 # A photo's name never changes what it shows (a new photo gets a new name), so it's kept.
 PHOTO_CACHE = 'private, max-age=31536000, immutable'
 
@@ -90,7 +88,6 @@ class Job:
         self.id = secrets.token_hex(6)
         self.dir = os.path.join(root, self.id)
         os.makedirs(os.path.join(self.dir, 'inputs'))
-        self.photos = os.path.join(self.dir, 'photos')  # the markers' photos, as they're added
         self.files = {}         # file id -> {'label', 'path', 'size'}
         self.state = 'idle'     # of the latest task: idle, running, done, failed, cancelled
         self.task = None        # merge, trim, walls or save
@@ -134,11 +131,6 @@ class Job:
         if not self.stages:
             raise HttpError(409, 'Merge or view some files first')
         return self.stages[-1]
-
-    def photo(self, name):
-        """A marker photo sent to this job: its path, or None."""
-        path = os.path.join(self.photos, name)
-        return path if library.PHOTO.match(name) and os.path.isfile(path) else None
 
 
 class Build:
@@ -326,7 +318,7 @@ class App:
             else:
                 raise HttpError(409, 'Nothing to undo')
 
-    def save(self, job, name, level=None, markers=(), cave='', notes=''):
+    def save(self, job, name, level=None, cave='', notes=''):
         if not NAME.match(name or ''):
             raise HttpError(400, 'Name the scan with letters, digits, - _ or . (starting with a '
                                  'letter or digit)')
@@ -364,17 +356,18 @@ class App:
             if level:
                 args += ['--up=' + ','.join(f'{v:.9f}' for v in level['up']),
                          f"--up-from={level['from']}"]
+            # A library scan's markers, as they are now, with those of their photos still there.
+            where = prior.get('place')
+            markers = []
+            if where:
+                markers = scaninfo.photos_there(where, scaninfo.read_markers(where))[0]
             if markers:
-                photos = {n for m in markers for n in m.get('photos', [])}
-                if any(job.photo(n) is None for n in photos):
-                    raise HttpError(409, "A marker's photo isn't here any more (was map_merge.sh "
-                                         'restarted?): take it off and add it again')
                 markers_path = job.next_dir('markers') + '.json'
                 with open(markers_path, 'w') as f:
-                    json.dump(list(markers), f)
+                    json.dump(markers, f)
                 args.append(f'--markers={markers_path}')
-                if photos:
-                    args.append(f'--photos={job.photos}')
+                if any(m['photos'] for m in markers):
+                    args.append(f'--photos={where.path(scaninfo.PHOTO_DIR)}')
             if walls:
                 # A library scan's walls are its own <name>_walls.ply; made walls, walls.ply.
                 args.append('--walls=' + (walls.get('ply')
@@ -385,7 +378,7 @@ class App:
                 job.saved = done
                 # The cave's info goes with it (the Info tab's, as it is now).
                 try:
-                    scaninfo.copy(prior.get('info_from'), done.get('dir'))
+                    scaninfo.copy(prior.get('place'), done.get('dir'))
                 except OSError as e:
                     job.log.append(f"Couldn't copy the info: {e}")
                 # Its thumbnail and view files, so it opens at once from the Scans page.
@@ -410,7 +403,7 @@ class App:
 
     def edit(self, scan):
         """A job whose one stage is the library scan as it stands, shown from its prepared view
-        files, to trim, make walls, level, mark and save as a new scan like a merge. Writes
+        files, to trim, make walls, level and save as a new scan like a merge. Writes
         nothing in out_root (only the save does, in a new folder). (job, a free name to save as)."""
         if not scan.cloud or scan.kind == 'saving':
             raise HttpError(409, 'This scan has no point cloud to edit' if not scan.cloud
@@ -439,11 +432,6 @@ class App:
             walls.append({'dir': folder, 'info': info, 'ply': scan.walls})
         trims = report.get('trims') if final else None
         job = self.new_job()
-        # Its markers' photos, as this job's, so a new scan saved from it keeps them.
-        for name in scan.photos():
-            os.makedirs(job.photos, exist_ok=True)
-            scaninfo.link_or_copy(os.path.join(scan.dir, library.PHOTOS, name),
-                                  os.path.join(job.photos, name))
         with job.lock:
             job.state, job.task, job.progress, job.view = 'done', 'merge', 1.0, folder
             job.result = {'out_dir': scan.dir if scan.kind == 'merge' else None,
@@ -456,7 +444,8 @@ class App:
             job.prior = {'trims': list(trims) if isinstance(trims, list) else [],
                          'merged_folder': report.get('merged_folder') if final else None,
                          'folder': scan.rel,
-                         'info_from': None if scaninfo.problem(scan) else scaninfo.place(scan)}
+                         # Its Info and markers, which a save takes as they are then.
+                         'place': None if scaninfo.problem(scan) else scaninfo.place(scan)}
         return job, self.suggest_name(scan)
 
     def suggest_name(self, scan):
@@ -710,32 +699,6 @@ def _level(value):
             'from': source if source in ('points', 'saved') else 'points'}
 
 
-def _markers(value):
-    """The markers the page sends ([{name, note, p: [x, y, z], photos: [name]}]), checked. photos
-    (the names this server gave them) is left out when there are none."""
-    if not value:
-        return []
-    if not isinstance(value, list) or len(value) > 2000:
-        raise HttpError(400, 'Bad markers')
-    out = []
-    for m in value:
-        try:
-            p = [float(v) for v in m['p']]
-            name = str(m.get('name') or '').strip()[:60] or 'Marker'
-            note = str(m.get('note') or '').strip()[:500]
-            photos = m.get('photos') or []
-        except (TypeError, KeyError, ValueError, AttributeError):
-            raise HttpError(400, 'Bad markers')
-        if len(p) != 3 or not all(math.isfinite(v) for v in p):
-            raise HttpError(400, 'Bad markers')
-        if not isinstance(photos, list) or len(photos) > MARKER_PHOTOS or not all(
-                isinstance(n, str) and library.PHOTO.match(n) for n in photos):
-            raise HttpError(400, 'Bad marker photos')
-        out.append({'name': name, 'note': note, 'p': p,
-                    **({'photos': list(dict.fromkeys(photos))} if photos else {})})
-    return out
-
-
 def _spacing(value, text=False):
     """The small copy's point spacing: centimetres from 0.5 to 100, to the millimetre (the page
     sends a JSON number, the query string text)."""
@@ -903,20 +866,11 @@ class Handler(BaseHTTPRequestHandler):
         if rest == ['undo'] and self.command == 'POST':
             app.undo(job)
             return self._send(200, {'ok': True})
-        if rest == ['photos'] and self.command == 'POST':
-            return self._add_photo(job)
-        if len(rest) == 2 and rest[0] == 'photos' and get:
-            path = job.photo(rest[1])
-            if path is None:
-                raise HttpError(404, 'No such photo')
-            return self._send_file(path, library.PHOTO_TYPES[os.path.splitext(path)[1]],
-                                   cache=PHOTO_CACHE)
         if rest == ['save'] and self.command == 'POST':
             body = self._json_body()
             name = body.get('name')
             app.save(job, name if isinstance(name, str) else '', _level(body.get('level')),
-                     _markers(body.get('markers')), _text(body.get('cave'), 80),
-                     _text(body.get('notes'), 2000))
+                     _text(body.get('cave'), 80), _text(body.get('notes'), 2000))
             return self._send(200, {'ok': True})
         if rest in (['view.json'], ['view.bin']) and get:
             with job.lock:
@@ -1015,8 +969,12 @@ class Handler(BaseHTTPRequestHandler):
             path = lib.photo(scan, rest[1])
             if path is None:
                 raise HttpError(404, 'No such photo in this scan')
-            return self._send_file(path, library.PHOTO_TYPES[os.path.splitext(path)[1]],
+            return self._send_file(path, scaninfo.PHOTO_TYPES[os.path.splitext(path)[1]],
                                    cache=PHOTO_CACHE)
+        if rest == ['photos'] and self.command == 'POST':
+            return self._add_photo(scan)
+        if rest == ['markers'] and self.command == 'PUT':
+            return self._put_markers(scan)
         if rest[:1] == ['publish']:
             return self._publish(scan, rest[1:], query, get)
         if rest[:1] == ['info']:
@@ -1165,25 +1123,35 @@ class Handler(BaseHTTPRequestHandler):
             job.files[fid] = {'label': label, 'path': path, 'size': length}
         return self._send(200, {'id': fid, 'label': label, 'size': length})
 
-    def _add_photo(self, job):
-        """A photo for a marker (WebP or JPEG, made small by the page), kept under a new name,
-        which the answer gives."""
+    def _add_photo(self, scan):
+        """A photo for one of the scan's markers (made small by the page), kept in its folder
+        under a new name, which the answer gives. It's on no marker until the markers are put."""
         length = self._length()
         if length > scaninfo.PHOTO_MAX:
             raise HttpError(413, f'The photo is too big (at most {scaninfo.PHOTO_MAX >> 20} MB)')
         data = self.rfile.read(length)
         if len(data) < length:
             raise HttpError(400, 'Photo upload interrupted')
-        ext = scaninfo.photo_ext(data)
-        if not ext:
-            raise HttpError(415, 'The photo must be a WebP or JPEG image')
-        name = secrets.token_hex(6) + ext
-        os.makedirs(job.photos, exist_ok=True)
-        tmp = os.path.join(job.photos, f'.{name}.part')
-        with open(tmp, 'wb') as f:
-            f.write(data)
-        os.replace(tmp, os.path.join(job.photos, name))
-        return self._send(200, {'name': name})
+        why = scaninfo.problem(scan)
+        try:
+            if why:
+                raise scaninfo.InfoError(409, why)
+            return self._send(200, {'name': scaninfo.add_marker_photo(scaninfo.place(scan), data)})
+        except scaninfo.InfoError as e:
+            raise HttpError(e.code, str(e))
+
+    def _put_markers(self, scan):
+        """The scan's markers, as placed on the Publish page, in place of its own. The answer is
+        them as they now are, with their photos (as the scan's details have them)."""
+        body = self._json_body()
+        why = scaninfo.problem(scan)
+        try:
+            if why:
+                raise scaninfo.InfoError(409, why)
+            scan.markers = scaninfo.set_markers(scaninfo.place(scan), body.get('markers'))
+        except scaninfo.InfoError as e:
+            raise HttpError(e.code, str(e))
+        return self._send(200, scan.marker_details())
 
     def _upload_path(self, job, fid):
         """A cloud's path file (track.py), sent after the cloud: it goes beside it, as the

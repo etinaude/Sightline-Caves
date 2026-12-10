@@ -1,13 +1,12 @@
 <script lang="ts">
 	// Named spots on the map (a squeeze, a sump, a survey station), each with the photos taken
-	// there. Editable only while the map is being edited.
+	// there. Editable only on the Publish page, as they go online with what's shown there.
 	import { tip } from '#lib/keys.ts';
 	import { CAMERA, tools } from '#lib/tools.svelte.ts';
 	import { view } from '#lib/view.svelte.ts';
 
-	let { editable }: { editable: boolean } = $props();
-
-	let photos = $derived(editable && tools.canAddPhotos);
+	let editable = $derived(tools.canMark);
+	let photos = $derived(tools.canAddPhotos);
 </script>
 
 <section>
@@ -114,6 +113,7 @@
 		</p>
 	{/if}
 	{#if tools.photoError}<p class="error" role="alert">{tools.photoError}</p>{/if}
+	{#if tools.saveError}<p class="error" role="alert">{tools.saveError}</p>{/if}
 </section>
 
 <style lang="scss">
