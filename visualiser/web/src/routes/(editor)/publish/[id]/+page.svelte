@@ -16,6 +16,7 @@
 	import Viewport from '#lib/components/Viewport.svelte';
 	import { fmtSize } from '#lib/files.ts';
 	import { configured, NOT_SET_UP } from '#lib/firebase.ts';
+	import { drafts } from '#lib/info.svelte.ts';
 	import { savedId } from '#lib/library.svelte.ts';
 	import { publisher, type FormT } from '#lib/publish.svelte.ts';
 	import {
@@ -159,6 +160,7 @@
 			return;
 		}
 		try {
+			await drafts.flush(scanId); // its Info as just changed is what's published
 			const d = await apiJson<ScanDetailT>(`library/${scanId}`);
 			if (scanId !== id) return;
 			if (!d.viewable) {

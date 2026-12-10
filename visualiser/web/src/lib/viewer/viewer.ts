@@ -144,7 +144,6 @@ export class Viewer {
 	private cuts: CutsT = { above: null, below: null, section: null };
 	private showing: ShowT = 'walls'; // with walls made: points, walls or both
 	private showRemoved = true;
-	private edl = true;
 	private dirty = true;
 	private moving = false;
 	private radius = 10;
@@ -586,11 +585,6 @@ export class Viewer {
 		this.dirty = true;
 	}
 
-	setEdl(on: boolean) {
-		this.edl = on;
-		this.dirty = true;
-	}
-
 	setMode(mode: ColourModeT) {
 		this.u.uMode.value = MODES[mode];
 		this.dirty = true;
@@ -612,6 +606,12 @@ export class Viewer {
 			source: d.source[i],
 			fit: fit ? (fit.array as Uint8Array)[i] : null
 		};
+	}
+
+	// The intensities (0-1) shown; null ends keep everything that way.
+	setIntensityCuts(below: number | null, above: number | null) {
+		this.u.uKeep.value.set(below ?? 0, above ?? 1);
+		this.dirty = true;
 	}
 
 	setCuts(cuts: CutsT) {
@@ -884,12 +884,23 @@ export class Viewer {
 		);
 		const hit = this.raycaster
 			.intersectObjects(targets, false)
-			.find((h) => this.planes.every((p) => p.distanceToPoint(h.point) >= 0));
+			.find(
+				(h) =>
+					this.planes.every((p) => p.distanceToPoint(h.point) >= 0) &&
+					(h.object !== this.points || this.kept(h.index ?? -1))
+			);
 		if (!hit) return null;
 		return {
 			map: this.frame!.toMap(hit.point),
 			index: hit.object === this.points ? (hit.index ?? null) : null
 		};
+	}
+
+	// Not hidden by the intensity filter (as the shaders' filteredOut).
+	private kept(i: number) {
+		const v = (this.data?.intensity[i] ?? 0) / 255;
+		const [lo, hi] = this.u.uKeep.value.toArray();
+		return v >= lo && v <= hi;
 	}
 
 	private pointerUp(e: PointerEvent) {
@@ -1030,7 +1041,7 @@ export class Viewer {
 			this.camera === this.ortho
 				? ((this.size.y * this.ortho.zoom) / (this.ortho.top - this.ortho.bottom)) * LOOK
 				: this.size.y * 0.5;
-		if (!this.edl || !this.points || !this.rt) {
+		if (!this.points || !this.rt) {
 			r.setRenderTarget(null);
 			r.render(this.scene, this.camera);
 		} else {

@@ -1,11 +1,9 @@
 <script lang="ts">
-	// A scan on this computer's Info tab: a form for the owner, read-only otherwise. Nothing is
-	// written until Save info, and a published scan's online info can then be brought up to date
-	// without uploading its points again. Both are the panel's footer (`footer`), as Publish is
-	// the Publish page's.
-	import { tick, type Snippet } from 'svelte';
-	import { account } from '#lib/account.svelte.ts';
-	import { apiJson, message, tokenUrl } from '#lib/api.ts';
+	// A scan on this computer's Info tab: a form for the owner, read-only otherwise. Changes save
+	// themselves a moment after they're made (drafts.changed); putting them online for a published
+	// scan is the panel's footer's (PublishBar).
+	import { onDestroy, tick } from 'svelte';
+	import { message, tokenUrl } from '#lib/api.ts';
 	import EntranceMap from '#lib/components/EntranceMap.svelte';
 	import InfoView from '#lib/components/InfoView.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
@@ -23,21 +21,17 @@
 		TAGS,
 		type ShareT
 	} from '#lib/info.ts';
-	import { drafts, isDirty, makePhoto, onlineMatches, updateOnline } from '#lib/info.svelte.ts';
-	import type { CloudScanT, InfoAnswerT, ScanDetailT } from '#lib/types/types.ts';
+	import { drafts, makePhoto } from '#lib/info.svelte.ts';
+	import type { InfoAnswerT, ScanDetailT } from '#lib/types/types.ts';
 
 	let {
 		detail,
 		editable,
-		published,
-		onchange,
-		footer = $bindable()
+		onchange
 	}: {
 		detail: ScanDetailT;
 		editable: boolean;
-		published?: CloudScanT; // the online scan published from it, if any
-		onchange: (state: InfoAnswerT) => void;
-		footer?: Snippet; // set here: what the panel's footer shows while the form is
+		onchange: (state: InfoAnswerT) => void; // what's saved now
 	} = $props();
 
 	const SHARES: { value: ShareT; label: string; title: string }[] = [
@@ -46,25 +40,21 @@
 		{ value: 'none', label: 'Nothing', title: 'Visitors don’t see where it is' }
 	];
 
-	let busy = $state<'save' | 'photo' | 'online' | null>(null);
-	let saving = $state(''); // the file being saved
+	let busy = $state<'photo' | null>(null);
 	let error = $state<string | null>(null);
-	let justSaved = $state(false);
 	let over = $state(false); // a file dragged over the photo
 	let overFiles = $state(false); // files dragged over the list
 	let entranceMap = $state<ReturnType<typeof EntranceMap>>();
 
 	let d = $derived(drafts.all[detail.id]);
-	let dirty = $derived(d ? isDirty(d) : false);
-	let disabled = $derived(!detail.info_writable || busy === 'save');
+	let saved = $derived(drafts.saves[detail.id]);
+	let disabled = $derived(!detail.info_writable);
 	let savedPhoto = $derived(
 		detail.info_photo
 			? tokenUrl(`library/${detail.id}/info/photo?v=${detail.info_photo.modified}`)
 			: null
 	);
 	let photo = $derived(d?.photo === undefined ? savedPhoto : (d.photo?.url ?? null));
-	// Saved here, but the published copy shows older info.
-	let stale = $derived(Boolean(published && account.owner && !onlineMatches(published, detail)));
 	let savedFiles = $derived(
 		detail.info_files.map((f) => ({ name: f.name, size: f.size, href: fileUrl(f.name) }))
 	);
@@ -74,15 +64,15 @@
 		if (editable && !drafts.all[detail.id]) drafts.get(detail.id, detail);
 	});
 
-	$effect(() => {
-		footer = editable && d && !detail.info_problem ? saveBar : undefined;
-		return () => (footer = undefined);
+	// Leaving the tab saves what's waiting to be.
+	onDestroy(() => {
+		if (editable) drafts.flush(detail.id);
 	});
 
 	const fileUrl = (name: string) =>
 		tokenUrl(`library/${detail.id}/info/files/${encodeURIComponent(name)}`);
 
-	const changed = () => (justSaved = false);
+	const changed = () => drafts.changed(detail.id, onchange);
 
 	function toggle(id: string) {
 		if (!d) return;
@@ -172,79 +162,7 @@
 		d.files = d.files.filter((f) => f.name !== name);
 		changed();
 	}
-
-	function undo() {
-		drafts.reset(detail.id, detail);
-		error = null;
-	}
-
-	async function save() {
-		if (!d || !dirty) return;
-		busy = 'save';
-		error = null;
-		try {
-			const state = await drafts.save(detail.id, d, (what) => (saving = what));
-			onchange(state);
-			drafts.reset(detail.id, { ...detail, ...state });
-			justSaved = true;
-		} catch (err) {
-			error = `Not saved: ${message(err)}`;
-			// Some of it may be saved (the files before the one that failed): that's what the
-			// changes are now from, so saving again does only the rest.
-			try {
-				const state = await apiJson<InfoAnswerT>(`library/${detail.id}/info`);
-				onchange(state);
-				d.base = { ...detail, ...state };
-			} catch {
-				// Not reachable: the message above says why.
-			}
-		} finally {
-			busy = null;
-			saving = '';
-		}
-	}
-
-	async function putOnline() {
-		if (!published) return;
-		busy = 'online';
-		error = null;
-		try {
-			await updateOnline(published, detail.id, detail);
-		} catch (err) {
-			error = `Not updated online: ${message(err)}`;
-		} finally {
-			busy = null;
-		}
-	}
 </script>
-
-<!-- Saving, pinned to the panel's foot; once saved, putting it online if that copy is older. -->
-{#snippet saveBar()}
-	{#if stale && !dirty}
-		<button class="primary" disabled={busy !== null} onclick={putOnline}>
-			<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-				<path d="M12 16V4M7 9l5-5 5 5M5 20h14" />
-			</svg>
-			<span>{busy === 'online' ? 'Updating online…' : 'Update online info'}</span>
-		</button>
-	{:else}
-		<div class="save">
-			<button
-				class="primary"
-				disabled={!dirty || busy !== null || !detail.info_writable}
-				onclick={save}
-			>
-				<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-					<path d="M5 3h11l3 3v15H5zM8 3v5h7V3M8 21v-7h8v7" />
-				</svg>
-				<span>{busy === 'save' ? 'Saving…' : 'Save info'}</span>
-				<span class="size">{saving || (!dirty && justSaved ? 'Saved' : '')}</span>
-			</button>
-			{#if dirty}<button disabled={busy !== null} onclick={undo}>Undo</button>{/if}
-		</div>
-	{/if}
-	{#if error}<p class="error" role="alert">{error}</p>{/if}
-{/snippet}
 
 {#if !editable}
 	{#if hasLocalInfo(detail)}
@@ -266,6 +184,17 @@
 			<p class="note warn">This scan’s folder is read-only, so its info can’t be saved.</p>
 		</section>
 	{/if}
+
+	<p class="status" class:failed={saved?.failed} role="status">
+		{saved?.busy || saved?.failed
+			? saved.text
+			: drafts.dirty(detail.id)
+				? 'Saving…'
+				: saved
+					? 'Saved'
+					: 'Changes save by themselves'}
+	</p>
+	{#if error}<p class="error" role="alert">{error}</p>{/if}
 
 	<section>
 		<label class="field">
@@ -406,7 +335,7 @@
 					<li>
 						{#if f.file}
 							<span class="name" title={f.name}>{f.name}</span>
-							<span class="new">not saved</span>
+							<span class="new">saving…</span>
 						{:else}
 							<a class="name" href={fileUrl(f.name)} download={f.name} title="Download {f.name}">
 								{f.name}
@@ -417,7 +346,7 @@
 							class="del"
 							{disabled}
 							aria-label="Remove {f.name}"
-							title="Remove it (when the info is saved)"
+							title="Remove it"
 							onclick={() => removeFile(f.name)}
 						>
 							×
@@ -609,21 +538,18 @@
 		}
 	}
 
-	.primary {
-		@include footer-button;
-	}
+	.status {
+		margin: 0 0 12px;
+		font-size: 12.5px;
+		color: $muted;
 
-	.save {
-		display: flex;
-		gap: 8px;
-
-		.primary {
-			flex: 1;
-			min-width: 0;
+		&.failed {
+			color: $error;
 		}
 	}
 
 	.error {
 		@include footer-error;
+		margin: 0 0 12px;
 	}
 </style>

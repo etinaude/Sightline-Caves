@@ -23,6 +23,9 @@ export type HoverT = PickT & {
 };
 
 const NO_CUTS: CutsT = { above: null, below: null, section: null };
+// Intensities (0-1) hidden above and below; null: none.
+export type IntensityCutsT = { above: number | null; below: number | null };
+const NO_INTENSITY_CUTS: IntensityCutsT = { above: null, below: null };
 // The colourings on offer: the website's are height and intensity; scan and fit, which show how
 // a merge went, are the editor's.
 export const MODES: ColourModeT[] = EDITOR
@@ -40,7 +43,6 @@ class View {
 	extent = $state.raw<[number, number]>([0, 1]); // the lowest and highest point, above the start
 	mode = $state<ColourModeT>('height');
 	pointSize = 40; // fixed per map, from its point spacing
-	edl = $state(true);
 	showing = $state<ShowT>('walls');
 	hasMesh = $state(false); // walls to show
 	showRemoved = $state(true);
@@ -48,7 +50,7 @@ class View {
 	projection = $state<ProjectionT>('3d');
 	level = $state.raw<LevelT | null>(null);
 	cuts = $state.raw<CutsT>(NO_CUTS);
-	readout = $state(false);
+	intensityCuts = $state.raw<IntensityCutsT>(NO_INTENSITY_CUTS);
 	hover = $state.raw<HoverT | null>(null);
 	fitMax = $state(0.05); // metres at the top of the fit colours
 	frameNo = $state(0); // frames drawn: the overlay and scale bar follow it
@@ -59,7 +61,6 @@ class View {
 	showPath = $state(true);
 
 	onClick: ((hit: PickT | null) => void) | null = null; // the active tool's (tools.svelte.ts)
-	#hoverFor = { readout: false, tool: false };
 	#scope = '';
 	#lastLabels = '';
 	#leftInset = 0;
@@ -81,7 +82,7 @@ class View {
 				onRest: () => this.#rested()
 			});
 			this.viewer.setLeftInset(this.#leftInset);
-			this.viewer.setHover(this.#hoverFor.readout || this.#hoverFor.tool);
+			this.viewer.setHover(true); // the point under the cursor is always shown
 		} catch {
 			this.unsupported = true;
 		}
@@ -104,6 +105,7 @@ class View {
 		this.#scope = scope;
 		this.level = level ?? load<LevelT>(scope, 'level');
 		this.cuts = NO_CUTS;
+		this.intensityCuts = NO_INTENSITY_CUTS;
 	}
 
 	// keepView: the same map after a trim or undo, so the camera, colours and point size stay.
@@ -134,6 +136,8 @@ class View {
 			camera = parseCamera(hash);
 			this.cuts = NO_CUTS;
 			viewer.setCuts(NO_CUTS);
+			this.intensityCuts = NO_INTENSITY_CUTS;
+			viewer.setIntensityCuts(null, null);
 		}
 		this.mode = mode;
 		viewer.show(header, buf, { keepView, mode, pointSize: this.pointSize, level: this.level });
@@ -173,11 +177,6 @@ class View {
 		this.mode = mode;
 		this.viewer?.setMode(mode);
 		this.#rested();
-	}
-
-	setEdl(on: boolean) {
-		this.edl = on;
-		this.viewer?.setEdl(on);
 	}
 
 	setShow(what: ShowT) {
@@ -240,7 +239,7 @@ class View {
 		this.#reveal(share);
 	}
 
-	// Playing unveils the points: walls alone would hide it.
+	// Playing, or filtering by intensity, is of the points: walls alone would hide it.
 	#showPoints() {
 		if (this.hasMesh && this.showing === 'walls') this.setShow('points');
 	}
@@ -310,7 +309,13 @@ class View {
 		this.viewer?.setCuts(cuts);
 	}
 
-	// Show only a slab `thickness` thick around height h (the height bar's Slice here).
+	setIntensityCuts(cuts: IntensityCutsT) {
+		this.intensityCuts = cuts;
+		this.viewer?.setIntensityCuts(cuts.below, cuts.above);
+		if (cuts.above !== null || cuts.below !== null) this.#showPoints();
+	}
+
+	// Show only a slab `thickness` thick around height h (the side bar's Slice here).
 	sliceAt(h: number, thickness = 0.5) {
 		const t = thickness / 2;
 		this.setCuts({ ...this.cuts, above: h + t, below: h - t });
@@ -362,21 +367,8 @@ class View {
 		this.#rested();
 	}
 
-	setReadout(on: boolean) {
-		this.readout = on;
-		this.#wantHover('readout', on);
-	}
-
 	setToolActive(on: boolean) {
 		if (this.viewer) this.viewer.toolActive = on;
-		this.#wantHover('tool', on);
-	}
-
-	#wantHover(who: 'readout' | 'tool', on: boolean) {
-		this.#hoverFor[who] = on;
-		const any = this.#hoverFor.readout || this.#hoverFor.tool;
-		this.viewer?.setHover(any);
-		if (!any) this.hover = null;
 	}
 
 	#hovered(hit: PickT | null) {

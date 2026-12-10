@@ -2,7 +2,7 @@
 	// A scan on this computer in the 3D viewer. Its view files are made on the server the first
 	// time it's opened. Edits are saved as a new scan beside it: the scan itself is never changed.
 	import { page } from '$app/state';
-	import { onDestroy, untrack, type Snippet } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { account } from '#lib/account.svelte.ts';
 	import { api, apiBuffer, apiJson, message, scanPhotos, tokenUrl } from '#lib/api.ts';
@@ -14,6 +14,7 @@
 	import Markers from '#lib/components/Markers.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import Progress from '#lib/components/Progress.svelte';
+	import PublishBar from '#lib/components/PublishBar.svelte';
 	import ScanAbout from '#lib/components/ScanAbout.svelte';
 	import ScanHeading from '#lib/components/ScanHeading.svelte';
 	import Tools from '#lib/components/Tools.svelte';
@@ -45,7 +46,6 @@
 	let editFor = $state<string | null>(null); // the scan an edit was started for
 	let opening = 0; // which open() is current: another scan may be opened before one finishes
 	let tab = $state<TabIdT>(tabFromUrl('view', ['view', 'info', 'edit']));
-	let infoFooter = $state<Snippet>(); // the Info form's Save info, while it's shown
 
 	let id = $derived(page.params.id ?? '');
 	let preparing = $derived(build?.state === 'queued' || build?.state === 'running');
@@ -217,13 +217,18 @@
 
 {#snippet heading()}<ScanHeading {detail} />{/snippet}
 
+<!-- On every tab, as Download is on the website's. -->
+{#snippet publishBar()}
+	{#if detail}<PublishBar {detail} {published} />{/if}
+{/snippet}
+
 <Panel
 	bind:hidden={panelHidden}
 	bind:width={panelWidth}
 	{tabs}
 	bind:tab
 	{heading}
-	footer={shownTab === 'info' ? infoFooter : undefined}
+	footer={account.editing && configured && detail?.viewable ? publishBar : undefined}
 >
 	{#if preparing && build}
 		<section>
@@ -251,9 +256,7 @@
 			<LocalInfo
 				{detail}
 				editable={account.editing}
-				published={configured ? published : undefined}
 				onchange={(s) => detail && (detail = { ...detail, ...s })}
-				bind:footer={infoFooter}
 			/>
 			<ScanAbout
 				{merge}

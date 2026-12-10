@@ -14,7 +14,6 @@ export const KEYS = {
 	section: { keys: 'X', what: 'Vertical cross-section' },
 	marker: { keys: 'K', what: 'Add a marker' },
 	level: { keys: 'L', what: 'Level from 3 floor points' },
-	readout: { keys: 'I', what: 'Point info under the cursor' },
 	step: { keys: '[ ]', what: 'Move the cross-section, or the height slice' },
 	finish: { keys: 'Enter', what: 'Finish the measurement' },
 	back: { keys: 'Backspace', what: 'Take back the last point' },
@@ -37,7 +36,6 @@ export const BINDINGS: Record<string, KeyIdT> = {
 	x: 'section',
 	k: 'marker',
 	l: 'level',
-	i: 'readout',
 	enter: 'finish',
 	backspace: 'back',
 	escape: 'escape'
