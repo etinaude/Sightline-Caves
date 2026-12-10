@@ -9,11 +9,6 @@
 
 	let { header }: { header: ViewHeaderT } = $props();
 
-	let stats = $derived.by(() => {
-		const dims = header.max.map((v, i) => (v - header.min[i]).toFixed(1)).join(' × ');
-		const shown = header.shown < header.total ? ` (showing ${header.shown.toLocaleString()})` : '';
-		return `${header.total.toLocaleString()} points${shown}, ${dims} m`;
-	});
 	let fit = $derived(header.fit ?? null);
 	const cm = (v: number | null) => (v === null ? '—' : `${v.toFixed(1)} cm`);
 	let playLabel = $derived(
@@ -219,7 +214,6 @@
 			<button onclick={() => view.showAll()}>Show all</button>
 		</div>
 	{/if}
-	<p class="hint stats">{stats}</p>
 </section>
 
 <style lang="scss">
@@ -232,10 +226,6 @@
 	.legend {
 		margin: 10px 0 4px;
 		font-size: 12.5px;
-	}
-
-	.stats {
-		margin-top: 10px;
 	}
 
 	.replay {

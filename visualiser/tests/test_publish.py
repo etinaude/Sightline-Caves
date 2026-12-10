@@ -355,7 +355,7 @@ def test_server_prepares_and_serves_the_copies(site, scans):
     las = laspy.read(io.BytesIO(got['raw.laz']))
     assert las.header.point_count == 3000
     vlr = next(v for v in las.header.vlrs if v.user_id == 'cave-mapping')
-    assert json.loads(vlr.record_data) == {'name': 'big_room', 'labels': ['a.pcd', 'b.pcd']}
+    assert json.loads(vlr.record_data) == {'name': 'Migovec', 'labels': ['a.pcd', 'b.pcd']}
     small = laspy.read(io.BytesIO(got['small.laz']))
     assert small.header.point_count == manifest['smallPoints']
     assert np.all(small.header.scales == 0.001)

@@ -1,25 +1,22 @@
 <script lang="ts">
 	// A scan on this computer's Info tab: a form for the owner, read-only otherwise. Nothing is
 	// written until Save info, and a published scan's online info can then be brought up to date
-	// without uploading its points again.
-	import { tick } from 'svelte';
+	// without uploading its points again. Both are the panel's footer (`footer`), as Publish is
+	// the Publish page's.
+	import { tick, type Snippet } from 'svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import { apiJson, message, tokenUrl } from '#lib/api.ts';
-	import Alert from '#lib/components/Alert.svelte';
 	import EntranceMap from '#lib/components/EntranceMap.svelte';
 	import InfoView from '#lib/components/InfoView.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
 	import Tag from '#lib/components/Tag.svelte';
 	import { fmtSize } from '#lib/files.ts';
 	import {
-		COORDS_HELP,
 		FILE_MAX,
 		fileName,
-		fmtCoords,
 		freeName,
 		hasLocalInfo,
 		MAX_FILES,
-		parseCoords,
 		roughly,
 		sortTags,
 		TAG_GROUPS,
@@ -33,28 +30,28 @@
 		detail,
 		editable,
 		published,
-		onchange
+		onchange,
+		footer = $bindable()
 	}: {
 		detail: ScanDetailT;
 		editable: boolean;
 		published?: CloudScanT; // the online scan published from it, if any
 		onchange: (state: InfoAnswerT) => void;
+		footer?: Snippet; // set here: what the panel's footer shows while the form is
 	} = $props();
 
 	const SHARES: { value: ShareT; label: string; title: string }[] = [
-		{ value: 'exact', label: 'Exact', title: 'Visitors see exactly where it is' },
-		{ value: 'approximate', label: 'About 1 km', title: 'Visitors see a circle about 2 km across' },
-		{ value: 'none', label: 'Not online', title: 'Visitors don’t see where it is' }
+		{ value: 'exact', label: 'Exact spot', title: 'Visitors see exactly where it is' },
+		{ value: 'approximate', label: 'Rough area', title: 'Visitors see a circle about 2 km across' },
+		{ value: 'none', label: 'Nothing', title: 'Visitors don’t see where it is' }
 	];
 
 	let busy = $state<'save' | 'photo' | 'online' | null>(null);
 	let saving = $state(''); // the file being saved
-	let error = $state<{ title: string; text: string } | null>(null);
-	let coordsError = $state<string | null>(null);
+	let error = $state<string | null>(null);
 	let justSaved = $state(false);
 	let over = $state(false); // a file dragged over the photo
 	let overFiles = $state(false); // files dragged over the list
-	let coordsBox = $state<HTMLInputElement>();
 	let entranceMap = $state<ReturnType<typeof EntranceMap>>();
 
 	let d = $derived(drafts.all[detail.id]);
@@ -66,7 +63,8 @@
 			: null
 	);
 	let photo = $derived(d?.photo === undefined ? savedPhoto : (d.photo?.url ?? null));
-	let inSync = $derived(published ? onlineMatches(published, detail) : true);
+	// Saved here, but the published copy shows older info.
+	let stale = $derived(Boolean(published && account.owner && !onlineMatches(published, detail)));
 	let savedFiles = $derived(
 		detail.info_files.map((f) => ({ name: f.name, size: f.size, href: fileUrl(f.name) }))
 	);
@@ -74,6 +72,11 @@
 	// The draft begins from what's saved (or carries on from before: another tab, say).
 	$effect.pre(() => {
 		if (editable && !drafts.all[detail.id]) drafts.get(detail.id, detail);
+	});
+
+	$effect(() => {
+		footer = editable && d && !detail.info_problem ? saveBar : undefined;
+		return () => (footer = undefined);
 	});
 
 	const fileUrl = (name: string) =>
@@ -90,35 +93,10 @@
 	function place(lat: number, lon: number) {
 		if (!d || disabled) return;
 		d.entrance = { lat: round(lat), lon: round(lon), alt: d.entrance?.alt ?? null };
-		d.coords = fmtCoords(d.entrance);
-		coordsError = null;
 		changed();
 	}
 
 	const round = (v: number) => Math.round(v * 1e6) / 1e6; // 0.1 m, finer than a click
-
-	// What's typed or pasted in the position box, once it's finished (Enter, leaving the box, or a
-	// paste).
-	function applyCoords() {
-		if (!d) return;
-		const text = d.coords.trim();
-		if (!text) {
-			d.entrance = null;
-			coordsError = null;
-			return;
-		}
-		if (d.entrance && text === fmtCoords(d.entrance)) {
-			coordsError = null;
-			return; // as shown: nothing typed since
-		}
-		const p = parseCoords(text);
-		if ('error' in p) {
-			coordsError = p.error;
-			return;
-		}
-		place(p.lat, p.lon);
-		entranceMap?.show(p);
-	}
 
 	function setAlt(value: string) {
 		if (!d?.entrance) return;
@@ -130,8 +108,6 @@
 	function clearEntrance() {
 		if (!d) return;
 		d.entrance = null;
-		d.coords = '';
-		coordsError = null;
 		changed();
 	}
 
@@ -145,7 +121,7 @@
 			d.photo = p;
 			changed();
 		} catch (err) {
-			error = { title: 'Can’t use that photo', text: message(err) };
+			error = `Can’t use that photo: ${message(err)}`;
 		} finally {
 			busy = null;
 		}
@@ -180,16 +156,13 @@
 		}
 		error =
 			big.length || full
-				? {
-						title: 'Not added',
-						text: [
-							big.length &&
-								`${big.join(', ')}: larger than ${FILE_MAX / 2 ** 20} MB, the most a file can be.`,
-							full && `The Info takes ${MAX_FILES} files at most.`
-						]
-							.filter(Boolean)
-							.join(' ')
-					}
+				? [
+						big.length &&
+							`Not added: ${big.join(', ')}, larger than ${FILE_MAX / 2 ** 20} MB, the most a file can be.`,
+						full && `Not added: the Info takes ${MAX_FILES} files at most.`
+					]
+						.filter(Boolean)
+						.join(' ')
 				: null;
 		changed();
 	}
@@ -202,17 +175,11 @@
 
 	function undo() {
 		drafts.reset(detail.id, detail);
-		coordsError = null;
 		error = null;
 	}
 
 	async function save() {
 		if (!d || !dirty) return;
-		applyCoords();
-		if (coordsError) {
-			coordsBox?.focus(); // the box says what's wrong, maybe out of sight
-			return;
-		}
 		busy = 'save';
 		error = null;
 		try {
@@ -221,7 +188,7 @@
 			drafts.reset(detail.id, { ...detail, ...state });
 			justSaved = true;
 		} catch (err) {
-			error = { title: 'Not saved', text: message(err) };
+			error = `Not saved: ${message(err)}`;
 			// Some of it may be saved (the files before the one that failed): that's what the
 			// changes are now from, so saving again does only the rest.
 			try {
@@ -244,12 +211,40 @@
 		try {
 			await updateOnline(published, detail.id, detail);
 		} catch (err) {
-			error = { title: 'Not updated online', text: message(err) };
+			error = `Not updated online: ${message(err)}`;
 		} finally {
 			busy = null;
 		}
 	}
 </script>
+
+<!-- Saving, pinned to the panel's foot; once saved, putting it online if that copy is older. -->
+{#snippet saveBar()}
+	{#if stale && !dirty}
+		<button class="primary" disabled={busy !== null} onclick={putOnline}>
+			<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+				<path d="M12 16V4M7 9l5-5 5 5M5 20h14" />
+			</svg>
+			<span>{busy === 'online' ? 'Updating online…' : 'Update online info'}</span>
+		</button>
+	{:else}
+		<div class="save">
+			<button
+				class="primary"
+				disabled={!dirty || busy !== null || !detail.info_writable}
+				onclick={save}
+			>
+				<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+					<path d="M5 3h11l3 3v15H5zM8 3v5h7V3M8 21v-7h8v7" />
+				</svg>
+				<span>{busy === 'save' ? 'Saving…' : 'Save info'}</span>
+				<span class="size">{saving || (!dirty && justSaved ? 'Saved' : '')}</span>
+			</button>
+			{#if dirty}<button disabled={busy !== null} onclick={undo}>Undo</button>{/if}
+		</div>
+	{/if}
+	{#if error}<p class="error" role="alert">{error}</p>{/if}
+{/snippet}
 
 {#if !editable}
 	{#if hasLocalInfo(detail)}
@@ -260,8 +255,6 @@
 			files={savedFiles}
 			noEntrance="Not set."
 		/>
-	{:else}
-		<section><p class="hint">Nothing about the cave yet.</p></section>
 	{/if}
 {:else if detail.info_problem}
 	<section>
@@ -275,24 +268,12 @@
 	{/if}
 
 	<section>
-		<h2>Details</h2>
-		<label class="field">
-			Name
-			<input
-				type="text"
-				maxlength="200"
-				placeholder={detail.saved_name}
-				{disabled}
-				bind:value={d.name}
-				oninput={changed}
-			/>
-		</label>
 		<label class="field">
 			Cave
 			<input
 				type="text"
 				maxlength="200"
-				placeholder="optional"
+				placeholder={detail.saved_name}
 				{disabled}
 				bind:value={d.cave}
 				oninput={changed}
@@ -311,38 +292,46 @@
 	</section>
 
 	<section>
-		<h2>Photo of the entrance</h2>
-		<div
-			class="drop"
-			class:over
-			class:empty={!photo}
-			role="group"
-			aria-label="Photo of the entrance"
-			ondragover={(e) => {
-				if (disabled) return;
-				e.preventDefault();
-				over = true;
-			}}
-			ondragleave={() => (over = false)}
-			ondrop={(e) => {
-				e.preventDefault();
-				e.stopPropagation();
-				over = false;
-				choosePhoto(e.dataTransfer?.files[0]);
-			}}
-		>
-			{#if photo}
-				<img src={photo} alt="The cave's entrance" />
-			{:else}
-				<p>{busy === 'photo' ? 'Making it smaller…' : 'Drop a photo here'}</p>
-			{/if}
-		</div>
-		<div class="buttons">
-			<label class="button pick" class:disabled={disabled || busy === 'photo'}>
-				{photo ? 'Choose another…' : 'Choose a photo…'}
+		<h2>Entrance</h2>
+		<EntranceMap
+			bind:this={entranceMap}
+			pin={d.entrance}
+			area={d.entrance && d.share === 'approximate' ? roughly(d.entrance) : null}
+			editable={!disabled}
+			onpick={place}
+			onclear={clearEntrance}
+		/>
+		<div class="photo">
+			<label
+				class="drop"
+				class:over
+				class:empty={!photo}
+				class:off={disabled || busy === 'photo'}
+				title={photo ? 'Click or drop a photo to change it' : undefined}
+				ondragover={(e) => {
+					if (disabled) return;
+					e.preventDefault();
+					over = true;
+				}}
+				ondragleave={() => (over = false)}
+				ondrop={(e) => {
+					e.preventDefault();
+					e.stopPropagation();
+					over = false;
+					choosePhoto(e.dataTransfer?.files[0]);
+				}}
+			>
+				{#if photo}
+					<img src={photo} alt="The cave's entrance" />
+				{:else}
+					<span>
+						{busy === 'photo' ? 'Making it smaller…' : 'Drop a photo here, or click to choose'}
+					</span>
+				{/if}
 				<input
 					type="file"
 					accept="image/*"
+					aria-label="Photo of the entrance"
 					disabled={disabled || busy === 'photo'}
 					onchange={(e) => {
 						const f = e.currentTarget.files?.[0];
@@ -351,8 +340,33 @@
 					}}
 				/>
 			</label>
-			{#if photo}<button {disabled} onclick={removePhoto}>Remove</button>{/if}
+			{#if photo}<button class="remove" {disabled} onclick={removePhoto}>Remove</button>{/if}
 		</div>
+		<h3>Visitors see</h3>
+		<Segmented
+			label="What visitors see of the entrance"
+			options={SHARES.map((s) => ({ ...s, disabled: disabled || !d.entrance }))}
+			value={d.share}
+			onselect={(v) => {
+				d.share = v;
+				changed();
+				if (v === 'approximate') tick().then(() => entranceMap?.fit()); // the circle visitors see
+			}}
+		/>
+		{#if d.entrance}
+			<label class="alt">
+				Altitude
+				<input
+					type="number"
+					step="1"
+					placeholder="optional"
+					{disabled}
+					value={d.entrance.alt ?? ''}
+					oninput={(e) => setAlt(e.currentTarget.value)}
+				/>
+				m
+			</label>
+		{/if}
 	</section>
 
 	<section>
@@ -365,62 +379,6 @@
 				{/each}
 			</div>
 		{/each}
-	</section>
-
-	<section>
-		<h2>Entrance</h2>
-		<EntranceMap
-			bind:this={entranceMap}
-			pin={d.entrance}
-			area={d.entrance && d.share === 'approximate' ? roughly(d.entrance) : null}
-			editable={!disabled}
-			onpick={place}
-		/>
-		<div class="where">
-			<label class="field grow">
-				Latitude, longitude
-				<input
-					type="text"
-					placeholder="51.23456, -2.34567"
-					title={COORDS_HELP + ', or paste a map link'}
-					aria-invalid={coordsError ? 'true' : undefined}
-					{disabled}
-					bind:this={coordsBox}
-					bind:value={d.coords}
-					onkeydown={(e) => e.key === 'Enter' && applyCoords()}
-					onblur={applyCoords}
-					onpaste={() => setTimeout(applyCoords)}
-				/>
-			</label>
-			<label class="field alt">
-				Altitude (m)
-				<input
-					type="number"
-					step="1"
-					placeholder="optional"
-					disabled={disabled || !d.entrance}
-					value={d.entrance?.alt ?? ''}
-					oninput={(e) => setAlt(e.currentTarget.value)}
-				/>
-			</label>
-		</div>
-		{#if coordsError}<p class="error" role="alert">{coordsError}</p>{/if}
-		{#if d.entrance}
-			<div class="buttons">
-				<button {disabled} onclick={clearEntrance}>Clear the entrance</button>
-			</div>
-		{/if}
-		<h3>Shown online</h3>
-		<Segmented
-			label="How the entrance shows online"
-			options={SHARES.map((s) => ({ ...s, disabled: disabled || !d.entrance }))}
-			value={d.share}
-			onselect={(v) => {
-				d.share = v;
-				changed();
-				if (v === 'approximate') tick().then(() => entranceMap?.fit()); // the circle visitors see
-			}}
-		/>
 	</section>
 
 	<section
@@ -483,70 +441,57 @@
 			</label>
 		</div>
 	</section>
-
-	{#if published && account.owner && !inSync}
-		<section>
-			<p class="note">
-				<a href="/scans/{published.id}#tab=info">{published.name}</a> online shows older info.
-			</p>
-			<div class="buttons">
-				<button
-					disabled={dirty || busy !== null}
-					title={dirty ? 'Save first: what’s saved here goes online' : undefined}
-					onclick={putOnline}
-				>
-					{busy === 'online' ? 'Updating…' : 'Update online info'}
-				</button>
-			</div>
-		</section>
-	{/if}
-
-	{#if error}<Alert title={error.title} text={error.text} small scroll />{/if}
-
-	<div class="savebar">
-		<button
-			class="primary"
-			disabled={!dirty || busy !== null || !detail.info_writable}
-			onclick={save}
-		>
-			{busy === 'save' ? 'Saving…' : 'Save info'}
-		</button>
-		<button disabled={!dirty || busy !== null} onclick={undo}>Undo changes</button>
-		<span class="status" class:warn={dirty && !saving} class:ok={!dirty && justSaved}>
-			{saving ? `Saving ${saving}…` : dirty ? 'Unsaved changes' : justSaved ? 'Saved' : ''}
-		</span>
-	</div>
 {/if}
 
 <style lang="scss">
 	@use 'variables' as *;
+	@use 'mixins' as *;
 
 	.warn {
 		color: $warn;
 	}
 
-	.ok {
-		color: $ok;
+	.photo {
+		position: relative;
+		margin-top: 10px;
 	}
 
+	// The photo, or room for one: click it to choose one, or drop one on it.
 	.drop {
+		display: block;
 		border: 1px solid $line;
 		border-radius: $radius;
 		overflow: hidden;
+		cursor: pointer;
 		transition: border-color 0.15s;
 
 		&.empty {
 			border: 1.5px dashed #4a5464;
-			height: 120px;
+			height: 96px;
 			display: flex;
 			align-items: center;
 			justify-content: center;
+			padding: 0 12px;
 			color: $muted;
 			font-size: 13px;
+			text-align: center;
 		}
 
-		&.over {
+		&.over,
+		&:hover:not(.off) {
 			border-color: $accent;
+		}
+
+		&.off {
+			cursor: default;
+		}
+
+		&:focus-within {
+			@include focus-ring;
+		}
+
+		input {
+			@include visually-hidden;
 		}
 
 		img {
@@ -554,6 +499,30 @@
 			width: 100%;
 			max-height: 260px;
 			object-fit: cover;
+		}
+	}
+
+	.remove {
+		position: absolute;
+		top: 8px;
+		right: 8px;
+		padding: 3px 10px;
+		font-size: 12px;
+		background: rgba(13, 16, 20, 0.88);
+	}
+
+	.alt {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin-top: 10px;
+		font-size: 13px;
+		color: $muted;
+
+		input {
+			width: 92px;
+			padding: 6px 8px;
+			color: $text;
 		}
 	}
 
@@ -587,36 +556,6 @@
 		& + .field {
 			margin-top: 10px;
 		}
-	}
-
-	.where {
-		display: flex;
-		gap: 8px;
-		margin-top: 10px;
-
-		.grow {
-			flex: 1;
-			min-width: 0;
-		}
-
-		input {
-			padding: 6px 8px; // the same height as the position box
-		}
-
-		.alt input {
-			width: 92px;
-		}
-
-		input[aria-invalid] {
-			border-color: $error;
-		}
-	}
-
-	.error {
-		color: $error;
-		font-size: 12.5px;
-		line-height: 1.45;
-		margin: 6px 0 0;
 	}
 
 	.files-drop {
@@ -670,32 +609,21 @@
 		}
 	}
 
-	// Saving stays in reach however far the form is scrolled.
-	.savebar {
-		position: sticky;
-		bottom: -16px; // over the panel's own padding, which sticking leaves out
+	.primary {
+		@include footer-button;
+	}
+
+	.save {
 		display: flex;
-		align-items: center;
 		gap: 8px;
-		margin: 12px -16px -16px;
-		padding: 10px 16px 12px;
-		background: $panel-solid;
-		border-top: 1px solid $line;
-		z-index: 1;
 
-		button {
-			flex: none;
-			white-space: nowrap;
-		}
-
-		.status {
-			font-size: 13px;
-			margin-left: auto;
-			text-align: right;
-			overflow: hidden;
-			text-overflow: ellipsis;
-			white-space: nowrap;
+		.primary {
+			flex: 1;
 			min-width: 0;
 		}
+	}
+
+	.error {
+		@include footer-error;
 	}
 </style>

@@ -7,14 +7,12 @@
 	import { apiJson, message, scanMarkers, scanPhotos, tokenUrl } from '#lib/api.ts';
 	import { cloud, fetchFile, pointsText } from '#lib/cloud.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
-	import InfoSummary from '#lib/components/InfoSummary.svelte';
 	import MapPlaceholder from '#lib/components/MapPlaceholder.svelte';
 	import Markers from '#lib/components/Markers.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import Progress from '#lib/components/Progress.svelte';
 	import ScanHeading from '#lib/components/ScanHeading.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
-	import ViewControls from '#lib/components/ViewControls.svelte';
 	import Viewport from '#lib/components/Viewport.svelte';
 	import { fmtSize } from '#lib/files.ts';
 	import { configured, NOT_SET_UP } from '#lib/firebase.ts';
@@ -93,8 +91,8 @@
 	let edit = $derived.by(() => {
 		if (session.source?.id !== id) return null;
 		const s = session.job.saved;
-		if (s) return { saved: savedId(s.dir), name: s.dir.split('/').pop() ?? '' };
-		return session.changed ? { saved: null, name: '' } : null;
+		if (s) return { saved: savedId(s.dir) };
+		return session.changed ? { saved: null } : null;
 	});
 	// The spacing shown as chosen: the one used once the copies are made; and as slid meanwhile.
 	let spacing = $derived(m ? m.spacing : publisher.scanId === id ? publisher.spacing : SPACING);
@@ -410,7 +408,7 @@
 		<section>
 			{#if edit.saved}
 				<p class="note">
-					Your edit is saved as <a href="/publish/{edit.saved}">{edit.name}</a>: publish that to put
+					Your edit is saved as <a href="/publish/{edit.saved}">a new scan</a>: publish that to put
 					it online.
 				</p>
 			{:else}
@@ -504,7 +502,6 @@
 					Publish as a separate new scan
 				</label>
 			{/if}
-			<InfoSummary {detail} />
 			{#if form.labels.length > 1}
 				<p class="sub">Merged from</p>
 				{#each form.labels as _, i (i)}
@@ -536,10 +533,6 @@
 
 		{#if tools.canMark || tools.markers.length}
 			<Markers />
-		{/if}
-
-		{#if view.header}
-			<ViewControls header={view.header} />
 		{/if}
 	{/if}
 </Panel>

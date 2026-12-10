@@ -2,7 +2,7 @@
 	// A scan on this computer in the 3D viewer. Its view files are made on the server the first
 	// time it's opened. Edits are saved as a new scan beside it: the scan itself is never changed.
 	import { page } from '$app/state';
-	import { onDestroy, untrack } from 'svelte';
+	import { onDestroy, untrack, type Snippet } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { account } from '#lib/account.svelte.ts';
 	import { api, apiBuffer, apiJson, message, scanPhotos, tokenUrl } from '#lib/api.ts';
@@ -21,7 +21,6 @@
 	import Viewport from '#lib/components/Viewport.svelte';
 	import { fmtSize } from '#lib/files.ts';
 	import { configured } from '#lib/firebase.ts';
-	import { hasLocalInfo } from '#lib/info.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import {
 		NO_PUBLISHING,
@@ -46,6 +45,7 @@
 	let editFor = $state<string | null>(null); // the scan an edit was started for
 	let opening = 0; // which open() is current: another scan may be opened before one finishes
 	let tab = $state<TabIdT>(tabFromUrl('view', ['view', 'info', 'edit']));
+	let infoFooter = $state<Snippet>(); // the Info form's Save info, while it's shown
 
 	let id = $derived(page.params.id ?? '');
 	let preparing = $derived(build?.state === 'queued' || build?.state === 'running');
@@ -75,7 +75,7 @@
 						title: configured ? undefined : NO_PUBLISHING
 					}
 				]
-			: detail && hasLocalInfo(detail)
+			: detail
 				? VISITOR_TABS
 				: []
 	);
@@ -217,7 +217,14 @@
 
 {#snippet heading()}<ScanHeading {detail} />{/snippet}
 
-<Panel bind:hidden={panelHidden} bind:width={panelWidth} {tabs} bind:tab {heading}>
+<Panel
+	bind:hidden={panelHidden}
+	bind:width={panelWidth}
+	{tabs}
+	bind:tab
+	{heading}
+	footer={shownTab === 'info' ? infoFooter : undefined}
+>
 	{#if preparing && build}
 		<section>
 			<Progress
@@ -246,6 +253,16 @@
 				editable={account.editing}
 				published={configured ? published : undefined}
 				onchange={(s) => detail && (detail = { ...detail, ...s })}
+				bind:footer={infoFooter}
+			/>
+			<ScanAbout
+				{merge}
+				points={detail.points}
+				trims={report?.trims?.length ?? 0}
+				removed={report?.trims?.length ? removed : null}
+				walls={report?.walls ?? null}
+				levelled={detail.levelled}
+				header={view.header}
 			/>
 		{/if}
 	{:else if detail}
@@ -257,15 +274,6 @@
 			<Tools />
 			{#if tools.markers.length}<Markers />{/if}
 		{/if}
-
-		<ScanAbout
-			{merge}
-			points={detail.points}
-			trims={report?.trims?.length ?? 0}
-			removed={report?.trims?.length ? removed : null}
-			walls={report?.walls ?? null}
-			levelled={detail.levelled}
-		/>
 
 		{#if configured && published}
 			<section class="online">

@@ -10,12 +10,14 @@
 		pin = null,
 		area = null,
 		editable = false,
-		onpick
+		onpick,
+		onclear
 	}: {
 		pin?: PointT | null; // the entrance, exactly
 		area?: PointT | null; // the centre of a 1 km circle: where it is roughly
 		editable?: boolean;
 		onpick?: (lat: number, lon: number) => void;
+		onclear?: () => void; // its Remove pin button
 	} = $props();
 
 	const AREA_M = 1000;
@@ -31,8 +33,10 @@
 	let box: HTMLDivElement;
 	let status = $state<'loading' | 'ready' | 'failed'>('loading');
 	let offline = $state(false);
+	let base = $state<'street' | 'topo'>('street');
 	let L: typeof Leaflet | null = null;
 	let map: Leaflet.Map | null = null;
+	let layers: Record<'street' | 'topo', Leaflet.TileLayer> | null = null;
 	let marker: Leaflet.Marker | null = null;
 	let circle: Leaflet.Circle | null = null;
 
@@ -57,7 +61,7 @@
 			gone = true;
 			resize?.disconnect();
 			map?.remove();
-			map = marker = circle = null;
+			map = marker = circle = layers = null;
 		};
 	});
 
@@ -96,19 +100,22 @@
 			// Scrolling the panel mustn't zoom the map: the wheel zooms once the map is clicked.
 			scrollWheelZoom: false
 		});
+		layers = { street, topo };
 		map.attributionControl.setPrefix(false);
-		l.control.layers({ Map: street, Topo: topo }, undefined, { position: 'topright' }).addTo(map);
-		l.control.scale({ imperial: false }).addTo(map);
+		// Bottom right, so the bottom left is free for Remove pin.
+		l.control.scale({ imperial: false, position: 'bottomright' }).addTo(map);
 		map.on('focus', () => map?.scrollWheelZoom.enable());
 		map.on('blur', () => map?.scrollWheelZoom.disable());
-		map.on('baselayerchange', () => (offline = false));
 		if (editable) map.on('click', (e) => onpick?.(e.latlng.lat, wrap(e.latlng.lng)));
 		draw(pin, area, true);
 	}
 
-	// Show a position typed in, close enough to check it (a click leaves the view where it is).
-	export function show(p: PointT) {
-		if (map && L) map.setView(L.latLng(p.lat, p.lon), Math.max(map.getZoom(), 14));
+	function showBase(b: 'street' | 'topo') {
+		if (!map || !layers || b === base) return;
+		map.removeLayer(layers[base]);
+		map.addLayer(layers[b]);
+		base = b;
+		offline = false;
 	}
 
 	// Show all of the circle, and the pin with it.
@@ -160,7 +167,7 @@
 			circle?.remove();
 			circle = null;
 		}
-		// Into view at first, and when it moves out of sight (typed in, say).
+		// Into view at first, and when it moves out of sight.
 		const target = p ?? a;
 		if (!target) {
 			if (first) map.setView([20, 0], 1);
@@ -176,6 +183,18 @@
 
 <div class="wrap" class:editable>
 	<div class="map" bind:this={box}></div>
+	{#if status === 'ready'}
+		<div class="bases" role="group" aria-label="Map style">
+			{#each [['street', 'Map'], ['topo', 'Topo']] as const as [b, label] (b)}
+				<button type="button" aria-pressed={base === b} onclick={() => showBase(b)}>{label}</button>
+			{/each}
+		</div>
+		{#if editable && pin}
+			<button type="button" class="clear" onclick={() => onclear?.()}>Remove pin</button>
+		{:else if editable && !offline}
+			<p class="prompt">Click to place the entrance</p>
+		{/if}
+	{/if}
 	{#if status === 'failed'}
 		<p class="over">The map couldn't load: are you online?</p>
 	{:else if offline}
@@ -216,11 +235,65 @@
 		border: 0;
 	}
 
+	// Over the map, above Leaflet's panes (z-index up to 1000).
+	.bases,
+	.clear,
+	.prompt {
+		position: absolute;
+		z-index: 1000;
+	}
+
+	.bases {
+		top: 10px;
+		right: 10px;
+		display: flex;
+		border-radius: $radius;
+		overflow: hidden;
+		box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+
+		button {
+			border: 0;
+			border-radius: 0;
+			padding: 4px 10px;
+			font-size: 12px;
+			background: rgba(13, 16, 20, 0.88);
+			color: $muted;
+
+			&[aria-pressed='true'] {
+				background: $accent;
+				color: $accent-text;
+			}
+		}
+	}
+
+	.clear {
+		left: 10px;
+		bottom: 10px;
+		padding: 4px 10px;
+		font-size: 12px;
+		background: rgba(13, 16, 20, 0.88);
+		box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+	}
+
+	.prompt {
+		top: 50%;
+		left: 50%;
+		transform: translate(-50%, -50%);
+		margin: 0;
+		padding: 6px 12px;
+		border-radius: 999px;
+		background: rgba(13, 16, 20, 0.88);
+		color: $text;
+		font-size: 12.5px;
+		white-space: nowrap;
+		pointer-events: none;
+	}
+
 	.over {
 		position: absolute;
 		left: 8px;
 		right: 8px;
-		bottom: 26px;
+		bottom: 42px; // over Remove pin
 		margin: 0;
 		padding: 6px 10px;
 		border-radius: $radius;

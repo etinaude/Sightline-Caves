@@ -9,7 +9,6 @@ import { fileStore, firebase } from '#lib/firebase.ts';
 import {
 	aboutText,
 	emptyInfo,
-	fmtCoords,
 	sameCloud,
 	sortTags,
 	toCloud,
@@ -24,11 +23,11 @@ export type PhotoT = { blob: Blob; url: string; name: string };
 // A file in the form: one saved already, or one added (`file`, not yet saved).
 export type DraftFileT = { name: string; size: number; file?: File };
 
-// What the form begins from: the Info as saved, and the scan's name, cave and notes as they are.
+// What the form begins from: the Info as saved, and the scan's name (its cave's, library.py),
+// cave and notes as they are.
 export type InfoSourceT = InfoStateT & Pick<ScanT, 'name' | 'cave' | 'notes'>;
 
 export type DraftT = {
-	name: string;
 	cave: string;
 	description: string; // with the notes (info.ts aboutText)
 	tags: string[];
@@ -36,7 +35,6 @@ export type DraftT = {
 	share: ShareT;
 	photo: PhotoT | null | undefined; // undefined: as saved; null: taken away; or a new one
 	files: DraftFileT[];
-	coords: string; // the position as typed
 	base: InfoSourceT; // what was saved when the draft began
 };
 
@@ -46,20 +44,17 @@ const sameEntrance = (a: EntranceT | null, b: EntranceT | null) =>
 const sameFiles = (a: readonly DraftFileT[], b: readonly DraftFileT[]) =>
 	a.length === b.length && a.every((f, i) => !f.file && f.name === b[i].name);
 
-// Which details were changed: only those are saved, so ones the save gave stay the save's.
-function changedDetails(d: DraftT) {
-	const now = { name: d.name.trim(), cave: d.cave.trim() };
-	const was = { name: d.base.name, cave: d.base.cave ?? '' };
-	return Object.fromEntries(
-		(['name', 'cave'] as const).filter((k) => now[k] !== was[k]).map((k) => [k, now[k]])
-	) as Partial<Record<'name' | 'cave', string>>;
+// The cave, only if it was changed: one the save gave stays the save's.
+function changedCave(d: DraftT): { cave?: string } {
+	const cave = d.cave.trim();
+	return cave === (d.base.cave ?? '') ? {} : { cave };
 }
 
 // Whether what info.json holds (not the photo or the files) was changed.
 function infoChanged(d: DraftT) {
 	const s = d.base.info ?? emptyInfo();
 	return (
-		Object.keys(changedDetails(d)).length > 0 ||
+		'cave' in changedCave(d) ||
 		d.description.trim() !== aboutText(s.description, d.base.notes) ||
 		sortTags(d.tags).join() !== sortTags(s.tags).join() ||
 		!sameEntrance(d.entrance, s.entrance) ||
@@ -80,7 +75,6 @@ class Drafts {
 		if (!this.all[id]) {
 			const s = from.info ?? emptyInfo();
 			this.all[id] = {
-				name: from.name,
 				cave: from.cave ?? '',
 				description: aboutText(s.description, from.notes),
 				tags: [...s.tags],
@@ -88,7 +82,6 @@ class Drafts {
 				share: s.entrance_online,
 				photo: undefined,
 				files: from.info_files.map((f) => ({ name: f.name, size: f.size })),
-				coords: s.entrance ? fmtCoords(s.entrance) : '',
 				base: from
 			};
 			this.#guard();
@@ -131,7 +124,7 @@ class Drafts {
 			state = await apiJson<InfoAnswerT>(`library/${id}/info`, {
 				method: 'PUT',
 				json: {
-					...changedDetails(d),
+					...changedCave(d),
 					...(d.base.notes ? { notes: '' } : {}), // they're in the description now
 					description: d.description.trim(),
 					tags: sortTags(d.tags),

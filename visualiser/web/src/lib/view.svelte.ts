@@ -425,4 +425,10 @@ export function save(scope: string, what: string, value: unknown) {
 	if (scope) sessionStorage.setItem(`cave-mapping:${scope}:${what}`, JSON.stringify(value));
 }
 
+// "130,559 points, 14.3 × 8.8 × 5.4 m": how many points, and how big its view (once loaded) is.
+export function pointsAndSize(points: number, header: Pick<ViewHeaderT, 'min' | 'max'> | null) {
+	const size = header?.max.map((v, i) => (v - header.min[i]).toFixed(1)).join(' × ');
+	return `${points.toLocaleString()} points${size ? `, ${size} m` : ''}`;
+}
+
 export const view = new View();

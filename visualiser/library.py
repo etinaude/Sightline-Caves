@@ -118,8 +118,8 @@ class Scan:
         return str(r.get('name') or name)
 
     def name(self):
-        """The Info tab's name for it, or the saved one."""
-        return (self.info or {}).get('name') or self.saved_name()
+        """It's named by its cave (the Info tab's, or the save's), else as it was saved."""
+        return self.detail('cave') or self.saved_name()
 
     def detail(self, key):
         """Its cave or notes: the Info tab's once set there (if only to nothing), else the

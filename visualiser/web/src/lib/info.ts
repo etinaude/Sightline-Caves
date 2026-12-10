@@ -1,7 +1,7 @@
-// A scan's Info tab: what it's called, the cave and notes, and about the cave (where the entrance
-// is, a photo of it, a description, tags such as wet or tight, and files added to it). The editor
-// keeps it in the scan's folder (info.json, the photo and attachments/, written by server.py);
-// publishing puts it in the scan's document (name, cave, notes, `info`, the photo as
+// A scan's Info tab: the cave (the scan's name too) and notes, and about the cave (where the
+// entrance is, a photo of it, a description, tags such as wet or tight, and files added to it). The
+// editor keeps it in the scan's folder (info.json, the photo and attachments/, written by
+// server.py); publishing puts it in the scan's document (name, cave, notes, `info`, the photo as
 // files.entrance and the files as `attachments`). This module is shared by the editor and the
 // website.
 import type { CloudScanT, ScanDetailT } from '#lib/types/types.ts';
@@ -209,10 +209,9 @@ export type EntranceT = { lat: number; lon: number; alt: number | null };
 export type ShareT = 'exact' | 'approximate' | 'none';
 const DEFAULT_SHARE: ShareT = 'approximate';
 
-// info.json in a scan's folder, as the server reads it. A detail it doesn't set (name, cave,
-// notes) is null, and the scan's save gives it instead.
+// info.json in a scan's folder, as the server reads it. A detail it doesn't set (cave, notes) is
+// null, and the scan's save gives it instead.
 export type InfoT = {
-	name: string | null;
 	cave: string | null;
 	notes: string | null;
 	description: string;
@@ -231,7 +230,6 @@ export type CloudInfoT = {
 };
 
 export const emptyInfo = (): InfoT => ({
-	name: null,
 	cave: null,
 	notes: null,
 	description: '',
@@ -353,86 +351,6 @@ export function sameCloud(a: CloudInfoT | null | undefined, b: CloudInfoT | null
 		);
 	return norm(a) === norm(b);
 }
-
-export type ParsedT = { lat: number; lon: number } | { error: string };
-
-const NUM = String.raw`(-?\d+(?:\.\d+)?)`;
-// One coordinate: decimal degrees, or degrees with minutes (and seconds) marked ° ' ", with a
-// hemisphere letter before or after it.
-const PART = String.raw`${NUM}\s*(?:°\s*(?:(\d+(?:\.\d+)?)\s*'\s*(?:(\d+(?:\.\d+)?)\s*"\s*)?)?)?`;
-const ONE = new RegExp(String.raw`([NSEW])\s*${PART}|${PART}\s*([NSEW])?`, 'y');
-// Positions in links: Google Maps (@lat,lon or ?q=lat,lon), OpenStreetMap (map=zoom/lat/lon or
-// mlat=…&mlon=…), Apple Maps (ll=lat,lon) and geo: URIs.
-const LINKS = [
-	/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/,
-	/map=\d+(?:\.\d+)?\/(-?\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)/,
-	/mlat=(-?\d+(?:\.\d+)?)&mlon=(-?\d+(?:\.\d+)?)/,
-	/[?&](?:q|query|ll|daddr|center)=(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/,
-	/^geo:(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/
-];
-export const COORDS_HELP = 'Use latitude, longitude in degrees, e.g. 51.23456, -2.34567';
-
-// A position typed or pasted: "51.2345, -2.3456", "51.2345 N 2.3456 W", 51°14'4"N 2°20'44"W, or
-// a map link. Latitude first unless the letters say otherwise.
-export function parseCoords(text: string): ParsedT {
-	let s = text.trim();
-	if (!s) return { error: COORDS_HELP };
-	if (/^(https?:|geo:)/i.test(s)) {
-		try {
-			s = decodeURIComponent(s);
-		} catch {
-			// Not encoded after all.
-		}
-		for (const re of LINKS) {
-			const m = s.match(re);
-			if (m) return checked(Number(m[1]), Number(m[2]));
-		}
-		return { error: 'That link has no position in it. ' + COORDS_HELP };
-	}
-	s = s
-		.toUpperCase()
-		.replace(/[º˚]/g, '°')
-		.replace(/[′’‘]/g, "'")
-		.replace(/[″“”]|''/g, '"');
-	const found: { value: number; hemi: string | null }[] = [];
-	let at = 0;
-	while (at < s.length) {
-		const sep = /[\s,;]+/y;
-		sep.lastIndex = at;
-		if (sep.test(s)) at = sep.lastIndex;
-		if (at >= s.length) break;
-		ONE.lastIndex = at;
-		const m = ONE.exec(s);
-		if (!m || ONE.lastIndex === at) return { error: COORDS_HELP };
-		at = ONE.lastIndex;
-		const lead = m[1] !== undefined;
-		const [deg, min, sec] = (lead ? m.slice(2, 5) : m.slice(5, 8)).map((v) =>
-			v === undefined ? 0 : Number(v)
-		);
-		if (min >= 60 || sec >= 60) return { error: 'Minutes and seconds go up to 60. ' + COORDS_HELP };
-		const raw = (lead ? m[2] : m[5]) ?? '';
-		const size = Math.abs(deg) + min / 60 + sec / 3600;
-		const hemi = (lead ? m[1] : m[8]) ?? null;
-		const negative = raw.startsWith('-') || hemi === 'S' || hemi === 'W';
-		found.push({ value: negative ? -size : size, hemi });
-	}
-	if (found.length !== 2) return { error: COORDS_HELP };
-	const [a, b] = found;
-	const isLon = (h: string | null) => h === 'E' || h === 'W';
-	const isLat = (h: string | null) => h === 'N' || h === 'S';
-	if ((isLon(a.hemi) && !isLon(b.hemi)) || (isLat(b.hemi) && !isLat(a.hemi)))
-		return checked(b.value, a.value);
-	return checked(a.value, b.value);
-}
-
-function checked(lat: number, lon: number): ParsedT {
-	if (!Number.isFinite(lat) || !Number.isFinite(lon)) return { error: COORDS_HELP };
-	if (Math.abs(lat) > 90) return { error: 'Latitude goes from -90 to 90. ' + COORDS_HELP };
-	if (Math.abs(lon) > 180) return { error: 'Longitude goes from -180 to 180. ' + COORDS_HELP };
-	return { lat: round(lat, 7), lon: round(lon, 7) };
-}
-
-const round = (v: number, places: number) => Math.round(v * 10 ** places) / 10 ** places;
 
 // "51.23456, -2.34567": five places is about a metre (two for a rounded position).
 export const fmtCoords = (e: { lat: number; lon: number }, places = 5) =>
