@@ -129,35 +129,11 @@
 	@use 'mixins' as *;
 
 	.primary {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		width: 100%;
-		padding: 9px 14px;
-
-		svg {
-			flex: none;
-			fill: none;
-			stroke: currentColor;
-			stroke-width: 2.2;
-			stroke-linecap: round;
-			stroke-linejoin: round;
-		}
-
-		.size {
-			margin-left: auto;
-			font-weight: 400;
-			opacity: 0.8;
-		}
+		@include footer-button;
 	}
 
-	// As tall as the button, so the footer doesn't jump when one takes the other's place.
 	.busy {
-		display: grid;
-		grid-template-columns: 1fr auto;
-		align-items: center;
-		gap: 12px;
-		min-height: 40px;
+		@include footer-busy;
 
 		:global(.hint) {
 			margin-top: 6px;
@@ -169,9 +145,6 @@
 	}
 
 	.error {
-		margin: 8px 0 0;
-		font-size: 12.5px;
-		line-height: 1.45;
-		color: $error;
+		@include footer-error;
 	}
 </style>

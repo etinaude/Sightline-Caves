@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+	aboutText,
 	emptyInfo,
 	fileName,
 	fmtCoords,
@@ -210,4 +211,13 @@ describe('files added to the Info', () => {
 		expect(typeOf('a.tar.gz')).toBe('application/octet-stream');
 		expect(typeOf('README')).toBe('application/octet-stream');
 	});
+});
+
+test('the description and the notes read as one text', () => {
+	expect(aboutText(' Shakehole by the wall. ', ' Trip 4, wet. ')).toBe(
+		'Shakehole by the wall.\n\nTrip 4, wet.'
+	);
+	expect(aboutText('', 'Trip 4, wet.')).toBe('Trip 4, wet.');
+	expect(aboutText('Shakehole.', null)).toBe('Shakehole.');
+	expect(aboutText(undefined, '  ')).toBe('');
 });

@@ -7,6 +7,7 @@ import { cloud } from '#lib/cloud.svelte.ts';
 import { smallPhoto } from '#lib/files.ts';
 import { fileStore, firebase } from '#lib/firebase.ts';
 import {
+	aboutText,
 	emptyInfo,
 	fmtCoords,
 	sameCloud,
@@ -29,8 +30,7 @@ export type InfoSourceT = InfoStateT & Pick<ScanT, 'name' | 'cave' | 'notes'>;
 export type DraftT = {
 	name: string;
 	cave: string;
-	notes: string;
-	description: string;
+	description: string; // with the notes (info.ts aboutText)
 	tags: string[];
 	entrance: EntranceT | null;
 	share: ShareT;
@@ -46,20 +46,13 @@ const sameEntrance = (a: EntranceT | null, b: EntranceT | null) =>
 const sameFiles = (a: readonly DraftFileT[], b: readonly DraftFileT[]) =>
 	a.length === b.length && a.every((f, i) => !f.file && f.name === b[i].name);
 
-// The details as they'd be saved: trimmed.
-const details = (d: DraftT) => ({
-	name: d.name.trim(),
-	cave: d.cave.trim(),
-	notes: d.notes.trim()
-});
-
 // Which details were changed: only those are saved, so ones the save gave stay the save's.
 function changedDetails(d: DraftT) {
-	const now = details(d);
-	const was = { name: d.base.name, cave: d.base.cave ?? '', notes: d.base.notes ?? '' };
+	const now = { name: d.name.trim(), cave: d.cave.trim() };
+	const was = { name: d.base.name, cave: d.base.cave ?? '' };
 	return Object.fromEntries(
-		(['name', 'cave', 'notes'] as const).filter((k) => now[k] !== was[k]).map((k) => [k, now[k]])
-	) as Partial<Record<'name' | 'cave' | 'notes', string>>;
+		(['name', 'cave'] as const).filter((k) => now[k] !== was[k]).map((k) => [k, now[k]])
+	) as Partial<Record<'name' | 'cave', string>>;
 }
 
 // Whether what info.json holds (not the photo or the files) was changed.
@@ -67,7 +60,7 @@ function infoChanged(d: DraftT) {
 	const s = d.base.info ?? emptyInfo();
 	return (
 		Object.keys(changedDetails(d)).length > 0 ||
-		d.description.trim() !== s.description.trim() ||
+		d.description.trim() !== aboutText(s.description, d.base.notes) ||
 		sortTags(d.tags).join() !== sortTags(s.tags).join() ||
 		!sameEntrance(d.entrance, s.entrance) ||
 		(d.entrance !== null && d.share !== s.entrance_online)
@@ -89,8 +82,7 @@ class Drafts {
 			this.all[id] = {
 				name: from.name,
 				cave: from.cave ?? '',
-				notes: from.notes ?? '',
-				description: s.description,
+				description: aboutText(s.description, from.notes),
 				tags: [...s.tags],
 				entrance: s.entrance ? { ...s.entrance } : null,
 				share: s.entrance_online,
@@ -140,6 +132,7 @@ class Drafts {
 				method: 'PUT',
 				json: {
 					...changedDetails(d),
+					...(d.base.notes ? { notes: '' } : {}), // they're in the description now
 					description: d.description.trim(),
 					tags: sortTags(d.tags),
 					entrance: d.entrance,

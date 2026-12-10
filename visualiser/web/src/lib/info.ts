@@ -241,6 +241,14 @@ export const emptyInfo = (): InfoT => ({
 	entrance_online: DEFAULT_SHARE
 });
 
+// The Info's one text, its description, with the scan's notes after it. A scan's notes come from
+// its save (and edits), and the description from the Info; they say the same kind of thing, so
+// they're shown and edited as one, and saving the Info puts both in the description.
+export const aboutText = (
+	description: string | null | undefined,
+	notes: string | null | undefined
+) => [description?.trim(), notes?.trim()].filter(Boolean).join('\n\n');
+
 // Whether there's anything to show: the info, a photo, or `more` (notes, or files added).
 export function hasInfo(
 	info: Pick<CloudInfoT, 'description' | 'tags' | 'entrance'> | null | undefined,

@@ -137,27 +137,28 @@
 <!-- Disabled until the scan's details are in; none if there's no scan to download. -->
 {#snippet download()}<DownloadButton {scan} />{/snippet}
 
+{#snippet heading()}
+	<div class="title">
+		<h1>{scan?.name ?? 'Scan'}</h1>
+		{#if scan && !scan.public}
+			<span class="badge hidden" title="Only you can see it">Hidden</span>
+		{/if}
+	</div>
+	{#if scan}
+		<p class="hint">
+			{[scan.cave, scan.savedAt?.replace('T', ' ').slice(0, 16)].filter(Boolean).join(' · ')}
+		</p>
+	{/if}
+{/snippet}
+
 <Panel
 	bind:hidden={panelHidden}
 	bind:width={panelWidth}
 	{tabs}
 	bind:tab
+	{heading}
 	footer={scan || (!missing && !error) ? download : undefined}
 >
-	<section class="first">
-		<div class="title">
-			<h1>{scan?.name ?? 'Scan'}</h1>
-			{#if scan && !scan.public}
-				<span class="badge hidden" title="Only you can see it">Hidden</span>
-			{/if}
-		</div>
-		{#if scan}
-			<p class="hint">
-				{[scan.cave, scan.savedAt?.replace('T', ' ').slice(0, 16)].filter(Boolean).join(' · ')}
-			</p>
-		{/if}
-	</section>
-
 	{#if missing}
 		<Alert title="No such scan" text="It may have been deleted, or hidden by its owner." />
 	{/if}
@@ -214,12 +215,6 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 10px;
-
-		h1 {
-			overflow: hidden;
-			text-overflow: ellipsis;
-			white-space: nowrap;
-		}
 	}
 
 	.badge {

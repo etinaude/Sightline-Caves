@@ -66,12 +66,6 @@
 			: null
 	);
 	let photo = $derived(d?.photo === undefined ? savedPhoto : (d.photo?.url ?? null));
-	let shareHint = $derived.by(() => {
-		if (!d?.entrance) return 'Set the entrance first.';
-		if (d.share === 'exact') return 'Online, visitors see exactly where the entrance is.';
-		if (d.share === 'none') return 'Online, visitors don’t see where it is. It’s kept here.';
-		return `Online, visitors see the dashed circle (about 2 km across, around ${fmtCoords(roughly(d.entrance), 2)}). The exact spot is kept here.`;
-	});
 	let inSync = $derived(published ? onlineMatches(published, detail) : true);
 	let savedFiles = $derived(
 		detail.info_files.map((f) => ({ name: f.name, size: f.size, href: fileUrl(f.name) }))
@@ -276,10 +270,7 @@
 {:else if d}
 	{#if !detail.info_writable}
 		<section>
-			<p class="note warn">
-				This scan’s folder is read-only, so its info can’t be saved there. Copy the scan somewhere
-				you can write to, or change the folder’s permissions.
-			</p>
+			<p class="note warn">This scan’s folder is read-only, so its info can’t be saved.</p>
 		</section>
 	{/if}
 
@@ -308,18 +299,15 @@
 			/>
 		</label>
 		<label class="field">
-			Notes
+			Description
 			<textarea
-				rows="3"
+				rows="6"
 				maxlength="5000"
-				placeholder="optional: about this scan (the trip, who, the kit…)"
+				placeholder="How to find the entrance, what's inside, the trip…"
 				{disabled}
-				bind:value={d.notes}
+				bind:value={d.description}
 				oninput={changed}></textarea>
 		</label>
-		<p class="hint">
-			The list groups scans by cave. Left empty, the name is the one it was saved as ({detail.saved_name}).
-		</p>
 	</section>
 
 	<section>
@@ -365,7 +353,6 @@
 			</label>
 			{#if photo}<button {disabled} onclick={removePhoto}>Remove</button>{/if}
 		</div>
-		<p class="hint">Kept at most 1600 px across, without the camera’s details (GPS included).</p>
 	</section>
 
 	<section>
@@ -381,20 +368,6 @@
 	</section>
 
 	<section>
-		<h2 id="info-description">Description</h2>
-		<textarea
-			class="description"
-			rows="6"
-			maxlength="5000"
-			placeholder="How to find the entrance, what's inside, who to ask…"
-			aria-labelledby="info-description"
-			{disabled}
-			bind:value={d.description}
-			oninput={changed}></textarea>
-		<p class="hint">About the cave. The notes, under Details, are about this scan.</p>
-	</section>
-
-	<section>
 		<h2>Entrance</h2>
 		<EntranceMap
 			bind:this={entranceMap}
@@ -403,7 +376,6 @@
 			editable={!disabled}
 			onpick={place}
 		/>
-		<p class="hint">Click the map to put the entrance there, or drag the pin.</p>
 		<div class="where">
 			<label class="field grow">
 				Latitude, longitude
@@ -449,7 +421,6 @@
 				if (v === 'approximate') tick().then(() => entranceMap?.fit()); // the circle visitors see
 			}}
 		/>
-		<p class="hint">{shareHint}</p>
 	</section>
 
 	<section
@@ -511,31 +482,22 @@
 				/>
 			</label>
 		</div>
-		<p class="hint">
-			A survey, a PDF, a trip report: kept with the scan, as they are, for anyone to download
-			(online too, once published). Or drop them here.
-		</p>
 	</section>
 
-	{#if published && account.owner}
+	{#if published && account.owner && !inSync}
 		<section>
-			<h2>Published</h2>
-			{#if inSync}
-				<p class="note">
-					<span class="ok">✓</span> <a href="/scans/{published.id}#tab=info">{published.name}</a> online
-					shows this info.
-				</p>
-			{:else}
-				<p class="note">
-					<a href="/scans/{published.id}#tab=info">{published.name}</a> online shows older info.
-					{dirty ? 'Save first: what’s saved here goes online.' : ''}
-				</p>
-				<div class="buttons">
-					<button disabled={dirty || busy !== null} onclick={putOnline}>
-						{busy === 'online' ? 'Updating…' : 'Update online info'}
-					</button>
-				</div>
-			{/if}
+			<p class="note">
+				<a href="/scans/{published.id}#tab=info">{published.name}</a> online shows older info.
+			</p>
+			<div class="buttons">
+				<button
+					disabled={dirty || busy !== null}
+					title={dirty ? 'Save first: what’s saved here goes online' : undefined}
+					onclick={putOnline}
+				>
+					{busy === 'online' ? 'Updating…' : 'Update online info'}
+				</button>
+			</div>
 		</section>
 	{/if}
 
@@ -625,13 +587,6 @@
 		& + .field {
 			margin-top: 10px;
 		}
-	}
-
-	.description {
-		display: block;
-		width: 100%;
-		resize: vertical;
-		line-height: 1.45;
 	}
 
 	.where {

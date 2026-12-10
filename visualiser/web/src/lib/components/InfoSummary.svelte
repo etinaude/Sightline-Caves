@@ -9,11 +9,10 @@
 	let info = $derived(detail.info);
 	let parts = $derived.by(() => {
 		const out: string[] = [];
-		if (detail.notes) out.push('the notes');
+		if (info?.description || detail.notes) out.push('the description');
 		if (detail.info_photo) out.push('the photo');
 		const n = knownTags(info?.tags).length;
 		if (n) out.push(`${n} tag${n > 1 ? 's' : ''}`);
-		if (info?.description) out.push('the description');
 		if (info?.entrance)
 			out.push(
 				info.entrance_online === 'exact'
@@ -43,7 +42,7 @@
 	<a href="/local/{detail.id}#tab=info">Change in Info</a>
 </p>
 {#if drafts.dirty(detail.id)}
-	<p class="note warn">The Info tab has unsaved changes: they don’t go online until saved.</p>
+	<p class="note warn">Unsaved changes in Info aren’t published.</p>
 {/if}
 
 <style lang="scss">

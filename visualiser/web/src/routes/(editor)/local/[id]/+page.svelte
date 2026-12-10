@@ -15,13 +15,13 @@
 	import Panel from '#lib/components/Panel.svelte';
 	import Progress from '#lib/components/Progress.svelte';
 	import ScanAbout from '#lib/components/ScanAbout.svelte';
+	import ScanHeading from '#lib/components/ScanHeading.svelte';
 	import Tools from '#lib/components/Tools.svelte';
 	import ViewControls from '#lib/components/ViewControls.svelte';
 	import Viewport from '#lib/components/Viewport.svelte';
 	import { fmtSize } from '#lib/files.ts';
 	import { configured } from '#lib/firebase.ts';
 	import { hasLocalInfo } from '#lib/info.ts';
-	import { KIND_LABEL, when } from '#lib/library.svelte.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import {
 		NO_PUBLISHING,
@@ -215,17 +215,9 @@
 	/>
 </Viewport>
 
-<Panel bind:hidden={panelHidden} bind:width={panelWidth} {tabs} bind:tab>
-	<section class="first">
-		<h1 title={detail?.folder}>{detail?.name ?? 'Scan'}</h1>
-		{#if detail}
-			<p class="hint">
-				{[KIND_LABEL[detail.kind], detail.cave, when(detail)].filter(Boolean).join(' · ')}
-			</p>
-			{#if detail.problem}<p class="problem">{detail.problem}</p>{/if}
-		{/if}
-	</section>
+{#snippet heading()}<ScanHeading {detail} />{/snippet}
 
+<Panel bind:hidden={panelHidden} bind:width={panelWidth} {tabs} bind:tab {heading}>
 	{#if preparing && build}
 		<section>
 			<Progress
@@ -309,19 +301,6 @@
 <style lang="scss">
 	@use 'variables' as *;
 	@use 'mixins' as *;
-
-	section.first {
-		h1 {
-			overflow: hidden;
-			text-overflow: ellipsis;
-			white-space: nowrap;
-		}
-	}
-
-	.problem {
-		color: $warn;
-		margin: 6px 0 0;
-	}
 
 	.online a {
 		display: block;

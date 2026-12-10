@@ -12,6 +12,7 @@
 	import Markers from '#lib/components/Markers.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import Progress from '#lib/components/Progress.svelte';
+	import ScanHeading from '#lib/components/ScanHeading.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
 	import ViewControls from '#lib/components/ViewControls.svelte';
 	import Viewport from '#lib/components/Viewport.svelte';
@@ -70,6 +71,15 @@
 	let before = $derived(detail ? cloud.fromSource(detail.folder) : undefined);
 	let existing = $derived<CloudScanT | null>(separate ? null : (before ?? null));
 	let total = $derived(m ? PARTS.reduce((n, p) => n + (m.files[p.part]?.size ?? 0), 0) : 0);
+	// The Publish button's tip: what's uploaded, part by part.
+	let contents = $derived(
+		m
+			? PARTS.flatMap((p) => {
+					const f = m.files[p.part];
+					return f ? [`${p.label} ${fmtSize(f.size)}`] : [];
+				}).join(' · ')
+			: undefined
+	);
 	let preparing = $derived(publisher.scanId === id && publisher.stage === 'preparing');
 	let uploading = $derived(publisher.stage === 'uploading');
 	let done = $derived(publisher.scanId === id && publisher.stage === 'done');
@@ -302,17 +312,11 @@
 		} else slid = cm; // the estimate follows the typing; Enter or leaving the box asks
 	}
 
-	// Why the spacing asked for wasn't used, or which are too close: they'd keep more points than
-	// the viewer handles well.
+	// Why the spacing asked for wasn't used: it'd keep more points than the viewer handles well.
 	function overNote(m: ManifestT, asked: number): string | null {
-		const most = `${m.smallMax / 1e6} M`;
-		if (m.spacing !== asked) {
-			const n = counts.get(asked);
-			return `${cmText(asked)} would keep ${n ? pointsText(n) : 'too many points'}, more than the viewer takes (${most} at most), so it's ${cmText(m.spacing)}.`;
-		}
-		const over = m.options.filter((o) => o.points > m.smallMax).map((o) => o.spacing);
-		if (!over.length) return null;
-		return `${cmText(Math.max(...over))} or closer would keep over ${most} points, too many for the viewer.`;
+		if (m.spacing === asked) return null;
+		const n = counts.get(asked);
+		return `${cmText(asked)} keeps ${n ? pointsText(n) : 'too many points'}, over the viewer's ${m.smallMax / 1e6} M: using ${cmText(m.spacing)}.`;
 	}
 
 	// "13,131", "1.8 M".
@@ -341,23 +345,77 @@
 	/>
 </Viewport>
 
-<Panel bind:hidden={panelHidden} bind:width={panelWidth} {tabs} tab="publish">
-	<section class="first">
-		<h1 title={detail?.folder}>{detail?.name ?? 'Scan'}</h1>
-		<p class="hint">To the online library: its copies are made here, then uploaded.</p>
-	</section>
+{#snippet heading()}<ScanHeading {detail} />{/snippet}
 
+<!-- Publishing, pinned to the panel's foot like the website's Download scan. -->
+{#snippet footer()}
+	{#if uploading}
+		<div class="busy">
+			<div>
+				<Progress
+					progress={publisher.total ? publisher.sent / publisher.total : 0}
+					message="Uploading {publisher.current || '…'}: {fmtSize(publisher.sent)} of {fmtSize(
+						publisher.total
+					)}"
+				/>
+			</div>
+			<button onclick={() => publisher.cancelUpload()}>Cancel</button>
+		</div>
+	{:else if done && publisher.published}
+		<a class="button go" href="/scans/{publisher.published}">
+			<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+				<path d="M5 12.5l4.5 4.5L19 7.5" />
+			</svg>
+			<span>Published</span>
+			<span class="size">Open it online ›</span>
+		</a>
+	{:else if !account.owner}
+		<button class="primary" disabled={account.busy} onclick={() => account.signIn()}>
+			{@render upArrow()}
+			<span>Sign in to publish</span>
+		</button>
+	{:else}
+		<button class="primary" disabled={!canPublish} title={contents} onclick={publish}>
+			{@render upArrow()}
+			<span>
+				{publisher.stage === 'failed' && m
+					? 'Try again'
+					: existing
+						? 'Replace the online copy'
+						: 'Publish'}
+			</span>
+			<span class="size">{m ? fmtSize(total) : ''}</span>
+		</button>
+		{#if publisher.stage === 'failed' && publisher.error && m}
+			<p class="error" role="alert">Not published: {publisher.error}</p>
+		{/if}
+	{/if}
+{/snippet}
+
+{#snippet upArrow()}
+	<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+		<path d="M12 16V4M7 9l5-5 5 5M5 20h14" />
+	</svg>
+{/snippet}
+
+<Panel
+	bind:hidden={panelHidden}
+	bind:width={panelWidth}
+	{tabs}
+	tab="publish"
+	{heading}
+	footer={detail ? footer : undefined}
+>
 	{#if edit}
 		<section>
 			{#if edit.saved}
 				<p class="note">
-					Your edit of it was saved as <a href="/publish/{edit.saved}">{edit.name}</a>: publish that
-					one to put the edit online. This publishes the scan as it was.
+					Your edit is saved as <a href="/publish/{edit.saved}">{edit.name}</a>: publish that to put
+					it online.
 				</p>
 			{:else}
 				<p class="note warn">
-					Your edits aren't saved, so this publishes the scan as it was. To publish them, save them
-					as a new scan (<a href="/local/{id}#tab=edit">Edit</a>) and publish that.
+					Unsaved edits aren't published: save them in <a href="/local/{id}#tab=edit">Edit</a> first.
 				</p>
 			{/if}
 		</section>
@@ -368,16 +426,6 @@
 	{/if}
 
 	{#if detail}
-		{#if !account.owner}
-			<section>
-				<div class="buttons">
-					<button class="primary" disabled={account.busy} onclick={() => account.signIn()}>
-						Sign in to publish
-					</button>
-				</div>
-			</section>
-		{/if}
-
 		<section>
 			<h2 id="spacing-label">Points shown online</h2>
 			<div class="spacing">
@@ -418,15 +466,11 @@
 					cm
 				</label>
 			</div>
-			<p class="hint">
-				One point kept every {cmText(shownSpacing)}: points closer than that are thinned out. Slide,
-				or type it to the millimetre ({SPACING_MIN} to {SPACING_MAX} cm).
-			</p>
 			{#if guess !== null && options && estimating !== m?.spacing}
 				<p class={guess > options.max ? 'note warn' : 'hint'}>
 					About {short(guess)} points{guess > options.max
-						? `: more than the viewer takes (${options.max / 1e6} M), so a coarser spacing would be used`
-						: ''}.
+						? `: over the viewer's ${options.max / 1e6} M`
+						: ''}
 				</p>
 			{/if}
 			{#if preparing}
@@ -439,15 +483,9 @@
 				<div class="buttons"><button onclick={() => publisher.cancelPrepare()}>Cancel</button></div>
 			{:else if m && (slid ?? m.spacing) === m.spacing}
 				<p class="hint">Keeps {short(m.smallPoints)} of {short(m.points)} points</p>
-				{#if capNote}
-					<!-- A warning only when the spacing asked for couldn't be had. -->
-					<p class={m.spacing === publisher.spacing ? 'hint' : 'note warn'}>{capNote}</p>
-				{/if}
+				{#if capNote}<p class="note warn">{capNote}</p>{/if}
 				{#if coarse}
-					<p class="note">
-						Only {m.smallPoints.toLocaleString()} points: it may look coarse online. A closer spacing
-						keeps more.
-					</p>
+					<p class="note">Only {m.smallPoints.toLocaleString()} points: may look coarse online.</p>
 				{/if}
 				{#if previewError}<Alert title="Couldn't show it" text={previewError} small />{/if}
 			{:else if publisher.scanId === id && publisher.stage === 'failed' && !uploading}
@@ -460,15 +498,10 @@
 
 		<section>
 			{#if before}
-				<p class="note">
-					Published before as <a href="/scans/{before.id}">{before.name}</a>.
-					{separate
-						? 'This publishes a second, separate scan.'
-						: 'Publishing again replaces its files and these details.'}
-				</p>
+				<p class="note">Published as <a href="/scans/{before.id}">{before.name}</a></p>
 				<label class="check">
 					<input type="checkbox" bind:checked={separate} disabled={uploading} />
-					Publish as a separate new scan instead
+					Publish as a separate new scan
 				</label>
 			{/if}
 			<InfoSummary {detail} />
@@ -505,52 +538,6 @@
 			<Markers />
 		{/if}
 
-		{#if m}
-			<section>
-				<table>
-					<tbody>
-						{#each PARTS as p (p.part)}
-							{#if m.files[p.part]}
-								<tr><td>{p.label}</td><td>{fmtSize(m.files[p.part]!.size)}</td></tr>
-							{/if}
-						{/each}
-						<tr class="total"><td>Upload</td><td>{fmtSize(total)}</td></tr>
-					</tbody>
-				</table>
-			</section>
-		{/if}
-
-		<section>
-			{#if uploading}
-				<Progress
-					progress={publisher.total ? publisher.sent / publisher.total : 0}
-					message={`Uploading ${publisher.current || '…'}: ${fmtSize(publisher.sent)} of ${fmtSize(publisher.total)}`}
-				/>
-				<div class="buttons">
-					<button onclick={() => publisher.cancelUpload()}>Cancel</button>
-				</div>
-			{:else if done && publisher.published}
-				<p class="ok">Published</p>
-				<div class="buttons">
-					<a class="button" href="/scans/{publisher.published}">Open it online</a>
-					<a class="button" href="/">All scans</a>
-				</div>
-			{:else}
-				{#if publisher.stage === 'failed' && publisher.error && m}
-					<Alert title="Not published" text={publisher.error} small />
-				{/if}
-				<div class="buttons">
-					<button class="primary" disabled={!canPublish} onclick={publish}>
-						{publisher.stage === 'failed' && m
-							? 'Publish again'
-							: existing
-								? 'Publish, replacing the old copy'
-								: 'Publish'}
-					</button>
-				</div>
-			{/if}
-		</section>
-
 		{#if view.header}
 			<ViewControls header={view.header} />
 		{/if}
@@ -559,9 +546,27 @@
 
 <style lang="scss">
 	@use 'variables' as *;
+	@use 'mixins' as *;
 
-	section.first h1 {
-		margin-top: 8px;
+	.primary,
+	.go {
+		@include footer-button;
+	}
+
+	.go {
+		text-decoration: none;
+
+		svg {
+			color: $ok;
+		}
+	}
+
+	.busy {
+		@include footer-busy;
+	}
+
+	.error {
+		@include footer-error;
 	}
 
 	.warn {
@@ -605,33 +610,5 @@
 		gap: 6px;
 		margin-top: 6px;
 		font-size: 13px;
-	}
-
-	table {
-		width: 100%;
-		border-collapse: collapse;
-		font-size: 13px;
-
-		td {
-			padding: 3px 0;
-		}
-
-		td:last-child {
-			text-align: right;
-			color: $muted;
-			white-space: nowrap;
-		}
-
-		.total td {
-			border-top: 1px solid $line;
-			font-weight: 600;
-			color: $text;
-		}
-	}
-
-	.ok {
-		color: $ok;
-		font-weight: 600;
-		margin: 0;
 	}
 </style>
