@@ -93,8 +93,8 @@ scripts/livox/map_bag.sh <session>   # ...and map it later, as slam.sh would hav
   most the last 10 s. Ctrl-C saves the rest and stops; closing RViz doesn't. On long sessions
   RViz shows only the latest million points.
 - **On long trips, record and map at home.** `record.sh` shows how long until the disk is full.
-  `map_bag.sh --rate 3` plays the bag three times as fast, several can run at once, and it opens
-  a bag cut off by a power cut.
+  `map_bag.sh` maps as fast as the computer can (about 25 times real time on a laptop), several
+  can run at once, and it opens a bag cut off by a power cut.
 - `<session>` is `~/cave_maps/livox_<date>_<time>/`, or `-o DIR`. `slam.sh --record` keeps the
   raw bag too.
 - The scripts find the lidar themselves, or take its IP as the first argument. Launch arguments

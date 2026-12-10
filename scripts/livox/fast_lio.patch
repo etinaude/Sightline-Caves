@@ -1,8 +1,40 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index a190576..52a87af 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -60,6 +60,7 @@ find_package(visualization_msgs REQUIRED)
+ find_package(pcl_ros REQUIRED)
+ find_package(pcl_conversions REQUIRED)
+ find_package(livox_ros_driver2 REQUIRED)
++find_package(rosbag2_cpp REQUIRED)
+ find_package(rosidl_default_generators REQUIRED)
+ 
+ set(dependencies
+@@ -74,6 +75,7 @@ set(dependencies
+   pcl_ros
+   pcl_conversions
+   livox_ros_driver2
++  rosbag2_cpp
+ )
+ 
+ # Thirdparty libraries
+diff --git a/package.xml b/package.xml
+index 8c39e18..0161dc4 100644
+--- a/package.xml
++++ b/package.xml
+@@ -28,6 +28,7 @@
+   <depend>pcl_ros</depend>
+   <depend>pcl_conversions</depend>
+   <depend>livox_ros_driver2</depend>
++  <depend>rosbag2_cpp</depend>
+ 
+   <exec_depend>rosidl_default_runtime</exec_depend>
+   <member_of_group>rosidl_interface_packages</member_of_group>
 diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
-index e5d9950..00f8e78 100644
+index e5d9950..36c3943 100644
 --- a/src/laserMapping.cpp
 +++ b/src/laserMapping.cpp
-@@ -40,6 +40,9 @@
+@@ -40,9 +40,14 @@
  #include <csignal>
  #include <chrono>
  #include <unistd.h>
@@ -12,7 +44,12 @@ index e5d9950..00f8e78 100644
  #include <Python.h>
  #include <so3_math.h>
  #include <rclcpp/rclcpp.hpp>
-@@ -140,6 +143,216 @@ nav_msgs::msg::Odometry odomAftMapped;
++#include <rclcpp/serialization.hpp>
++#include <rosbag2_cpp/reader.hpp>
+ #include <Eigen/Core>
+ #include "IMU_Processing.hpp"
+ #include <nav_msgs/msg/odometry.hpp>
+@@ -140,6 +145,216 @@ nav_msgs::msg::Odometry odomAftMapped;
  geometry_msgs::msg::Quaternion geoQuat;
  geometry_msgs::msg::PoseStamped msg_body_pose;
  
@@ -229,7 +266,7 @@ index e5d9950..00f8e78 100644
  shared_ptr<Preprocess> p_pre(new Preprocess());
  shared_ptr<ImuProcess> p_imu(new ImuProcess());
  
-@@ -301,7 +514,7 @@ void standard_pcl_cbk(const sensor_msgs::msg::PointCloud2::UniquePtr msg)
+@@ -301,7 +516,7 @@ void standard_pcl_cbk(const sensor_msgs::msg::PointCloud2::UniquePtr msg)
      lidar_buffer.push_back(ptr);
      time_buffer.push_back(cur_time);
      last_timestamp_lidar = cur_time;
@@ -238,7 +275,7 @@ index e5d9950..00f8e78 100644
      mtx_buffer.unlock();
      sig_buffer.notify_all();
  }
-@@ -342,7 +555,7 @@ void livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::UniquePtr msg)
+@@ -342,7 +557,7 @@ void livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::UniquePtr msg)
      lidar_buffer.push_back(ptr);
      time_buffer.push_back(last_timestamp_lidar);
      
@@ -247,7 +284,7 @@ index e5d9950..00f8e78 100644
      mtx_buffer.unlock();
      sig_buffer.notify_all();
  }
-@@ -578,19 +791,34 @@ void publish_effect_world(rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::Shar
+@@ -578,19 +793,34 @@ void publish_effect_world(rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::Shar
      pubLaserCloudEffect->publish(laserCloudFullRes3);
  }
  
@@ -288,7 +325,7 @@ index e5d9950..00f8e78 100644
  
      sensor_msgs::msg::PointCloud2 laserCloudmsg;
      pcl::toROSMsg(*pcl_wait_pub, laserCloudmsg);
-@@ -606,12 +834,6 @@ void publish_map(rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub
+@@ -606,12 +836,6 @@ void publish_map(rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub
      // pubLaserCloudMap->publish(laserCloudMap);
  }
  
@@ -301,7 +338,7 @@ index e5d9950..00f8e78 100644
  template<typename T>
  void set_posestamp(T & out)
  {
-@@ -670,6 +892,8 @@ void publish_path(rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pubPath)
+@@ -670,6 +894,8 @@ void publish_path(rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pubPath)
      if (jjj % 10 == 0) 
      {
          path.poses.push_back(msg_body_pose);
@@ -310,18 +347,22 @@ index e5d9950..00f8e78 100644
          pubPath->publish(path);
      }
  }
-@@ -831,6 +1055,7 @@ public:
+@@ -831,6 +1057,9 @@ public:
          this->declare_parameter<bool>("mapping.extrinsic_est_en", true);
          this->declare_parameter<bool>("pcd_save.pcd_save_en", false);
          this->declare_parameter<int>("pcd_save.interval", -1);
 +        this->declare_parameter<double>("pcd_save.sync_interval", 10.0);
++        this->declare_parameter<string>("bag.path", "");
++        this->declare_parameter<double>("bag.skip", 0.0);
          this->declare_parameter<vector<double>>("mapping.extrinsic_T", vector<double>());
          this->declare_parameter<vector<double>>("mapping.extrinsic_R", vector<double>());
  
-@@ -867,6 +1092,14 @@ public:
+@@ -867,6 +1096,16 @@ public:
          this->get_parameter_or<bool>("mapping.extrinsic_est_en", extrinsic_est_en, true);
          this->get_parameter_or<bool>("pcd_save.pcd_save_en", pcd_save_en, false);
          this->get_parameter_or<int>("pcd_save.interval", pcd_save_interval, -1);
++        this->get_parameter_or<string>("bag.path", bag_path_, "");
++        this->get_parameter_or<double>("bag.skip", bag_skip_, 0.0);
 +        double sync_interval = 10.0;
 +        this->get_parameter_or<double>("pcd_save.sync_interval", sync_interval, 10.0);
 +        if (pcd_save_en && !map_file_path.empty())
@@ -333,7 +374,7 @@ index e5d9950..00f8e78 100644
          this->get_parameter_or<vector<double>>("mapping.extrinsic_T", extrinT, vector<double>());
          this->get_parameter_or<vector<double>>("mapping.extrinsic_R", extrinR, vector<double>());
  
-@@ -926,7 +1159,7 @@ public:
+@@ -926,7 +1165,7 @@ public:
          {
              sub_pcl_pc_ = this->create_subscription<sensor_msgs::msg::PointCloud2>(lid_topic, rclcpp::SensorDataQoS(), standard_pcl_cbk);
          }
@@ -342,7 +383,80 @@ index e5d9950..00f8e78 100644
          pubLaserCloudFull_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered", 20);
          pubLaserCloudFull_body_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered_body", 20);
          pubLaserCloudEffect_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_effected", 20);
-@@ -1062,6 +1295,7 @@ private:
+@@ -954,6 +1193,72 @@ public:
+         fclose(fp);
+     }
+ 
++    bool has_bag() const { return !bag_path_.empty(); }
++
++    // cave-mapping: map the bag at bag.path (from bag.skip seconds in) as fast as the computer
++    // can, then return. ros2 bag play sends a bag at a fixed rate, and when mapping falls behind,
++    // the subscriptions' queues drop scans. Here each message goes through the same callback as
++    // live, in the order it was recorded, and each scan is mapped as soon as the IMU has caught up
++    // with it, as the timer would. Returns false if the bag can't be read.
++    bool map_bag()
++    {
++        const string livox_type = "livox_ros_driver2/msg/CustomMsg";
++        try
++        {
++            rosbag2_cpp::Reader reader;
++            reader.open(bag_path_);
++            string lidar_type;
++            for (const auto &topic : reader.get_all_topics_and_types())
++                if (topic.name == lid_topic) lidar_type = topic.type;
++            // livox_pcl_cbk takes only Livox's CustomMsg, which record.sh records unless it's given
++            // xfer_format:=0.
++            if (lidar_type != livox_type)
++            {
++                const string found = lidar_type.empty()
++                    ? "no " + lid_topic : lid_topic + " as " + lidar_type + ", not " + livox_type;
++                RCLCPP_ERROR(get_logger(), "%s has %s", bag_path_.c_str(), found.c_str());
++                return false;
++            }
++            rosbag2_storage::StorageFilter filter;
++            filter.topics = {lid_topic, imu_topic};
++            reader.set_filter(filter);
++            const int64_t start = std::chrono::duration_cast<std::chrono::nanoseconds>(
++                reader.get_metadata().starting_time.time_since_epoch()).count();
++            reader.seek(start + static_cast<int64_t>(bag_skip_ * 1e9));
++
++            rclcpp::Serialization<livox_ros_driver2::msg::CustomMsg> lidar_serial;
++            rclcpp::Serialization<sensor_msgs::msg::Imu> imu_serial;
++            while (reader.has_next() && !flg_exit && rclcpp::ok())
++            {
++                const auto bag_msg = reader.read_next();
++                const rclcpp::SerializedMessage data(*bag_msg->serialized_data);
++                if (bag_msg->topic_name == imu_topic)
++                {
++                    auto msg = std::make_unique<sensor_msgs::msg::Imu>();
++                    imu_serial.deserialize_message(&data, msg.get());
++                    imu_cbk(std::move(msg));
++                }
++                else
++                {
++                    auto msg = std::make_unique<livox_ros_driver2::msg::CustomMsg>();
++                    lidar_serial.deserialize_message(&data, msg.get());
++                    livox_pcl_cbk(std::move(msg));
++                }
++                for (size_t waiting = lidar_buffer.size(); waiting > 0; waiting = lidar_buffer.size())
++                {
++                    timer_callback();
++                    if (lidar_buffer.size() == waiting) break;  // its IMU data isn't all read yet
++                }
++            }
++        }
++        catch (const std::exception &e)  // rosbag2 throws on a bag it can't open or read
++        {
++            RCLCPP_ERROR(get_logger(), "Can't read %s: %s", bag_path_.c_str(), e.what());
++            return false;
++        }
++        return true;
++    }
++
+ private:
+     void timer_callback()
+     {
+@@ -1062,6 +1367,7 @@ private:
  
              /******* Publish odometry *******/
              publish_odometry(pubOdomAftMapped_, tf_broadcaster_);
@@ -350,7 +464,7 @@ index e5d9950..00f8e78 100644
  
              /*** add the feature points to map kdtree ***/
              t3 = omp_get_wtime();
-@@ -1073,6 +1307,7 @@ private:
+@@ -1073,6 +1379,7 @@ private:
              if (scan_pub_en)      publish_frame_world(pubLaserCloudFull_);
              if (scan_pub_en && scan_body_pub_en) publish_frame_body(pubLaserCloudFull_body_);
              if (effect_pub_en) publish_effect_world(pubLaserCloudEffect_);
@@ -358,7 +472,7 @@ index e5d9950..00f8e78 100644
              // if (map_pub_en) publish_map(pubLaserCloudMap_);
  
              /*** Debug variables ***/
-@@ -1117,9 +1352,11 @@ private:
+@@ -1117,9 +1424,11 @@ private:
          RCLCPP_INFO(this->get_logger(), "Saving map to %s...", map_file_path.c_str());
          if (pcd_save_en)
          {
@@ -373,11 +487,35 @@ index e5d9950..00f8e78 100644
          }
          else
          {
-@@ -1161,6 +1398,7 @@ int main(int argc, char** argv)
+@@ -1152,6 +1461,8 @@ private:
+ 
+     FILE *fp;
+     ofstream fout_pre, fout_out, fout_dbg;
++    string bag_path_;
++    double bag_skip_ = 0.0;
+ };
+ 
+ int main(int argc, char** argv)
+@@ -1160,7 +1471,14 @@ int main(int argc, char** argv)
+ 
      signal(SIGINT, SigHandle);
  
-     rclcpp::spin(std::make_shared<LaserMappingNode>());
+-    rclcpp::spin(std::make_shared<LaserMappingNode>());
++    // cave-mapping: with bag.path, map that bag and stop; otherwise map what arrives until Ctrl-C.
++    auto node = std::make_shared<LaserMappingNode>();
++    bool ok = true;
++    if (node->has_bag())
++        ok = node->map_bag();
++    else
++        rclcpp::spin(node);
 +    map_stream.stop();  // cave-mapping: save the rest of the map
  
      if (rclcpp::ok())
          rclcpp::shutdown();
+@@ -1194,5 +1512,5 @@ int main(int argc, char** argv)
+         fclose(fp2);
+     }
+ 
+-    return 0;
++    return ok ? 0 : 1;
+ }
