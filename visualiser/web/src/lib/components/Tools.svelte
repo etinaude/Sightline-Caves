@@ -1,5 +1,5 @@
 <script lang="ts">
-	// Measuring and the vertical cross-section. Height cuts are the height bar's.
+	// Measuring and the vertical cross-section. Height cuts are the side bar's (RangeBar).
 	import { tip } from '#lib/keys.ts';
 	import { letter, tools, type MeasureT } from '#lib/tools.svelte.ts';
 	import { view } from '#lib/view.svelte.ts';

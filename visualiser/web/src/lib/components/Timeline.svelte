@@ -1,5 +1,5 @@
 <script lang="ts">
-	// The timeline along the bottom of the view, styled after the height bar: the map as it was
+	// The timeline along the bottom of the view, styled after the side bar (RangeBar): the map as it was
 	// made, by the recording's clock when the scanner's path was saved, else in the order its
 	// points were recorded. Click or drag to jump; the button plays from there.
 	import { tip } from '#lib/keys.ts';

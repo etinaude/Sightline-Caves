@@ -1,13 +1,17 @@
 <script lang="ts">
-	// The height bar down the right of the view, like a slicer's layer slider: its handles hide
-	// what's above and below them. It changes only what's drawn, not the scan.
+	// The bar down the right of the view, like a slicer's layer slider: its handles hide what's
+	// above and below them, by height, or by intensity while the map is coloured by intensity. It
+	// changes only what's drawn, not the scan.
 	import { RAMP } from '#lib/viewer/colours.ts';
 	import { view } from '#lib/view.svelte.ts';
 
 	type HandleT = 'above' | 'below';
+	type CutsT = { above: number | null; below: number | null };
 
-	const STEP = 0.05; // metres a drag snaps to
-	const MIN_GAP = 0.1; // the least slice left between the handles
+	// Heights in metres; intensities 0-1. step: what a drag snaps to; gap: the least slice left
+	// between the handles; key, page: what an arrow key and Page Up/Down move a handle.
+	const HEIGHT = { step: 0.05, gap: 0.1, key: 0.1, page: 1 };
+	const INTENSITY = { step: 0.01, gap: 0.02, key: 0.01, page: 0.1 };
 
 	let track = $state<HTMLDivElement>();
 	let hover = $state<number | null>(null); // the height under the pointer
@@ -17,15 +21,19 @@
 	let menu = $state<{ x: number; y: number; h: number } | null>(null);
 	let menuEl = $state<HTMLDivElement>();
 
-	let lo = $derived(view.extent[0]);
-	let hi = $derived(Math.max(view.extent[1], view.extent[0] + 0.5));
-	let cuts = $derived(view.cuts);
+	let byIntensity = $derived(view.mode === 'intensity');
+	let scale = $derived(byIntensity ? INTENSITY : HEIGHT);
+	let lo = $derived(byIntensity ? 0 : view.extent[0]);
+	let hi = $derived(byIntensity ? 1 : Math.max(view.extent[1], view.extent[0] + 0.5));
+	let cuts = $derived<CutsT>(byIntensity ? view.intensityCuts : view.cuts);
 	let top = $derived(cuts.above ?? hi);
 	let bottom = $derived(cuts.below ?? lo);
 	let cut = $derived(cuts.above !== null || cuts.below !== null);
 
-	const fmt = (h: number) => `${h.toFixed(1)} m`;
-	const snap = (h: number) => Math.round(h / STEP) * STEP;
+	let fmt = $derived((h: number) =>
+		byIntensity ? `${Math.round(h * 100)}%` : `${h.toFixed(1)} m`
+	);
+	let snap = $derived((h: number) => Math.round(h / scale.step) * scale.step);
 	// Percent down the bar for height h.
 	const pct = (h: number) => ((hi - h) / (hi - lo)) * 100;
 	const clamp = (h: number) => Math.min(hi, Math.max(lo, h));
@@ -35,8 +43,10 @@
 		return clamp(hi - ((clientY - r.top) / r.height) * (hi - lo));
 	}
 
-	// The height colours, stretched over the part of the bar their range covers.
+	// The colours: intensity's grey; the height colours, stretched over the part of the bar their
+	// range covers.
 	let gradient = $derived.by(() => {
+		if (byIntensity) return 'linear-gradient(to top, rgb(35,35,43), rgb(255,255,250))';
 		if (view.mode !== 'height') return null;
 		const [a, b] = view.heights;
 		const stops = RAMP.map((c, i) => {
@@ -46,14 +56,19 @@
 		return `linear-gradient(to top, ${stops.join(', ')})`;
 	});
 
+	function setCuts(c: CutsT) {
+		if (byIntensity) view.setIntensityCuts(c);
+		else view.setCuts({ ...view.cuts, ...c });
+	}
+
 	// A cut at the very end of the bar is no cut.
 	function set(what: HandleT, h: number | null) {
 		let above = cuts.above;
 		let below = cuts.below;
 		if (what === 'above')
-			above = h === null || h >= hi ? null : Math.max(h, (below ?? lo) + MIN_GAP);
-		else below = h === null || h <= lo ? null : Math.min(h, (above ?? hi) - MIN_GAP);
-		view.setCuts({ ...cuts, above, below });
+			above = h === null || h >= hi ? null : Math.max(h, (below ?? lo) + scale.gap);
+		else below = h === null || h <= lo ? null : Math.min(h, (above ?? hi) - scale.gap);
+		setCuts({ above, below });
 	}
 
 	function grab(e: PointerEvent, what: HandleT | 'both') {
@@ -71,8 +86,7 @@
 		if (drag.what === 'both') {
 			// Slide the slice, keeping its thickness, without running off either end.
 			const d = Math.min(hi - drag.above, Math.max(lo - drag.below, h - snap(drag.from)));
-			view.setCuts({
-				...cuts,
+			setCuts({
 				above: cuts.above === null ? null : drag.above + d,
 				below: cuts.below === null ? null : drag.below + d
 			});
@@ -92,15 +106,15 @@
 	}
 
 	function key(e: KeyboardEvent, what: HandleT) {
-		const step = e.shiftKey ? 1 : 0.1;
+		const step = e.shiftKey ? scale.page : scale.key;
 		const now = what === 'above' ? top : bottom;
 		const moves: Record<string, number | null> = {
 			ArrowUp: now + step,
 			ArrowRight: now + step,
 			ArrowDown: now - step,
 			ArrowLeft: now - step,
-			PageUp: now + 1,
-			PageDown: now - 1,
+			PageUp: now + scale.page,
+			PageDown: now - scale.page,
 			Home: null,
 			End: null
 		};
@@ -145,7 +159,9 @@
 	class="bar"
 	class:dragging={drag !== null}
 	role="group"
-	aria-label="Heights: drag the handles to hide above or below, right-click to cut"
+	aria-label="{byIntensity
+		? 'Intensity'
+		: 'Heights'}: drag the handles to hide above or below, right-click to cut"
 	onpointermove={move}
 	onpointerleave={() => drag || (hover = null)}
 	onpointerup={() => (drag = null)}
@@ -190,7 +206,7 @@
 		{/each}
 	</div>
 	<span class="end bottom-end" class:faded={cuts.below !== null}>{fmt(lo)}</span>
-	{#if !view.frame?.levelled}
+	{#if !byIntensity && !view.frame?.levelled}
 		<span class="tilt" title="Not levelled: heights follow the map's tilt">not level</span>
 	{/if}
 </div>
@@ -208,14 +224,16 @@
 		<p>{fmt(menu.h)}</p>
 		<button role="menuitem" onclick={() => choose(() => set('above', menu!.h))}>Cut above</button>
 		<button role="menuitem" onclick={() => choose(() => set('below', menu!.h))}>Cut below</button>
-		<button role="menuitem" onclick={() => choose(() => view.sliceAt(menu!.h))}>
-			Slice here <span>50 cm</span>
-		</button>
+		{#if !byIntensity}
+			<button role="menuitem" onclick={() => choose(() => view.sliceAt(menu!.h))}>
+				Slice here <span>50 cm</span>
+			</button>
+		{/if}
 		<hr />
 		<button
 			role="menuitem"
 			disabled={!cut}
-			onclick={() => choose(() => view.setCuts({ ...cuts, above: null, below: null }))}
+			onclick={() => choose(() => setCuts({ above: null, below: null }))}
 		>
 			Show all
 		</button>

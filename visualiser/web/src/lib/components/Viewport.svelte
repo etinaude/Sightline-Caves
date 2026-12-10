@@ -1,9 +1,9 @@
 <script lang="ts">
 	// The 3D view and everything drawn over it. Its keys work on every page with a map.
 	import { onMount, type Snippet } from 'svelte';
-	import HeightBar from '#lib/components/HeightBar.svelte';
 	import Overlay from '#lib/components/Overlay.svelte';
 	import PhotoViewer from '#lib/components/PhotoViewer.svelte';
+	import RangeBar from '#lib/components/RangeBar.svelte';
 	import Timeline from '#lib/components/Timeline.svelte';
 	import { BINDINGS, KEYS, typing, type KeyIdT } from '#lib/keys.ts';
 	import { EDITOR } from '#lib/mode.ts';
@@ -35,9 +35,25 @@
 	// The picture is centred in the part of the window the panel doesn't cover.
 	$effect(() => view.setLeftInset(inset));
 
+	// What's hidden that the side bar isn't showing: it shows heights, or intensity when the map
+	// is coloured by intensity.
 	let chips = $derived.by(() => {
 		const c = view.cuts;
+		const i = view.intensityCuts;
+		const byIntensity = view.mode === 'intensity';
 		const out: { text: string; clear: () => void }[] = [];
+		if (byIntensity && (c.above !== null || c.below !== null)) {
+			out.push({
+				text: 'Heights cut',
+				clear: () => view.setCuts({ ...c, above: null, below: null })
+			});
+		}
+		if (!byIntensity && (i.above !== null || i.below !== null)) {
+			out.push({
+				text: 'Intensity filtered',
+				clear: () => view.setIntensityCuts({ above: null, below: null })
+			});
+		}
 		if (c.section) {
 			out.push({
 				text: `Cross-section, ${formatLength(c.section.thickness)} thick`,
@@ -50,7 +66,7 @@
 	let readout = $derived.by(() => {
 		const h = view.hover;
 		const f = view.frame;
-		if (!view.readout || !h || !f) return null;
+		if (!h || !f) return null;
 		const p = f.levelled ? f.levelledOf(h.map) : h.map;
 		const height = f.height(h.map);
 		const labels = view.header?.labels ?? [];
@@ -126,7 +142,6 @@
 				section: () => tools.use('section'),
 				marker: () => tools.use('marker'),
 				level: () => tools.use('level'),
-				readout: () => view.setReadout(!view.readout),
 				finish: () => tools.finish(),
 				back: () => tools.back()
 			})
@@ -147,7 +162,7 @@
 {#if view.header}
 	<Overlay />
 	<PhotoViewer />
-	<HeightBar />
+	<RangeBar />
 	<Timeline {inset} />
 	<div class="top" style:left="{inset}px">
 		{#each chips as chip (chip.text)}
@@ -213,8 +228,11 @@
 			<dd>Turn · right-drag or Shift-drag pans · scroll zooms</dd>
 			<dt><kbd>Double-click</kbd></dt>
 			<dd>Orbit around that point</dd>
-			<dt><kbd>Height bar</kbd></dt>
-			<dd>Drag a handle to hide above or below · right-click to cut or slice there</dd>
+			<dt><kbd>Side bar</kbd></dt>
+			<dd>
+				Drag a handle to hide above or below · right-click to cut there · by intensity when
+				coloured by it
+			</dd>
 			<dt><kbd>Timeline</kbd></dt>
 			<dd>Click or drag to go to a moment of the scan</dd>
 		</dl>

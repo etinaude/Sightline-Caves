@@ -3,7 +3,7 @@
 	import Segmented from '#lib/components/Segmented.svelte';
 	import { tip } from '#lib/keys.ts';
 	import type { ViewHeaderT } from '#lib/types/types.ts';
-	import { INTENSITY_CSS, NO_FIT_CSS, PALETTE, VIRIDIS_CSS } from '#lib/viewer/colours.ts';
+	import { NO_FIT_CSS, PALETTE, VIRIDIS_CSS } from '#lib/viewer/colours.ts';
 	import { clock } from '#lib/viewer/route.ts';
 	import { MODES, view } from '#lib/view.svelte.ts';
 
@@ -68,8 +68,8 @@
 		onselect={(m) => view.setMode(m)}
 		options={colours}
 	/>
-	<!-- Height's legend is the height bar, on the right of the view. -->
-	{#if view.mode !== 'height'}
+	<!-- Height's and intensity's legend is the bar on the right of the view, which filters by them. -->
+	{#if view.mode === 'scan' || view.mode === 'fit'}
 		<div class="legend">
 			{#if view.mode === 'scan'}
 				{#each header.labels as label, i (i)}
@@ -125,32 +125,9 @@
 						</button>
 					</div>
 				{/if}
-			{:else}
-				<div class="ramp" style:background={INTENSITY_CSS}></div>
-				<div class="ends"><span>low</span><span>intensity</span><span>high</span></div>
 			{/if}
 		</div>
 	{/if}
-	<label class="row">
-		<span>
-			<input
-				type="checkbox"
-				checked={view.edl}
-				onchange={(e) => view.setEdl(e.currentTarget.checked)}
-			/>
-			Depth shading
-		</span>
-	</label>
-	<label class="row" title={tip('readout')}>
-		<span>
-			<input
-				type="checkbox"
-				checked={view.readout}
-				onchange={(e) => view.setReadout(e.currentTarget.checked)}
-			/>
-			Point info under the cursor
-		</span>
-	</label>
 	{#if view.route}
 		<label
 			class="row"

@@ -50,6 +50,20 @@ float pointSize(vec4 mvPosition) {
 }
 `;
 
+// The intensity filter: points outside uKeep (0-1) are put beyond the far plane, so they're
+// neither drawn nor picked.
+const KEEP = /* glsl */ `
+uniform vec2 uKeep;
+bool filteredOut(float intensity) { return intensity < uKeep.x || intensity > uKeep.y; }
+`;
+const HIDE = /* glsl */ `
+  if (filteredOut(intensity)) {
+    gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+    gl_PointSize = 0.0;
+    return;
+  }
+`;
+
 const ROUND = /* glsl */ `
   vec2 c = gl_PointCoord - 0.5;
   if (dot(c, c) > 0.25) discard;
@@ -68,7 +82,9 @@ uniform float uFresh;      // and how many of the newest of those show brighter 
 varying vec3 vColour;
 ${COLOUR}
 ${POINT_SIZE}
+${KEEP}
 void main() {
+  ${HIDE}
   vColour = uFixed.a > 0.0 ? uFixed.rgb : colourOf(position, intensity, source, fit);
   if (uFresh > 0.0 && uFixed.a == 0.0) {
     // Points are in the order they were recorded, so the last drawn are the newest.
@@ -97,9 +113,12 @@ void main() {
 const PICK_POINTS_VERTEX = /* glsl */ `
 #include <common>
 #include <clipping_planes_pars_vertex>
+attribute float intensity;
 flat varying vec4 vPick;
 ${POINT_SIZE}
+${KEEP}
 void main() {
+  ${HIDE}
   vec4 world = modelMatrix * vec4(position, 1.0);
   vPick = vec4(world.xyz, float(gl_VertexID + 1));
   vec4 mvPosition = viewMatrix * world;
@@ -157,7 +176,8 @@ export function sharedUniforms() {
 		uScale: { value: 500 },
 		uOrtho: { value: 0 },
 		uReveal: { value: 0 },
-		uFresh: { value: 0 }
+		uFresh: { value: 0 },
+		uKeep: { value: new THREE.Vector2(0, 1) }
 	};
 }
 
@@ -184,7 +204,7 @@ export function pointsMaterial(u: SharedT, planes: THREE.Plane[], fixed: number 
 
 export function pickPointsMaterial(u: SharedT, planes: THREE.Plane[]) {
 	return new THREE.ShaderMaterial({
-		uniforms: { uSize: u.uSize, uScale: u.uScale, uOrtho: u.uOrtho },
+		uniforms: { uSize: u.uSize, uScale: u.uScale, uOrtho: u.uOrtho, uKeep: u.uKeep },
 		vertexShader: PICK_POINTS_VERTEX,
 		fragmentShader: PICK_POINTS_FRAGMENT,
 		clipping: true,
