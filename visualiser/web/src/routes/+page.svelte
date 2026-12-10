@@ -46,6 +46,13 @@
 	const localExtent = (e: [number, number, number]) =>
 		`${e.map((v) => v.toFixed(0)).join(' × ')} m`;
 
+	// In the editor a published scan opens as the scan on this computer it came from, when that's
+	// here: there it can be edited, and published again.
+	function opens(s: CloudScanT) {
+		const local = EDITOR && s.source ? library.inFolder(s.source.folder) : undefined;
+		return local ? `/local/${local.id}` : `/scans/${s.id}`;
+	}
+
 	function cloudWhen(s: CloudScanT) {
 		if (s.savedAt) return s.savedAt.replace('T', ' ').slice(0, 16);
 		return s.createdAt ? s.createdAt.toLocaleString(undefined, { dateStyle: 'medium' }) : '';
@@ -128,7 +135,7 @@
 				<ul>
 					{#each online as s (s.id)}
 						<ScanCard
-							href="/scans/{s.id}"
+							href={opens(s)}
 							thumb={s.files.thumb?.url}
 							name={s.name}
 							when={cloudWhen(s)}
@@ -156,7 +163,7 @@
 										Public
 									</label>
 									<span class="grow"></span>
-									<a href="/scans/{s.id}#tab=edit">Edit</a>
+									<a href="{opens(s)}#tab=edit">Edit</a>
 								{/if}
 							{/snippet}
 						</ScanCard>

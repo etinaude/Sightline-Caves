@@ -62,21 +62,22 @@ a.button {
 	display: inline-block;
 }
 
+button.primary,
+a.button.primary {
+	background: $accent;
+	border-color: $accent;
+	color: $accent-text;
+	font-weight: 600;
+
+	&:hover:not(:disabled) {
+		background: $accent-l;
+	}
+}
+
 button {
 	&:disabled {
 		opacity: 0.45;
 		cursor: default;
-	}
-
-	&.primary {
-		background: $accent;
-		border-color: $accent;
-		color: $accent-text;
-		font-weight: 600;
-
-		&:hover:not(:disabled) {
-			background: $accent-l;
-		}
 	}
 
 	&.icon {

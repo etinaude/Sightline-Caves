@@ -230,8 +230,8 @@
 			<dd>Orbit around that point</dd>
 			<dt><kbd>Side bar</kbd></dt>
 			<dd>
-				Drag a handle to hide above or below · right-click to cut there · by intensity when
-				coloured by it
+				Drag a handle to hide above or below · right-click to cut there · by intensity when coloured
+				by it
 			</dd>
 			<dt><kbd>Timeline</kbd></dt>
 			<dd>Click or drag to go to a moment of the scan</dd>

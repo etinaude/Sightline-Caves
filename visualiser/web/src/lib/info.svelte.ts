@@ -1,8 +1,9 @@
-// The editor's side of a scan's Info: the form's unsaved changes (kept per scan while the editor
-// is open, so another tab, the Publish page or the list and back loses nothing), saving them
-// through the local server into the scan's folder, the photo made small enough, and putting the
-// info online for a scan published already, without uploading its points again.
-import { apiJson } from '#lib/api.ts';
+// The editor's side of a scan's Info: the form's changes (kept per scan while the editor is open,
+// so another tab, the Publish page or the list and back loses nothing), saved by themselves a
+// moment after each change through the local server into the scan's folder; the photo made small
+// enough; and putting the info online for a scan published already, without uploading its points
+// again.
+import { apiJson, message } from '#lib/api.ts';
 import { cloud } from '#lib/cloud.svelte.ts';
 import { smallPhoto } from '#lib/files.ts';
 import { fileStore, firebase } from '#lib/firebase.ts';
@@ -38,6 +39,12 @@ export type DraftT = {
 	base: InfoSourceT; // what was saved when the draft began
 };
 
+// Saves wait this long after the last change, so typing isn't saved a letter at a time.
+const SAVE_AFTER_MS = 1000;
+
+// How the scan's last save went, for the form to show.
+export type SaveStateT = { busy: boolean; text: string; failed: boolean };
+
 const sameEntrance = (a: EntranceT | null, b: EntranceT | null) =>
 	a === b || (a !== null && b !== null && a.lat === b.lat && a.lon === b.lon && a.alt === b.alt);
 
@@ -68,7 +75,69 @@ export function isDirty(d: DraftT) {
 
 class Drafts {
 	all = $state<Record<string, DraftT>>({});
+	saves = $state<Record<string, SaveStateT>>({});
 	#guarding = false;
+	#timers: Record<string, ReturnType<typeof setTimeout>> = {};
+	#running: Record<string, Promise<void>> = {};
+	#edits: Record<string, number> = {}; // changes made, to tell whether any came in while saving
+	#onSaved: Record<string, (state: InfoAnswerT) => void> = {};
+
+	// A change to the scan's draft: it's saved once the changes stop for a moment. `onSaved`
+	// hears what the server then says is saved.
+	changed(id: string, onSaved: (state: InfoAnswerT) => void) {
+		this.#edits[id] = (this.#edits[id] ?? 0) + 1;
+		this.#onSaved[id] = onSaved;
+		clearTimeout(this.#timers[id]);
+		this.#timers[id] = setTimeout(() => this.flush(id), SAVE_AFTER_MS);
+	}
+
+	// Save what's changed now, after any save in hand; resolves once it's all saved (or failed).
+	async flush(id: string): Promise<void> {
+		clearTimeout(this.#timers[id]);
+		while (this.#running[id]) await this.#running[id];
+		if (!this.dirty(id)) return;
+		this.#running[id] = this.#saveNow(id).finally(() => delete this.#running[id]);
+		await this.#running[id];
+	}
+
+	// Changes made while it saves stay in the draft, and are saved next.
+	async #saveNow(id: string) {
+		const d = this.all[id];
+		const edits = this.#edits[id];
+		const photo = d.photo;
+		const sent = new Set(d.files.flatMap((f) => (f.file ? [f.file] : [])));
+		this.saves[id] = { busy: true, text: 'Saving…', failed: false };
+		try {
+			const state = await this.save(id, d, (file) => {
+				this.saves[id] = { busy: true, text: file ? `Saving ${file}…` : 'Saving…', failed: false };
+			});
+			this.#onSaved[id]?.(state);
+			const base = { ...d.base, ...state };
+			if (this.#edits[id] === edits) this.reset(id, base);
+			else {
+				d.base = base;
+				if (photo && d.photo === photo) {
+					URL.revokeObjectURL(photo.url);
+					d.photo = undefined;
+				}
+				d.files = d.files.map((f) =>
+					f.file && sent.has(f.file) ? { name: f.name, size: f.size } : f
+				);
+			}
+			this.saves[id] = { busy: false, text: 'Saved', failed: false };
+		} catch (err) {
+			this.saves[id] = { busy: false, text: `Not saved: ${message(err)}`, failed: true };
+			// Some of it may be saved (the files before the one that failed): that's what the
+			// changes are now from, so saving again does only the rest.
+			try {
+				const state = await apiJson<InfoAnswerT>(`library/${id}/info`);
+				this.#onSaved[id]?.(state);
+				d.base = { ...d.base, ...state };
+			} catch {
+				// Not reachable: the message above says why.
+			}
+		}
+	}
 
 	// The scan's draft, begun from what's saved if there's none.
 	get(id: string, from: InfoSourceT): DraftT {
@@ -103,9 +172,12 @@ class Drafts {
 	}
 
 	// Saved into the scan's folder: files taken away, then those added, the photo, then the rest.
-	// The caller then resets the draft from the answer: what the server says is saved.
-	// `progress` hears which file is being saved.
-	async save(id: string, d: DraftT, progress: (what: string) => void): Promise<InfoAnswerT> {
+	// Answers what the server says is saved. `progress` hears which file is being saved.
+	private async save(
+		id: string,
+		d: DraftT,
+		progress: (what: string) => void
+	): Promise<InfoAnswerT> {
 		const url = (name: string) => `library/${id}/info/files/${encodeURIComponent(name)}`;
 		let state: InfoAnswerT | null = null;
 		const kept = new Set(d.files.filter((f) => !f.file).map((f) => f.name));
