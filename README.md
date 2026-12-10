@@ -152,13 +152,13 @@ It opens on the Scans page: the online library, then everything in `~/cave_maps`
 cave. Signed in as the owner (avatar, top right), each scan has the tabs below; signed out it's
 view-only, unless no online library is set up. `?` lists the keys.
 
-| Tab                       | What                                                                                                                                                                                                                             |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **New scan** (the + card) | Drop several sessions' `map.pcd` (or their folders) and press _Merge_. They're aligned by shape; files that aren't the same place, or overlap too little, are refused with the reason. The first file keeps its frame.           |
-| **View**                  | Orbit or fly through, plan and elevation, measure, height cuts, cross-sections, markers. Colour by height, intensity, scan or _fit_ (where merged scans disagree; grey means only one saw it). _Play the scan_ replays it.       |
-| **Info**                  | Name, cave, notes, the entrance on a map, a photo, a description, tags, and files to download (a survey, a trip report).                                                                                                         |
-| **Edit**                  | Trim stray points, make walls (a mesh), level (click three floor points), add markers and photos taken at them (the camera), then _Save_ to `~/cave_maps/<name>/`. Nothing is overwritten: editing a saved scan saves a new one. |
-| **Publish**               | Upload to the online library, thinned to a point spacing you choose (5 cm keeps the walls' texture; the viewer shows up to 2 M points). Make it public or hidden, update its Info, replace files or delete it later.             |
+| Tab                       | What                                                                                                                                                                                                                                                 |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **New scan** (the + card) | Drop several sessions' `map.pcd` (or their folders) and press _Merge_. They're aligned by shape; files that aren't the same place, or overlap too little, are refused with the reason. The first file keeps its frame.                               |
+| **View**                  | Orbit or fly through, plan and elevation, measure, height cuts, cross-sections, markers. Colour by height, intensity, scan or _fit_ (where merged scans disagree; grey means only one saw it). The timeline under the view replays it (Space plays). |
+| **Info**                  | Name, cave, notes, the entrance on a map, a photo, a description, tags, and files to download (a survey, a trip report).                                                                                                                             |
+| **Edit**                  | Trim stray points, make walls (a mesh), level (click three floor points), add markers and photos taken at them (the camera), then _Save_ to `~/cave_maps/<name>/`. Nothing is overwritten: editing a saved scan saves a new one.                     |
+| **Publish**               | Upload to the online library, thinned to a point spacing you choose (5 cm keeps the walls' texture; the viewer shows up to 2 M points). Make it public or hidden, update its Info, replace files or delete it later.                                 |
 
 Merging from a terminal (PCD, PLY, XYZ or PTS):
 
