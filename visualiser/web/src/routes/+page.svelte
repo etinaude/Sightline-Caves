@@ -39,8 +39,7 @@
 		{ value: 'points', label: 'Most points' }
 	];
 
-	let online = $derived(cloud.groups(library.search, library.sort));
-	let onlineShown = $derived(online.reduce((n, g) => n + g.scans.length, 0));
+	let online = $derived(cloud.shown(library.search, library.sort));
 
 	const extent = (min: number[], max: number[]) =>
 		`${min.map((a, i) => (max[i] - a).toFixed(0)).join(' × ')} m`;
@@ -118,58 +117,52 @@
 				<div class="empty">
 					<p class="big">Nothing published yet</p>
 					{#if account.owner && EDITOR}
-						<p>Publish one from <a href="#local">On this computer</a>.</p>
+						<p>Publish one from <a href="#local">This computer</a>.</p>
 					{/if}
 				</div>
-			{:else if cloud.loaded && onlineShown === 0 && cloud.scans.length}
+			{:else if cloud.loaded && online.length === 0 && cloud.scans.length}
 				<p class="hint">Nothing online matches the search.</p>
 			{/if}
 
-			{#each online as g (g.title)}
-				<details open>
-					<summary>
-						<h2>{g.title}</h2>
-						<span class="n">{g.scans.length}</span>
-					</summary>
-					<ul>
-						{#each g.scans as s (s.id)}
-							<ScanCard
-								href="/scans/{s.id}"
-								thumb={s.files.thumb?.url}
-								name={s.name}
-								when={cloudWhen(s)}
-								facts={[
-									pointsText(s.points),
-									s.files.raw ? `${fmtSize(s.files.raw.size)} raw` : null,
-									extent(s.view.min, s.view.max)
-								]
-									.filter(Boolean)
-									.join(' · ')}
-								badges={cloudBadges(s)}
-								tags={s.info?.tags}
-								flag={s.public ? null : 'Hidden'}
-								foot={account.owner}
-							>
-								{#snippet children()}
-									{#if account.owner}
-										<label class="toggle" title="Public scans are listed for everyone">
-											<input
-												type="checkbox"
-												checked={s.public}
-												disabled={changing === s.id}
-												onchange={(e) => setPublic(s, e.currentTarget.checked)}
-											/>
-											Public
-										</label>
-										<span class="grow"></span>
-										<a href="/scans/{s.id}#tab=edit">Edit</a>
-									{/if}
-								{/snippet}
-							</ScanCard>
-						{/each}
-					</ul>
-				</details>
-			{/each}
+			{#if online.length}
+				<ul>
+					{#each online as s (s.id)}
+						<ScanCard
+							href="/scans/{s.id}"
+							thumb={s.files.thumb?.url}
+							name={s.name}
+							when={cloudWhen(s)}
+							facts={[
+								pointsText(s.points),
+								s.files.raw ? `${fmtSize(s.files.raw.size)} raw` : null,
+								extent(s.view.min, s.view.max)
+							]
+								.filter(Boolean)
+								.join(' · ')}
+							badges={cloudBadges(s)}
+							tags={s.info?.tags}
+							flag={s.public ? null : 'Hidden'}
+							foot={account.owner}
+						>
+							{#snippet children()}
+								{#if account.owner}
+									<label class="toggle" title="Public scans are listed for everyone">
+										<input
+											type="checkbox"
+											checked={s.public}
+											disabled={changing === s.id}
+											onchange={(e) => setPublic(s, e.currentTarget.checked)}
+										/>
+										Public
+									</label>
+									<span class="grow"></span>
+									<a href="/scans/{s.id}#tab=edit">Edit</a>
+								{/if}
+							{/snippet}
+						</ScanCard>
+					{/each}
+				</ul>
+			{/if}
 		</section>
 	{:else if !EDITOR}
 		<Alert title="Can't list the scans" text={NOT_SET_UP} />
@@ -178,7 +171,7 @@
 	{#if EDITOR}
 		<section class="part" id="local">
 			<h2 class="part-title">
-				On this computer <span class="path" title="The library folder">{library.root}</span>
+				This computer <span class="path" title="The library folder">{library.root}</span>
 			</h2>
 			<div class="kinds" role="group" aria-label="Show">
 				{#each KINDS as k (k.kind)}
@@ -192,16 +185,58 @@
 				{/each}
 			</div>
 
-			{#if account.editing}
+			{#if account.editing || library.shown.length}
 				<ul>
-					<ScanCard
-						href="/merge"
-						plus
-						name="New scan"
-						when="Merge sessions or drop scan files"
-						facts=""
-						badges={[]}
-					/>
+					{#if account.editing}
+						<ScanCard
+							href="/merge"
+							plus
+							name="New scan"
+							when="Merge sessions or drop scan files"
+							facts=""
+							badges={[]}
+						/>
+					{/if}
+					{#each library.shown as s (s.id)}
+						{@const published = cloud.fromSource(s.folder)}
+						<ScanCard
+							href={s.viewable ? `/local/${s.id}` : undefined}
+							thumb={s.ready && s.key ? tokenUrl(`library/${s.id}/thumb.png?k=${s.key}`) : null}
+							placeholder={s.building === 'running' || s.building === 'queued'
+								? 'Making the picture…'
+								: s.viewable
+									? 'Opens in a moment'
+									: ''}
+							name={s.name}
+							title={s.folder}
+							when={when(s)}
+							facts={[
+								s.points !== null ? pointsText(s.points) : null,
+								fmtSize(s.size),
+								s.extent ? localExtent(s.extent) : null
+							]
+								.filter(Boolean)
+								.join(' · ')}
+							badges={localBadges(s)}
+							tags={s.tags}
+							problem={s.problem}
+							foot={Boolean(published) || (configured && s.viewable)}
+						>
+							{#snippet children()}
+								{#if published}
+									<a href="/scans/{published.id}">
+										Published{published.public ? '' : ' (hidden)'} ›
+									</a>
+								{:else if configured && s.viewable}
+									{#if account.owner}
+										<a href="/publish/{s.id}">Publish…</a>
+									{:else}
+										<span class="muted">Not published</span>
+									{/if}
+								{/if}
+							{/snippet}
+						</ScanCard>
+					{/each}
 				</ul>
 			{/if}
 
@@ -215,57 +250,6 @@
 			{:else if library.loaded && library.shown.length === 0}
 				<div class="empty"><p class="big">Nothing matches</p></div>
 			{/if}
-
-			{#each library.groups as g (g.title)}
-				<details open>
-					<summary>
-						<h2>{g.title}</h2>
-						<span class="n">{g.scans.length}</span>
-					</summary>
-					<ul>
-						{#each g.scans as s (s.id)}
-							{@const published = cloud.fromSource(s.folder)}
-							<ScanCard
-								href={s.viewable ? `/local/${s.id}` : undefined}
-								thumb={s.ready && s.key ? tokenUrl(`library/${s.id}/thumb.png?k=${s.key}`) : null}
-								placeholder={s.building === 'running' || s.building === 'queued'
-									? 'Making the picture…'
-									: s.viewable
-										? 'Opens in a moment'
-										: ''}
-								name={s.name}
-								title={s.folder}
-								when={when(s)}
-								facts={[
-									s.points !== null ? pointsText(s.points) : null,
-									fmtSize(s.size),
-									s.extent ? localExtent(s.extent) : null
-								]
-									.filter(Boolean)
-									.join(' · ')}
-								badges={localBadges(s)}
-								tags={s.tags}
-								problem={s.problem}
-								foot={Boolean(published) || (configured && s.viewable)}
-							>
-								{#snippet children()}
-									{#if published}
-										<a href="/scans/{published.id}">
-											Published{published.public ? '' : ' (hidden)'} ›
-										</a>
-									{:else if configured && s.viewable}
-										{#if account.owner}
-											<a href="/publish/{s.id}">Publish…</a>
-										{:else}
-											<span class="muted">Not published</span>
-										{/if}
-									{/if}
-								{/snippet}
-							</ScanCard>
-						{/each}
-					</ul>
-				</details>
-			{/each}
 		</section>
 	{/if}
 </main>
@@ -379,23 +363,6 @@
 
 	a {
 		color: $accent;
-	}
-
-	details {
-		margin-top: 14px;
-	}
-
-	summary {
-		display: flex;
-		align-items: baseline;
-		gap: 8px;
-		cursor: pointer;
-		padding: 6px 0;
-		border-bottom: 1px solid $line;
-
-		h2 {
-			margin: 0;
-		}
 	}
 
 	ul {

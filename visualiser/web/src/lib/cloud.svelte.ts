@@ -4,7 +4,7 @@
 import { account } from '#lib/account.svelte.ts';
 import { fbMessage, fileStore, firebase } from '#lib/firebase.ts';
 import { tagWords } from '#lib/info.ts';
-import { NO_CAVE, grouped, searcher, sorter, type SortT } from '#lib/scanlist.ts';
+import { searcher, sorter, type SortT } from '#lib/scanlist.ts';
 import { counted, gunzip } from '#lib/streams.ts';
 import type { CloudScanT } from '#lib/types/types.ts';
 
@@ -54,10 +54,10 @@ class Cloud {
 		return snap.exists() ? fromDoc(snap.id, snap.data()) : null;
 	}
 
-	// Searched and sorted as the Scans page asks, grouped by cave.
-	groups(search: string, sort: SortT): { title: string; scans: CloudScanT[] }[] {
+	// Searched and sorted as the Scans page asks.
+	shown(search: string, sort: SortT): CloudScanT[] {
 		const matches = searcher(search);
-		const shown = this.scans
+		return this.scans
 			.filter((s) => matches([s.name, s.cave, s.notes, ...s.labels, ...tagWords(s.info?.tags)]))
 			.sort(
 				sorter(sort, {
@@ -66,11 +66,6 @@ class Cloud {
 					points: (s) => s.points
 				})
 			);
-		return grouped(
-			shown,
-			(s) => s.cave || NO_CAVE,
-			(title) => +(title === NO_CAVE)
-		);
 	}
 
 	// The scan published from a local one (matched by its folder in the library), if any.
