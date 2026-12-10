@@ -11,22 +11,7 @@
 
 	let fit = $derived(header.fit ?? null);
 	const cm = (v: number | null) => (v === null ? '—' : `${v.toFixed(1)} cm`);
-	let playLabel = $derived(
-		view.playing
-			? 'Pause'
-			: view.reveal === null
-				? 'Play the scan'
-				: view.reveal >= 1
-					? 'Play again'
-					: 'Play on'
-	);
-	// How far through: the recording's clock with a path, else the share of the points.
 	let duration = $derived(view.route ? view.route.end - view.route.start : null);
-	let whereAt = $derived(
-		view.revealTime !== null && duration !== null
-			? `${clock(view.revealTime)} / ${clock(duration)}`
-			: `${Math.round((view.reveal ?? 1) * 100)}%`
-	);
 	let colours = $derived(
 		[
 			{ value: 'height' as const, label: 'Height' },
@@ -186,34 +171,7 @@
 		<button onclick={() => view.startFlying()} title={tip('fly')}>
 			{view.flying ? 'Flying (Esc stops)' : 'Fly through'}
 		</button>
-		<button
-			aria-pressed={view.playing}
-			onclick={() => (view.playing ? view.pause() : view.play())}
-			title={view.route
-				? 'The map as it was made, by the clock: the scanner walks its path, and the points appear as it scanned them, the newest brighter'
-				: 'The map as it was made: its points appear in the order they were recorded, the newest brighter'}
-		>
-			{playLabel}
-		</button>
 	</div>
-	{#if view.reveal !== null}
-		<div class="replay">
-			<input
-				type="range"
-				min="0"
-				max="1"
-				step="0.001"
-				value={view.reveal}
-				aria-label={view.route
-					? 'How far into the recording'
-					: 'How much of the scan is shown, in the order it was recorded'}
-				aria-valuetext={whereAt}
-				oninput={(e) => view.scrub(e.currentTarget.valueAsNumber)}
-			/>
-			<span class="hint" class:clock={view.route}>{whereAt}</span>
-			<button onclick={() => view.showAll()}>Show all</button>
-		</div>
-	{/if}
 </section>
 
 <style lang="scss">
@@ -226,29 +184,6 @@
 	.legend {
 		margin: 10px 0 4px;
 		font-size: 12.5px;
-	}
-
-	.replay {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		margin-top: 8px;
-
-		input {
-			flex: 1;
-			min-width: 0;
-		}
-
-		.hint {
-			width: 3em;
-			text-align: right;
-			font-variant-numeric: tabular-nums;
-
-			&.clock {
-				width: auto;
-				white-space: nowrap;
-			}
-		}
 	}
 
 	.ramp {

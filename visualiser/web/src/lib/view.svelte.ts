@@ -54,7 +54,6 @@ class View {
 	frameNo = $state(0); // frames drawn: the overlay and scale bar follow it
 	scale = $state<number | null>(null); // metres per CSS px, in plan and elevation only
 	reveal = $state<number | null>(null); // playing the scan: how far through (null: all of it)
-	revealTime = $state<number | null>(null); // with a path: seconds into the recording by then
 	playing = $state(false);
 	route = $state.raw<RouteT | null>(null); // where the scanner went, if its path was saved
 	showPath = $state(true);
@@ -141,7 +140,6 @@ class View {
 		this.route = readRoute(header, buf);
 		viewer.setRoute(this.route && routeSegments(this.route));
 		viewer.setRouteShown(this.showPath);
-		this.revealTime = null;
 		if (camera) viewer.setCamera(camera);
 		this.projection = viewer.projection;
 		this.heights = viewer.heights;
@@ -211,11 +209,11 @@ class View {
 	// recorded them, scan after scan; a merge's one session after another), over PLAY_SECONDS.
 	// With a path, by the recording's clock: the scanner walks it, and the points appear as it
 	// scanned them. `reveal` is how far through (0-1: the share of the time, or else of the
-	// points), or null for all of it.
+	// points), or null for all of it: the end is all of it, so playing from there starts over.
 	play() {
 		if (!this.viewer || !this.header) return;
 		this.#showPoints();
-		let share = this.reveal === null || this.reveal >= 1 ? 0 : this.reveal;
+		let share = this.reveal ?? 0;
 		let last = performance.now();
 		this.playing = true;
 		const step = (now: number) => {
@@ -235,7 +233,7 @@ class View {
 		cancelAnimationFrame(this.#playFrame);
 	}
 
-	// Dragged to a moment of it: stays there until played or shown whole.
+	// Dragged to a moment of it: stays there until played, or dragged to the end.
 	scrub(share: number) {
 		this.pause();
 		this.#showPoints();
@@ -247,25 +245,19 @@ class View {
 		if (this.hasMesh && this.showing === 'walls') this.setShow('points');
 	}
 
-	showAll() {
-		this.pause();
-		this.#reveal(null);
-	}
-
 	#reveal(share: number | null) {
+		if (share !== null && share >= 1) share = null;
 		this.reveal = share;
 		const viewer = this.viewer;
 		if (!viewer) return;
 		const route = this.route;
 		if (share === null || !route) {
-			this.revealTime = null;
 			viewer.setReveal(share === null ? null : share * viewer.pointCount);
 			viewer.setRouteProgress(null);
 			return;
 		}
 		const at = routeAt(route, route.start + share * (route.end - route.start));
-		this.revealTime = at.time - route.start;
-		viewer.setReveal(share >= 1 ? viewer.pointCount : at.count);
+		viewer.setReveal(at.count);
 		viewer.setRouteProgress(at);
 	}
 

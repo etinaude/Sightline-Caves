@@ -4,6 +4,7 @@
 	import HeightBar from '#lib/components/HeightBar.svelte';
 	import Overlay from '#lib/components/Overlay.svelte';
 	import PhotoViewer from '#lib/components/PhotoViewer.svelte';
+	import Timeline from '#lib/components/Timeline.svelte';
 	import { BINDINGS, KEYS, typing, type KeyIdT } from '#lib/keys.ts';
 	import { EDITOR } from '#lib/mode.ts';
 	import { HINTS, tools } from '#lib/tools.svelte.ts';
@@ -94,8 +95,12 @@
 			return;
 		}
 		if (view.flying || e.ctrlKey || e.metaKey || e.altKey || typing(e)) return;
-		// Enter on a button or link presses it, rather than finishing a measurement.
-		if (e.key === 'Enter' && (e.target as Element | null)?.closest?.('button, a[href], summary'))
+		// Enter or Space on a button or link presses it, rather than finishing a measurement or
+		// playing the scan.
+		if (
+			(e.key === 'Enter' || e.key === ' ') &&
+			(e.target as Element | null)?.closest?.('button, a[href], summary')
+		)
 			return;
 		if (e.key === '[' || e.key === ']') {
 			const steps = e.key === ']' ? 1 : -1;
@@ -113,6 +118,7 @@
 			...(map && {
 				reset: () => view.resetView(),
 				fly: () => view.startFlying(),
+				play: () => (view.playing ? view.pause() : view.play()),
 				'3d': () => view.setProjection('3d'),
 				plan: () => view.setProjection('plan'),
 				elevation: () => view.setProjection('elevation'),
@@ -142,6 +148,7 @@
 	<Overlay />
 	<PhotoViewer />
 	<HeightBar />
+	<Timeline {inset} />
 	<div class="top" style:left="{inset}px">
 		{#each chips as chip (chip.text)}
 			<span class="chip">
@@ -208,6 +215,8 @@
 			<dd>Orbit around that point</dd>
 			<dt><kbd>Height bar</kbd></dt>
 			<dd>Drag a handle to hide above or below · right-click to cut or slice there</dd>
+			<dt><kbd>Timeline</kbd></dt>
+			<dd>Click or drag to go to a moment of the scan</dd>
 		</dl>
 	</div>
 {/if}
@@ -258,9 +267,10 @@
 		color: $text;
 	}
 
+	// Readout and hints sit above the timeline and the time over its handle (Timeline.svelte).
 	.readout {
 		position: fixed;
-		bottom: 12px;
+		bottom: 68px;
 		z-index: 8;
 		background: $panel;
 		border: 1px solid $line;
@@ -306,7 +316,7 @@
 
 	.hint {
 		position: fixed;
-		bottom: 18px;
+		bottom: 68px;
 		left: 50%;
 		transform: translateX(-50%);
 		background: $panel;
