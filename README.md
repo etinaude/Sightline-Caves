@@ -148,8 +148,8 @@ in `display/include/board.hpp`.
 scripts/map_merge.sh         # the editor, at http://localhost:8790
 ```
 
-It opens on the Scans page: the online library, then everything in `~/cave_maps`, grouped by
-cave. Signed in as the owner (avatar, top right), each scan has the tabs below; signed out it's
+It opens on the Scans page: the online library, then everything in `~/cave_maps` (This computer).
+Signed in as the owner (avatar, top right), each scan has the tabs below; signed out it's
 view-only, unless no online library is set up. `?` lists the keys.
 
 | Tab                       | What                                                                                                                                                                                                                                                                                                     |

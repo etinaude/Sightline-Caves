@@ -3,11 +3,10 @@
 // left (search, filters, scroll), without waiting for the server.
 import { apiJson, message } from '#lib/api.ts';
 import { tagWords } from '#lib/info.ts';
-import { NO_CAVE, grouped, searcher, sorter, type SortT } from '#lib/scanlist.ts';
+import { searcher, sorter, type SortT } from '#lib/scanlist.ts';
 import type { ScanKindT, ScanT } from '#lib/types/types.ts';
 
 export type { SortT };
-type GroupT = { title: string; scans: ScanT[] };
 
 // The kinds the filter offers; a scan still saving is shown with the final scans.
 export const KINDS: { kind: ScanKindT; label: string }[] = [
@@ -63,18 +62,6 @@ class Library {
 					points: (s) => s.points ?? 0
 				})
 			);
-	}
-
-	// By cave; scans with none set, by the folder they're in when that isn't the top one.
-	get groups(): GroupT[] {
-		return grouped(
-			this.shown,
-			(s) => {
-				const parent = s.folder.includes('/') ? s.folder.slice(0, s.folder.lastIndexOf('/')) : '';
-				return s.cave ?? (parent ? `${parent}/` : NO_CAVE);
-			},
-			(title) => (title === NO_CAVE ? 2 : title.endsWith('/') ? 1 : 0)
-		);
 	}
 
 	async refresh() {
