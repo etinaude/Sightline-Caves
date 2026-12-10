@@ -2,13 +2,14 @@
 	// Publish a scan on this computer to the online library. Its copies (every point as LAZ, and a
 	// thinned one for the viewer) are made here first and shown in 3D, so they can be checked.
 	import { page } from '$app/state';
-	import { onMount, untrack } from 'svelte';
+	import { untrack } from 'svelte';
 	import { account } from '#lib/account.svelte.ts';
-	import { apiJson, message, scanPhotos, tokenUrl } from '#lib/api.ts';
+	import { apiJson, message, scanMarkers, scanPhotos, tokenUrl } from '#lib/api.ts';
 	import { cloud, fetchFile, pointsText } from '#lib/cloud.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
 	import InfoSummary from '#lib/components/InfoSummary.svelte';
 	import MapPlaceholder from '#lib/components/MapPlaceholder.svelte';
+	import Markers from '#lib/components/Markers.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import Progress from '#lib/components/Progress.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
@@ -30,7 +31,13 @@
 	import { session } from '#lib/session.svelte.ts';
 	import { openedTab, type TabT } from '#lib/tabs.ts';
 	import { asMarkers, tools } from '#lib/tools.svelte.ts';
-	import type { AlertT, CloudScanT, ManifestT, ScanDetailT } from '#lib/types/types.ts';
+	import type {
+		AlertT,
+		CloudScanT,
+		ManifestT,
+		MarkerDetailsT,
+		ScanDetailT
+	} from '#lib/types/types.ts';
 	import { view } from '#lib/view.svelte.ts';
 	import { defaultSlider } from '#lib/viewer/viewer.ts';
 
@@ -98,7 +105,10 @@
 			m.smallPoints < FEW &&
 			m.options.some((o) => o.spacing < m.spacing && o.points > m.smallPoints)
 	);
-	let canPublish = $derived(account.owner && Boolean(m) && !uploading && !preparing);
+	// Not while markers are changing: what's published is them as kept.
+	let canPublish = $derived(
+		account.owner && Boolean(m) && !uploading && !preparing && !tools.adding && !tools.saving
+	);
 
 	$effect(() => {
 		if (m) options = { list: m.options, points: m.points, max: m.smallMax };
@@ -114,7 +124,11 @@
 
 	$effect(() => account.start());
 
-	onMount(() => openedTab('publish', 'publish'));
+	// Markers are changed here, signed in to edit.
+	$effect(() => {
+		const can = account.editing;
+		untrack(() => openedTab('publish', 'publish', can));
+	});
 
 	$effect(() => {
 		if (configured && account.ready && (!cloud.loaded || cloud.asOwner !== account.owner))
@@ -147,7 +161,17 @@
 			fill(d, cloud.fromSource(d.folder) ?? null);
 			const scope = `publish:${scanId}`;
 			view.setScope(scope, d.level);
-			tools.setScope(scope, false, asMarkers(d.markers_list), scanPhotos(scanId));
+			// Its markers are placed here, as they go online with it. They're kept in its folder as
+			// they change (unless it can't be written to), and published as kept.
+			const kept = (k: MarkerDetailsT) => {
+				if (detail?.id === scanId) detail = { ...detail, ...k };
+			};
+			tools.setScope(
+				scope,
+				false,
+				asMarkers(d.markers_list),
+				d.info_writable ? scanMarkers(scanId, kept) : scanPhotos(scanId)
+			);
 			// The copies made earlier in this tab, at the spacing they were made at, or the one it was
 			// published at.
 			chosen = publisher.scanId === scanId;
@@ -476,6 +500,10 @@
 				}}
 			/>
 		</section>
+
+		{#if tools.canMark || tools.markers.length}
+			<Markers />
+		{/if}
 
 		{#if m}
 			<section>

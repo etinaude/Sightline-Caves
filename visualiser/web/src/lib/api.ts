@@ -1,5 +1,6 @@
 // The editor's calls to map_merge.sh's local server. Every call carries the token the server put
 // in the page. The website has no local server, so it never makes them.
+import type { MarkerDetailsT, SavedMarkerT } from '#lib/types/types.ts';
 
 let token: string | undefined;
 
@@ -60,16 +61,25 @@ export const tokenUrl = (path: string) =>
 export const downloadUrl = (jobId: string, name: string) =>
 	tokenUrl(`jobs/${jobId}/download/${name}`);
 
-// Where markers' photos are (tools.svelte.ts PhotoStoreT): a job's, sent there as they're added
-// and saved with the scan; or a saved scan's, only shown.
-export const jobPhotos = (jobId: string) => ({
-	url: (name: string) => tokenUrl(`jobs/${jobId}/photos/${name}`),
-	add: async (photo: Blob) =>
-		(await apiJson<{ name: string }>(`jobs/${jobId}/photos`, { method: 'POST', blob: photo })).name
-});
-
+// Where a scan's markers are (tools.svelte.ts MarkerStoreT): their photos, only shown; or, on the
+// Publish page, kept in the scan's folder as they're changed (info.py), each change answered with
+// the markers as the scan's details have them.
 export const scanPhotos = (scanId: string) => ({
 	url: (name: string) => tokenUrl(`library/${scanId}/photos/${name}`)
+});
+
+export const scanMarkers = (scanId: string, saved: (markers: MarkerDetailsT) => void) => ({
+	...scanPhotos(scanId),
+	add: async (photo: Blob) =>
+		(await apiJson<{ name: string }>(`library/${scanId}/photos`, { method: 'POST', blob: photo }))
+			.name,
+	save: async (markers: SavedMarkerT[]) =>
+		saved(
+			await apiJson<MarkerDetailsT>(`library/${scanId}/markers`, {
+				method: 'PUT',
+				json: { markers }
+			})
+		)
 });
 
 // PUT a file with progress: XMLHttpRequest, because fetch can't report upload progress.

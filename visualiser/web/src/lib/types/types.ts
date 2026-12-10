@@ -183,6 +183,12 @@ export type SavedMarkerT = {
 	photos?: string[];
 };
 
+// A scan's markers, each with those of its photos that are there (library.py marker_details).
+export type MarkerDetailsT = {
+	markers_list: SavedMarkerT[];
+	marker_photos: { name: string; size: number }[]; // the markers' photos, each once
+};
+
 // A published scan's marker: its photos uploaded (to an upload folder's photos/).
 export type CloudMarkerT = Omit<SavedMarkerT, 'photos'> & { photos?: CloudFileT[] };
 
@@ -198,12 +204,11 @@ export type ScanDetailT = ScanT & {
 	path: string;
 	report: ScanReportT | null;
 	labels: string[];
-	markers_list: SavedMarkerT[];
-	marker_photos: { name: string; size: number }[]; // the markers' photos, each once
 	files: { name: string; size: number }[];
 	level: { up: [number, number, number]; from: 'points' | 'saved' } | null;
 	build: BuildT | null;
-} & InfoStateT;
+} & MarkerDetailsT &
+	InfoStateT;
 
 // A file in a local scan's folder: its name, bytes, and when it was changed (ns).
 export type LocalFileT = { name: string; size: number; modified: number };

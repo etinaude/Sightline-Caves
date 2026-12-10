@@ -183,9 +183,10 @@ def test_downloads_only_the_scans_own_files(site):
     assert api(site, f'library/{one["id"]}/file/README.txt')[0] == 404
 
 
-def test_markers_photos_are_listed_and_served_only_when_theirs(tmp_path):
-    """A marker's photos (in photos/) that are there go in its details, with their sizes; only
-    those are served, and a name that couldn't be one is dropped when read."""
+def test_markers_photos_are_listed_and_served(tmp_path):
+    """A marker's photos (in photos/) that are there go in its details, with their sizes, and a
+    name that couldn't be one is dropped when read. Any photo there is served, as one just added
+    is shown before the markers with it are kept, but nothing else."""
     final = tmp_path / 'root' / 'pics'
     (final / 'photos').mkdir(parents=True)
     cloudio.write_pcd(str(final / 'pics.pcd'), *blob(50))
@@ -203,7 +204,8 @@ def test_markers_photos_are_listed_and_served_only_when_theirs(tmp_path):
     assert [m['photos'] for m in detail['markers_list']] == [['a1.webp'], []]
     assert detail['marker_photos'] == [{'name': 'a1.webp', 'size': 5}]
     assert lib.photo(scan, 'a1.webp') == str(final / 'photos' / 'a1.webp')
-    for name in ('gone99.jpg', 'stray.webp', '../x.webp', 'pics.pcd'):
+    assert lib.photo(scan, 'stray.webp') == str(final / 'photos' / 'stray.webp')
+    for name in ('gone99.jpg', '../x.webp', 'pics.pcd'):
         assert lib.photo(scan, name) is None
 
 

@@ -178,7 +178,7 @@
 		{#if view.header && scan}
 			<ViewControls header={view.header} />
 			<Tools />
-			{#if tools.markers.length}<Markers editable={false} />{/if}
+			{#if tools.markers.length}<Markers />{/if}
 		{/if}
 		{#if scan}
 			<ScanAbout

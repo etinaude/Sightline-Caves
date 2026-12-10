@@ -1,7 +1,8 @@
 """A scan's Info (the Info tab): what it's called, which cave, notes, and about the cave: where
-the entrance is, a photo of it, a description, tags and files added to it, kept in the scan's own
-folder (a loose cloud, which shares its folder with others, keeps them beside it under its file
-name instead: cave.pcd.info.json, cave.pcd.entrance.webp, cave.pcd.attachments/; see Place):
+the entrance is, a photo of it, a description, tags and files added to it; and its markers (the
+Publish tab): named spots, with photos taken there. They're kept in the scan's own folder (a loose
+cloud, which shares its folder with others, keeps them beside it under its file name instead:
+cave.pcd.info.json, cave.pcd.markers.json, cave.pcd.photos/…; see Place):
 
     info.json       {"name": str, "cave": str, "notes": str, "description": str, "tags": [id],
                      "entrance": {"lat", "lon", "alt"} | null, "photo": "entrance.webp" | null,
@@ -9,10 +10,18 @@ name instead: cave.pcd.info.json, cave.pcd.entrance.webp, cave.pcd.attachments/;
     entrance.webp   the photo, at most about 1600 px (entrance.jpg from a browser without WebP)
     attachments/    files added to the Info (a survey, a PDF, a trip report…), kept as they
                     came, only offered for downloading
+    markers.json    {"levelled": bool, "markers": [{"name", "note", "p": [x, y, z],
+                     "photos": [name]}]}, p in the scan's frame
+    markers.csv     the same, for a spreadsheet
+    photos/         the markers' photos, named by add_marker_photo
 
 name, cave and notes, when info.json has them, are the scan's own (library.py), in place of
 report.json's from its save: a cave of '' is no cave, but a name of '' is the save's name again.
 A new scan saved from this one (Save as a new scan) takes the rest, not the name.
+
+Markers are placed on the Publish tab, as they go online with what's shown there rather than with
+the points. A new scan saved from this one takes them as they are then (finish.py save, which turns
+them with it when it's levelled).
 
 These files are the one exception to the editor never writing in a scan's folder: they're about
 the cave, not the scan's points, so they're changed in place rather than saved as a new scan.
@@ -23,11 +32,14 @@ app's (web/src/lib/info.ts).
 """
 
 import contextlib
+import csv
 import errno
+import io
 import json
 import math
 import os
 import re
+import secrets
 import shutil
 import unicodedata
 
@@ -46,6 +58,13 @@ MAX_FILES = 100
 FILE_NAME_MAX = 120          # characters
 _BAD_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
 _RESERVED = re.compile(r'(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)', re.I)
+MARKERS = 'markers.json'
+MARKERS_CSV = 'markers.csv'
+MAX_MARKERS = 2000
+PHOTO_DIR = 'photos'         # the markers' photos
+MARKER_PHOTO = re.compile(r'^[A-Za-z0-9_-]{1,40}\.(webp|jpg)$')  # a name add_marker_photo gives
+PHOTO_TYPES = {'.webp': 'image/webp', '.jpg': 'image/jpeg'}
+MARKER_PHOTOS = 50           # photos on one marker, at most (web/src/lib/tools.svelte.ts's)
 
 
 class InfoError(Exception):
@@ -143,9 +162,9 @@ def validate(body):
 
 
 class Place:
-    """Where a scan's Info is kept: in its own folder (info.json, entrance.webp, attachments/), or,
-    for a loose cloud sharing its folder with others, beside it under its file name
-    (cave.pcd.info.json, cave.pcd.entrance.webp, cave.pcd.attachments/), so each has its own."""
+    """Where a scan's Info and markers are kept: in its own folder (info.json, markers.json,
+    photos/…), or, for a loose cloud sharing its folder with others, beside it under its file name
+    (cave.pcd.info.json, cave.pcd.markers.json, cave.pcd.photos/…), so each has its own."""
 
     def __init__(self, folder, prefix=''):
         self.dir = folder
@@ -156,7 +175,7 @@ class Place:
 
 
 def place(scan):
-    """Where a library scan's Info is kept."""
+    """Where a library scan's Info and markers are kept."""
     if scan.kind == 'cloud':
         return Place(scan.dir, os.path.basename(scan.path) + '.')
     return Place(scan.dir)
@@ -167,13 +186,17 @@ def _at(where):
     return where if isinstance(where, Place) else Place(where)
 
 
-def _raw(where):
+def _json(path):
     try:
-        with open(_at(where).path(FILE), encoding='utf-8') as f:
+        with open(path, encoding='utf-8') as f:
             value = json.load(f)
         return value if isinstance(value, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def _raw(where):
+    return _json(_at(where).path(FILE))
 
 
 def read(where):
@@ -281,7 +304,7 @@ def write(where, body):
 
 def photo_ext(data):
     """A photo's extension from its first bytes: .webp, .jpg, or None for anything else (the
-    entrance photo's, and the markers' photos: server.py)."""
+    entrance photo's, and the markers' photos)."""
     if data[:4] == b'RIFF' and data[8:12] == b'WEBP':
         return '.webp'
     if data[:3] == b'\xff\xd8\xff':
@@ -468,3 +491,121 @@ def remove_file(where, name):
                 os.rmdir(files)
         except OSError as e:
             raise _refused(where.dir, e)
+
+
+def validate_markers(value):
+    """The markers the page sends ([{name, note, p: [x, y, z], photos: [name]}]), checked. photos
+    is left out of a marker that has none."""
+    if not value:
+        return []
+    if not isinstance(value, list) or len(value) > MAX_MARKERS:
+        raise InfoError(400, 'Bad markers')
+    out = []
+    for m in value:
+        try:
+            p = [float(v) for v in m['p']]
+            name = str(m.get('name') or '').strip()[:60] or 'Marker'
+            note = str(m.get('note') or '').strip()[:500]
+            photos = m.get('photos') or []
+        except (TypeError, KeyError, ValueError, AttributeError):
+            raise InfoError(400, 'Bad markers')
+        if len(p) != 3 or not all(math.isfinite(v) for v in p):
+            raise InfoError(400, 'Bad markers')
+        if not isinstance(photos, list) or len(photos) > MARKER_PHOTOS or not all(
+                isinstance(n, str) and MARKER_PHOTO.match(n) for n in photos):
+            raise InfoError(400, 'Bad marker photos')
+        out.append({'name': name, 'note': note, 'p': p,
+                    **({'photos': list(dict.fromkeys(photos))} if photos else {})})
+    return out
+
+
+def read_markers(where):
+    """The markers kept there, each with the names in its photos that could be one's
+    (photos_there says which are there)."""
+    markers = _json(_at(where).path(MARKERS)).get('markers')
+    out = []
+    for m in markers if isinstance(markers, list) else []:
+        if not (isinstance(m, dict) and isinstance(m.get('p'), list) and len(m['p']) == 3):
+            continue
+        photos = m.get('photos')
+        out.append({**m, 'photos': [n for n in photos if isinstance(n, str)
+                                    and MARKER_PHOTO.match(n)] if isinstance(photos, list) else []})
+    return out
+
+
+def photos_there(where, markers):
+    """The markers with only those of their photos that are there, and those photos' sizes:
+    ([marker], {name: bytes})."""
+    folder = _at(where).path(PHOTO_DIR)
+    sizes = {}
+    for m in markers:
+        for n in m.get('photos', []):
+            with contextlib.suppress(OSError):
+                sizes[n] = os.path.getsize(os.path.join(folder, n))
+    return [{**m, 'photos': [n for n in m.get('photos', []) if n in sizes]} for m in markers], sizes
+
+
+def marker_photo(where, name):
+    """One of the markers' photos there, to show: its path, or None. One added and not on a marker
+    yet is shown too, as the page shows it before it sends the markers with it."""
+    if not (isinstance(name, str) and MARKER_PHOTO.match(name)):
+        return None
+    path = os.path.join(_at(where).path(PHOTO_DIR), name)
+    return path if os.path.isfile(path) else None
+
+
+def write_markers(where, markers, levelled):
+    """markers.json and markers.csv, each written all at once. The CSV has a photos column (each
+    photo's file, joined by ;) only when there are photos."""
+    where = _at(where)
+    _put_json(where.path(MARKERS), {'levelled': levelled, 'markers': markers})
+    photos = any(m.get('photos') for m in markers)
+    text = io.StringIO()
+    w = csv.writer(text)
+    w.writerow(['name', 'x', 'y', 'z', 'note'] + (['photos'] if photos else []))
+    for m in markers:
+        w.writerow([m['name'], *m['p'], m.get('note', '')] + (
+            [';'.join(f'{where.prefix}{PHOTO_DIR}/{p}' for p in m.get('photos') or [])]
+            if photos else []))
+    _put(where.path(MARKERS_CSV), text.getvalue().encode())
+
+
+def set_markers(where, value):
+    """Put the markers sent from the Publish tab in place of those kept there, and delete the
+    photos that were on them and aren't any more. Returns them as read_markers does."""
+    markers = validate_markers(value)
+    where = _at(where)
+    if any(marker_photo(where, n) is None for m in markers for n in m.get('photos', [])):
+        raise InfoError(409, "A marker's photo isn't here any more: take it off and add it again")
+    _writable(where)
+    with _Keep(where.dir):
+        try:
+            before = {n for m in read_markers(where) for n in m['photos']}
+            write_markers(where, markers, _json(where.path(MARKERS)).get('levelled', False))
+            # Only those that were on a marker: one just added is on none until the page sends it.
+            for n in before - {n for m in markers for n in m.get('photos', [])}:
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(os.path.join(where.path(PHOTO_DIR), n))
+        except OSError as e:
+            raise _refused(where.dir, e)
+    return read_markers(where)
+
+
+def add_marker_photo(where, data):
+    """A photo for a marker (WebP or JPEG, made small by the page), kept in photos/ under a new
+    name, which it returns. It's on no marker until set_markers puts it on one."""
+    if len(data) > PHOTO_MAX:
+        raise InfoError(413, f'The photo is too big (at most {PHOTO_MAX >> 20} MB)')
+    ext = photo_ext(data)
+    if not ext:
+        raise InfoError(415, 'The photo must be a WebP or JPEG image')
+    where = _at(where)
+    _writable(where)
+    name = secrets.token_hex(6) + ext
+    with _Keep(where.dir):
+        try:
+            os.makedirs(where.path(PHOTO_DIR), exist_ok=True)
+            _put(os.path.join(where.path(PHOTO_DIR), name), data)
+        except OSError as e:
+            raise _refused(where.dir, e)
+    return name

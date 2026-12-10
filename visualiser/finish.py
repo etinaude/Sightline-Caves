@@ -19,7 +19,6 @@ a trim keeps the times of the points it keeps, and a save levels the path with t
 """
 
 import argparse
-import csv
 import json
 import os
 import shutil
@@ -28,6 +27,7 @@ import sys
 import numpy as np
 
 import cloudio
+import info as scaninfo
 import progress
 import track
 import viewdata
@@ -519,22 +519,15 @@ def run_save(args, log):
             write_obj(os.path.join(dest, args.name + '_walls.obj'), vertices, triangles)
             files.append(args.name + '_walls.obj')
         if markers:
-            with open(os.path.join(dest, 'markers.json'), 'w') as f:
-                json.dump({'levelled': rot is not None, 'markers': markers}, f, indent=2)
-            with open(os.path.join(dest, 'markers.csv'), 'w', newline='') as f:
-                w = csv.writer(f)
-                # A photos column (each photo's file, joined by ;) only when there are photos.
-                w.writerow(['name', 'x', 'y', 'z', 'note'] + (['photos'] if photos else []))
-                for m in markers:
-                    w.writerow([m['name'], *m['p'], m.get('note', '')] + (
-                        [';'.join(f'photos/{p}' for p in m.get('photos') or [])] if photos else []))
-            files += ['markers.json', 'markers.csv']
+            scaninfo.write_markers(dest, markers, rot is not None)
+            files += [scaninfo.MARKERS, scaninfo.MARKERS_CSV]
         if photos:
             log(f"Copying the markers' {len(photos)} photo{'s' * (len(photos) > 1)}", 0.9)
-            os.makedirs(os.path.join(dest, 'photos'))
+            os.makedirs(os.path.join(dest, scaninfo.PHOTO_DIR))
             for p in photos:
-                shutil.copyfile(os.path.join(args.photos, p), os.path.join(dest, 'photos', p))
-            files += [f'photos/{p}' for p in photos]
+                shutil.copyfile(os.path.join(args.photos, p),
+                                os.path.join(dest, scaninfo.PHOTO_DIR, p))
+            files += [f'{scaninfo.PHOTO_DIR}/{p}' for p in photos]
         report = {}
         if args.report:
             with open(args.report) as f:

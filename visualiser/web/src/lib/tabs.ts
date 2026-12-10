@@ -31,9 +31,10 @@ export function tabFromUrl(
 }
 
 // A tab opened (or the page with its first): kept in the URL; a tool taking clicks stops (its
-// buttons were in the tab left); and outside Edit, markers and levelling stay as they are.
-export function openedTab(tab: TabIdT, fallback: TabIdT) {
+// buttons were in the tab left); and only where things are changed (Edit's levelling, and the
+// markers on Publish, signed in) can the tools change them.
+export function openedTab(tab: TabIdT, fallback: TabIdT, changing = tab === 'edit') {
 	writeHash({ tab: tab === fallback ? null : tab });
 	tools.use('none');
-	tools.lock(tab !== 'edit');
+	tools.lock(!changing);
 }

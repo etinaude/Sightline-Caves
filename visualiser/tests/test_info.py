@@ -1,5 +1,6 @@
-"""Tests for a scan's Info (the Info tab): info.json and the entrance photo in the scan's own
-folder, the one thing the editor writes there, through /api/library/{id}/info.
+"""Tests for a scan's Info (the Info tab) and markers (the Publish tab): info.json, the entrance
+photo, markers.json and the markers' photos in the scan's own folder, the one thing the editor
+writes there, through /api/library/{id}/info, /markers and /photos.
 Run: scripts/test_map_merge.sh -k info"""
 
 import json
@@ -138,6 +139,9 @@ def test_a_read_only_folder_says_so_and_stays_as_it_is(site, root):
         assert status == 409 and 'read-only' in body['error'], body
         status, body = send(site, f'library/{scan}/info/photo', 'PUT', raw=WEBP)
         assert status == 409 and 'read-only' in body['error'], body
+        status, body = send(site, f'library/{scan}/markers', 'PUT', {'markers': [{'p': [0, 0, 0]}]})
+        assert status == 409 and 'read-only' in body['error'], body
+        assert send(site, f'library/{scan}/photos', 'POST', raw=WEBP)[0] == 409
         assert snapshot(root) == before
     finally:
         os.chmod(folder, stat.S_IRWXU)
@@ -188,6 +192,81 @@ def test_a_loose_cloud_keeps_its_info_beside_it(site, root, tmp_path):
     assert send(site, f'library/{scan}/info/photo', 'DELETE')[0] == 200
     assert sorted(os.listdir(demo)) == ['my scan (1).pcd', 'my scan (1).pcd.info.json',
                                         'other.pcd']
+
+
+def test_markers_are_checked():
+    assert scaninfo.validate_markers(None) == []
+    assert scaninfo.validate_markers([{'name': ' Sump ', 'p': [1, 2, 3]}]) == [
+        {'name': 'Sump', 'note': '', 'p': [1.0, 2.0, 3.0]}]
+    assert scaninfo.validate_markers([{'name': '', 'p': [0, 0, 0]}])[0]['name'] == 'Marker'
+    assert scaninfo.validate_markers(
+        [{'p': [0, 0, 0], 'photos': ['a1.webp', 'b2.jpg', 'a1.webp']}])[0]['photos'] == [
+        'a1.webp', 'b2.jpg']
+    for bad in ([{'p': [1, 2]}], [{'name': 'x'}], 'x', [{'p': [1, 2, float('inf')]}], [3],
+                [{'p': [0, 0, 0], 'photos': ['../x.webp']}], [{'p': [0, 0, 0], 'photos': 'a.webp'}],
+                [{'p': [0, 0, 0], 'photos': ['a.png']}],
+                [{'p': [0, 0, 0], 'photos': [f'{i}.webp' for i in range(51)]}]):
+        try:
+            scaninfo.validate_markers(bad)
+            raise AssertionError(f'took {bad!r}')
+        except scaninfo.InfoError as e:
+            assert e.code == 400
+
+
+def test_markers_are_kept_in_the_scans_folder(site, root):
+    """Markers placed on the Publish page, and the photos added to them, are kept in the scan's
+    folder, which stays dated as it was. A photo is shown as soon as it's added; one taken off its
+    marker is deleted; markers with a photo that isn't there change nothing."""
+    folder = root / 'Migovec' / 'trip4'  # a session: its folder's time is its date
+    scan = sid('Migovec/trip4')
+    modified = os.stat(folder).st_mtime_ns
+    status, body = send(site, f'library/{scan}/photos', 'POST', raw=WEBP)
+    assert status == 200 and scaninfo.MARKER_PHOTO.match(body['name']), body
+    a = body['name']
+    b = send(site, f'library/{scan}/photos', 'POST', raw=JPEG)[1]['name']
+    assert a.endswith('.webp') and b.endswith('.jpg')
+    assert send(site, f'library/{scan}/photos/{a}')[1] == ('image/webp', WEBP)
+
+    markers = [{'name': 'Sump', 'note': 'wet', 'p': [1, 2, 3], 'photos': [a, b]},
+               {'name': 'Pitch', 'p': [0, 0, 1]}]
+    status, body = send(site, f'library/{scan}/markers', 'PUT', {'markers': markers})
+    assert status == 200, body
+    assert [m['photos'] for m in body['markers_list']] == [[a, b], []]
+    assert body['marker_photos'] == [{'name': a, 'size': len(WEBP)}, {'name': b, 'size': len(JPEG)}]
+    assert (folder / 'markers.csv').read_text().splitlines()[1] == \
+        f'Sump,1.0,2.0,3.0,wet,photos/{a};photos/{b}'
+    detail = send(site, f'library/{scan}')[1]
+    assert detail['markers'] == 2 and detail['markers_list'] == body['markers_list']
+
+    markers[0]['photos'] = [b]
+    assert send(site, f'library/{scan}/markers', 'PUT', {'markers': markers})[0] == 200
+    assert os.listdir(folder / 'photos') == [b]
+    assert os.stat(folder).st_mtime_ns == modified
+
+    before = snapshot(folder)
+    status, body = send(site, f'library/{scan}/markers', 'PUT',
+                        {'markers': [{'p': [0, 0, 0], 'photos': ['gone12345678.webp']}]})
+    assert status == 409 and 'photo' in body['error']
+    assert send(site, f'library/{scan}/markers', 'PUT', {'markers': 'x'})[0] == 400
+    assert send(site, f'library/{scan}/photos', 'POST', raw=b'<svg/>')[0] == 415
+    for bad in ('nope.webp', '..%2Fx.webp', 'a.png', 'map.pcd'):
+        assert send(site, f'library/{scan}/photos/{bad}')[0] == 404
+    assert snapshot(folder) == before
+
+
+def test_a_loose_cloud_keeps_its_markers_beside_it(site, root, tmp_path):
+    demo = root / 'demo'
+    scan = sid('demo/my scan (1).pcd')
+    name = send(site, f'library/{scan}/photos', 'POST', raw=WEBP)[1]['name']
+    status, body = send(site, f'library/{scan}/markers', 'PUT',
+                        {'markers': [{'name': 'Sump', 'p': [1, 2, 3], 'photos': [name]}]})
+    assert status == 200 and body['markers_list'][0]['photos'] == [name], body
+    assert sorted(os.listdir(demo)) == ['my scan (1).pcd', 'my scan (1).pcd.markers.csv',
+                                        'my scan (1).pcd.markers.json', 'my scan (1).pcd.photos']
+    assert f'my scan (1).pcd.photos/{name}' in (demo / 'my scan (1).pcd.markers.csv').read_text()
+    assert send(site, f'library/{scan}/photos/{name}')[1] == ('image/webp', WEBP)
+    found = {s['folder']: s for s in library.Library(str(root), str(tmp_path / 'c')).list()}
+    assert found['demo/my scan (1).pcd']['markers'] == 1
 
 
 def test_save_as_a_new_scan_carries_the_info_over(site, root):
