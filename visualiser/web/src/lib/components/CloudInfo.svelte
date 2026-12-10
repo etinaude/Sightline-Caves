@@ -38,12 +38,10 @@
 
 {#if account.owner}
 	<section>
-		<p class="hint gap">
-			Only you see this. The info (its name, cave and notes too) is changed in the editor, on the
-			scan this came from: its Info tab, then <em>Update online info</em>.
-		</p>
 		{#if source}
 			<a class="button" href="/local/{source.id}#tab=info">Change it on this computer</a>
+		{:else}
+			<p class="hint gap">Changed in the editor, on the scan it came from.</p>
 		{/if}
 	</section>
 {/if}

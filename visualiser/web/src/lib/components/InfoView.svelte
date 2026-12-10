@@ -3,7 +3,7 @@
 	import EntranceMap from '#lib/components/EntranceMap.svelte';
 	import Tag from '#lib/components/Tag.svelte';
 	import { fmtSize } from '#lib/files.ts';
-	import { fmtCoords, knownTags, osmLink, type CloudInfoT } from '#lib/info.ts';
+	import { aboutText, fmtCoords, knownTags, osmLink, type CloudInfoT } from '#lib/info.ts';
 
 	let {
 		info,
@@ -16,11 +16,12 @@
 		info: Pick<CloudInfoT, 'description' | 'tags' | 'entrance'> | null | undefined;
 		photo?: string | null; // its link
 		approx?: boolean; // the entrance is only roughly there (to about a kilometre)
-		notes?: string | null; // about the scan
+		notes?: string | null; // shown with the description (info.ts aboutText)
 		files?: { name: string; size: number; href: string }[];
 		noEntrance: string; // what to say when there's no entrance to show
 	} = $props();
 
+	let about = $derived(aboutText(info?.description, notes));
 	let tags = $derived(knownTags(info?.tags));
 	let entrance = $derived(info?.entrance ?? null);
 	let copied = $state(false);
@@ -37,10 +38,10 @@
 	}
 </script>
 
-{#if notes}
+{#if about}
 	<section>
-		<h2>Notes</h2>
-		<p class="text">{notes}</p>
+		<h2>Description</h2>
+		<p class="text">{about}</p>
 	</section>
 {/if}
 
@@ -57,13 +58,6 @@
 		<ul class="tags" aria-label="Tags">
 			{#each tags as t (t.id)}<li><Tag id={t.id} /></li>{/each}
 		</ul>
-	</section>
-{/if}
-
-{#if info?.description}
-	<section>
-		<h2>Description</h2>
-		<p class="text">{info.description}</p>
 	</section>
 {/if}
 

@@ -1,5 +1,6 @@
 <script lang="ts">
-	// The map pages' side panel: the way home, its tabs, the page's sections and a footer.
+	// The map pages' side panel: the way home, the scan's name over its tabs (it's the same
+	// whichever is open), the page's sections and a footer.
 	import type { Snippet } from 'svelte';
 	import { tip } from '#lib/keys.ts';
 	import type { TabIdT, TabT } from '#lib/tabs.ts';
@@ -9,6 +10,7 @@
 		width = $bindable(0),
 		tabs = [],
 		tab = $bindable('view'),
+		heading,
 		children,
 		footer
 	}: {
@@ -16,13 +18,14 @@
 		width?: number;
 		tabs?: TabT[]; // none: no tab bar (visitors, signed out)
 		tab?: TabIdT;
+		heading?: Snippet; // the scan's name and what it is, over the tabs
 		children: Snippet;
 		footer?: Snippet; // stays at the bottom of the panel, over what scrolls
 	} = $props();
 </script>
 
 <aside class:hidden class:with-footer={!!footer} bind:clientWidth={width}>
-	<header>
+	<header class:tabbed={tabs.length > 0}>
 		<div class="top">
 			<a class="home" href="/" title="All the scans">‹ Cave scans</a>
 			<button
@@ -34,6 +37,9 @@
 				&#x2039;
 			</button>
 		</div>
+		{#if heading}
+			<div class="heading">{@render heading()}</div>
+		{/if}
 		{#if tabs.length}
 			<nav class="tabs" aria-label="Mode">
 				{#each tabs as t (t.id)}
@@ -110,6 +116,25 @@
 		margin: 0 -16px;
 		padding: 0 16px;
 		z-index: 1;
+	}
+
+	// Under the tabs' line, the first section needs no line of its own.
+	header.tabbed + :global(section) {
+		border-top: 0;
+	}
+
+	.heading {
+		padding: 0 0 12px;
+
+		:global(h1) {
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+
+		:global(.hint) {
+			margin: 4px 0 0;
+		}
 	}
 
 	footer {

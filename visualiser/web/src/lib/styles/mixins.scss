@@ -72,6 +72,49 @@
 	border-radius: 5px;
 }
 
+// The panel footer's one big button (Download scan, Publish): an icon, its label, and a note
+// (`.size`) at the right.
+@mixin footer-button {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	padding: 9px 14px;
+
+	svg {
+		flex: none;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 2.2;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+
+	.size {
+		margin-left: auto;
+		font-weight: 400;
+		opacity: 0.8;
+	}
+}
+
+// Its progress while busy, with Cancel beside it: as tall as the button, so the footer doesn't
+// jump when one takes the other's place.
+@mixin footer-busy {
+	display: grid;
+	grid-template-columns: 1fr auto;
+	align-items: center;
+	gap: 12px;
+	min-height: 40px;
+}
+
+// Why it failed, under the button.
+@mixin footer-error {
+	margin: 8px 0 0;
+	font-size: 12.5px;
+	line-height: 1.45;
+	color: $error;
+}
+
 // Read by screen readers, but not shown.
 @mixin visually-hidden {
 	position: absolute;
