@@ -153,9 +153,9 @@ def read_submap(folder):
 
 def export(dump, out):
     dump, out = Path(dump), Path(out)
+    if not (dump / 'traj_lidar.txt').stat().st_size:
+        sys.exit('GLIM mapped nothing: was the rig still for the first few seconds after --skip?')
     traj = np.loadtxt(dump / 'traj_lidar.txt', ndmin=2)  # TUM: stamp x y z qx qy qz qw
-    if len(traj) == 0:
-        sys.exit(f'{dump}: GLIM mapped nothing')
     t0 = traj[0, 0]
     xyz, intensity, time = [], [], []
     for folder in sorted(p for p in dump.iterdir() if p.is_dir() and p.name.isdigit()):

@@ -104,7 +104,8 @@ scripts/livox/glim_bag.sh <session>  # ...or with GLIM, which closes loops, into
   in install.sh, as it needs a third-party package source):
   `curl -s --compressed https://koide3.github.io/ppa/ubuntu2404/KEY.gpg | gpg --dearmor | sudo tee /etc/apt/trusted.gpg.d/koide3_ppa.gpg >/dev/null`,
   then `echo "deb [signed-by=/etc/apt/trusted.gpg.d/koide3_ppa.gpg] https://koide3.github.io/ppa/ubuntu2404 ./" | sudo tee /etc/apt/sources.list.d/koide3_ppa.list`
-  and `sudo apt update && sudo apt install ros-jazzy-glim-ros`. Its settings for the Mid-360S
+  and `sudo apt update && sudo apt install ros-jazzy-glim-ros && sudo ldconfig` (GTSAM lands in
+  `/usr/local/lib` without the linker being told). Its settings for the Mid-360S
   are in `scripts/livox/glim_mid360s.json`.
 - `<session>` is `~/cave_maps/livox_<date>_<time>/`, or `-o DIR`. `slam.sh --record` keeps the
   raw bag too.

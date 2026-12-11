@@ -53,6 +53,11 @@ if ! ros2 pkg prefix glim_ros >/dev/null 2>&1; then
   echo "GLIM isn't installed: see the README's GLIM section." >&2
   exit 1
 fi
+# GTSAM's package puts it in /usr/local/lib without refreshing the linker's cache.
+if ldd "$(ros2 pkg prefix glim_ros)/lib/glim_ros/glim_rosbag" | grep -q 'gtsam.*not found'; then
+  echo "GLIM can't find GTSAM: run sudo ldconfig once." >&2
+  exit 1
+fi
 
 mkdir -p "$out"
 converted="$out/pointcloud2"
@@ -63,9 +68,10 @@ python3 "$LIVOX_SCRIPTS/glim.py" convert "$bag" "$converted"
 python3 "$LIVOX_SCRIPTS/glim.py" config "$out/config"
 
 echo "Mapping with GLIM (CPU); it saves when the bag ends, so a stopped run saves nothing..." >&2
-# It reads the bag as fast as it can map it, dropping nothing. stdin: it reads keys from a terminal.
+# It reads the bag as fast as it can map it, dropping nothing. stdin: it reads keys from a
+# terminal. start_offset must be written as a double, or GLIM aborts.
 ros2 run glim_ros glim_rosbag "$converted" --ros-args -p config_path:="$out/config" \
-  -p dump_path:="$out/dump" -p auto_quit:=true -p start_offset:="$skip" </dev/null
+  -p dump_path:="$out/dump" -p auto_quit:=true -p start_offset:="$(printf %.3f "$skip")" </dev/null
 
 python3 "$LIVOX_SCRIPTS/glim.py" export "$out/dump" "$out"
 echo "Map: $out/map.pcd" >&2
