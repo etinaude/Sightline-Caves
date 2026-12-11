@@ -62,6 +62,16 @@ a.button {
 	display: inline-block;
 }
 
+// Deleting, which can't be undone.
+button.danger {
+	border-color: $error;
+	color: $error;
+
+	&:hover:not(:disabled) {
+		background: $error-t;
+	}
+}
+
 button.primary,
 a.button.primary {
 	background: $accent;

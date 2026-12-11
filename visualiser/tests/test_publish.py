@@ -3,7 +3,9 @@ serve them without writing in out_root.
 Run: scripts/test_map_merge.sh -k publish"""
 
 import argparse
+import base64
 import gzip
+import hashlib
 import io
 import json
 import os
@@ -241,6 +243,21 @@ def test_manifest_describes_the_files(tmp_path):
         assert f['contentType'] == ctype
     assert manifest['files']['raw']['points'] == 5000
     assert manifest['files']['small']['points'] == small
+    # As Firebase Storage's md5Hash, so the page can tell which files are online already.
+    raw = open(os.path.join(out, 'raw.laz'), 'rb').read()
+    assert manifest['files']['raw']['md5'] == base64.b64encode(hashlib.md5(raw).digest()).decode()
+
+
+def test_copies_made_before_md5s_get_them(tmp_path):
+    out, _ = prepare(tmp_path, *tunnel(2000), spacing=4)
+    path = os.path.join(out, 'manifest.json')
+    made = json.load(open(path))
+    older = json.loads(json.dumps(made))
+    for f in older['files'].values():
+        if f:
+            del f['md5']
+    assert publish.with_md5(out, older) == made
+    assert json.load(open(path)) == made  # written back, so worked out once
 
 
 def test_command_line_reports_progress_as_json(tmp_path):

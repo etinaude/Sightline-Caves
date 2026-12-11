@@ -233,6 +233,10 @@ export type PublishFileT = {
 	size: number;
 	contentType: string;
 	points?: number;
+	// The prepared copy's MD5 in base64 (as Storage's md5Hash). Online, the copy's the file was
+	// uploaded from: the picture is uploaded as WebP, so its md5 is the PNG's. Missing on scans
+	// published before it was kept.
+	md5?: string;
 };
 
 export type PublishPartT = 'raw' | 'small' | 'view' | 'mesh' | 'thumb';
