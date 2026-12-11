@@ -76,7 +76,8 @@ Publishing to an online library of your own needs accounts: see
 ## 📸 Scan
 
 Power the lidar and plug it into the Ethernet port the installer found (`LIVOX_IFACE` in
-`~/.config/cave-mapping/config`; `ip -br link` lists the ports). Then:
+`~/.config/cave-mapping/config`; `ip -br link` lists the ports). Without that setting, any wired
+port works, a USB adapter too: the scripts use the one with a link. Then:
 
 ```bash
 scripts/livox/viewer.sh              # check it in Livox Viewer 2; close it before the others
