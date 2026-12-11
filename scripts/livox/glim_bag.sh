@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Map a recorded session with GLIM, which, unlike FAST-LIO (map_bag.sh), corrects the whole path
+# when it comes back to somewhere it has been. Saves map.pcd and map.path.csv in SESSION/glim.
+#   scripts/livox/glim_bag.sh SESSION [-o DIR] [--skip S]
+#     SESSION    the session folder, or its bag folder
+#     -o DIR     where to save the map (default SESSION/glim)
+#     --skip S   start S seconds in (default 8), past the driver's start-up burst, as map_bag.sh does
+# The session's bag is only read. GLIM can't read the lidar's own message type, so a PointCloud2
+# copy goes in DIR while it runs (about half the bag's size), then is deleted. GLIM's full result
+# stays in DIR/dump: open it with `ros2 run glim_ros offline_viewer DIR/dump`. Needs GLIM:
+#   sudo apt install ros-jazzy-glim-ros    (from https://koide3.github.io/ppa, see the README)
+set -eo pipefail
+source "$(dirname "$0")/env.sh"  # not -u safe, so source before enabling it
+livox_source_ws
+set -u
+
+session="" out="" skip=8
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h | --help)
+      livox_usage
+      exit 0
+      ;;
+    -o | --out) out=$(realpath -m "${2:?$1 needs a folder}") && shift ;;
+    --skip) skip=${2:?$1 needs seconds} && shift ;;
+    -*)
+      echo "Unknown option $1 (see $0 --help)" >&2
+      exit 1
+      ;;
+    *) session=$(realpath -m "$1") ;;
+  esac
+  shift
+done
+if [ -z "$session" ]; then
+  echo "Which session? (see $0 --help)" >&2
+  exit 1
+fi
+bag="$session/bag"
+if [ ! -d "$bag" ]; then
+  bag="$session"
+  session=$(dirname "$bag")
+fi
+if [ ! -f "$bag/metadata.yaml" ]; then
+  echo "No closed bag in $bag: run map_bag.sh on it first, which repairs one cut off by a power cut." >&2
+  exit 1
+fi
+out=${out:-$session/glim}
+if [ -e "$out/map.pcd" ]; then
+  echo "$out already holds a map: pick another folder with -o." >&2
+  exit 1
+fi
+if ! ros2 pkg prefix glim_ros >/dev/null 2>&1; then
+  echo "GLIM isn't installed: see the README's GLIM section." >&2
+  exit 1
+fi
+
+mkdir -p "$out"
+converted="$out/pointcloud2"
+rm -rf "$converted" "$out/dump"  # left by a run that was stopped
+trap 'rm -rf "$converted"' EXIT
+echo "Copying $bag with the lidar as PointCloud2..." >&2
+python3 "$LIVOX_SCRIPTS/glim.py" convert "$bag" "$converted"
+python3 "$LIVOX_SCRIPTS/glim.py" config "$out/config"
+
+echo "Mapping with GLIM (CPU); it saves when the bag ends, so a stopped run saves nothing..." >&2
+# It reads the bag as fast as it can map it, dropping nothing. stdin: it reads keys from a terminal.
+ros2 run glim_ros glim_rosbag "$converted" --ros-args -p config_path:="$out/config" \
+  -p dump_path:="$out/dump" -p auto_quit:=true -p start_offset:="$skip" </dev/null
+
+python3 "$LIVOX_SCRIPTS/glim.py" export "$out/dump" "$out"
+echo "Map: $out/map.pcd" >&2

@@ -1,0 +1,41 @@
+{
+  "//": ["Our settings over GLIM's installed ones (glim.py config); GLIM's files explain each.",
+         "acc_scale: the Mid-360S's IMU reports g. T_lidar_imu is fast_lio_mid360s.yaml's extrinsic,",
+         "and the near cut and map spacing match its blind (0.3 m) and filter_size_map (0.2 m)."],
+  "config.json": {
+    "global": {
+      "config_odometry": "config_odometry_cpu.json",
+      "config_sub_mapping": "config_sub_mapping_cpu.json",
+      "config_global_mapping": "config_global_mapping_cpu.json"
+    }
+  },
+  "config_ros.json": {
+    "glim_ros": {
+      "imu_topic": "/livox/imu",
+      "points_topic": "/livox/lidar",
+      "acc_scale": 9.80665,
+      "extension_modules": []
+    }
+  },
+  "config_sensors.json": {
+    "sensors": {
+      "T_lidar_imu": [-0.011, -0.02329, 0.04412, 0.0, 0.0, 0.0, 1.0]
+    }
+  },
+  "config_preprocess.json": {
+    "preprocess": {
+      "distance_near_thresh": 0.3,
+      "num_threads": 4
+    }
+  },
+  "config_odometry_cpu.json": {
+    "odometry_estimation": {
+      "num_threads": 8
+    }
+  },
+  "config_sub_mapping_cpu.json": {
+    "sub_mapping": {
+      "submap_downsample_resolution": 0.2
+    }
+  }
+}

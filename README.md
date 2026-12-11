@@ -84,6 +84,7 @@ scripts/livox/visualise.sh           # live point cloud in RViz
 scripts/livox/slam.sh                # build the map live with FAST-LIO2 into <session>/map.pcd
 scripts/livox/record.sh              # or record raw lidar + IMU to <session>/bag...
 scripts/livox/map_bag.sh <session>   # ...and map it later, as slam.sh would have
+scripts/livox/glim_bag.sh <session>  # ...or with GLIM, which closes loops, into <session>/glim
 ```
 
 - **Hold the rig still until the first scan shows in RViz** (~10 s) while FAST-LIO2 measures
@@ -95,6 +96,16 @@ scripts/livox/map_bag.sh <session>   # ...and map it later, as slam.sh would hav
 - **On long trips, record and map at home.** `record.sh` shows how long until the disk is full.
   `map_bag.sh --rate 3` plays the bag three times as fast, several can run at once, and it opens
   a bag cut off by a power cut.
+- **To close loops, map a bag with GLIM.** FAST-LIO2 never corrects the path behind it, so
+  coming back to the start shows any drift. `glim_bag.sh` maps the same bag with
+  [GLIM](https://koide3.github.io/glim/), which re-aligns every part of the map that overlaps
+  another and bends the whole path to fit, on the CPU. It only reads the bag, and writes
+  `map.pcd` and `map.path.csv` into `<session>/glim` for the editor. Install GLIM once (it isn't
+  in install.sh, as it needs a third-party package source):
+  `curl -s --compressed https://koide3.github.io/ppa/ubuntu2404/KEY.gpg | gpg --dearmor | sudo tee /etc/apt/trusted.gpg.d/koide3_ppa.gpg >/dev/null`,
+  then `echo "deb [signed-by=/etc/apt/trusted.gpg.d/koide3_ppa.gpg] https://koide3.github.io/ppa/ubuntu2404 ./" | sudo tee /etc/apt/sources.list.d/koide3_ppa.list`
+  and `sudo apt update && sudo apt install ros-jazzy-glim-ros`. Its settings for the Mid-360S
+  are in `scripts/livox/glim_mid360s.json`.
 - `<session>` is `~/cave_maps/livox_<date>_<time>/`, or `-o DIR`. `slam.sh --record` keeps the
   raw bag too.
 - The scripts find the lidar themselves, or take its IP as the first argument. Launch arguments
