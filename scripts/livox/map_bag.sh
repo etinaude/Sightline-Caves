@@ -11,6 +11,7 @@
 # and a live lidar doesn't mix in.
 set -eo pipefail
 source "$(dirname "$0")/env.sh"  # not -u safe, so source before enabling it
+livox_stay_awake "Mapping a recording"
 livox_source_ws
 set -u
 

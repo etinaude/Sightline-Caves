@@ -102,6 +102,18 @@ def lidar_port():
     return found or 'eno2'
 
 
+def stay_awake():
+    """Keeps a laptop awake, lid shut or idle, until rig.py ends: env.sh's livox_stay_awake."""
+    try:
+        subprocess.Popen(['systemd-inhibit', '--what=sleep:idle', '--who=Cave mapping',
+                          '--why=Waiting for the record button', '--mode=block',
+                          'tail', f'--pid={os.getpid()}', '-f', '/dev/null'],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)  # Ctrl-C mustn't end it before rig.py has saved
+    except OSError:
+        pass  # no systemd: nothing to keep awake
+
+
 def link_up(iface):
     try:
         return 1 if Path(f'/sys/class/net/{iface}/carrier').read_text().strip() == '1' else 0
@@ -558,6 +570,7 @@ def main(argv=None):
     rig = Rig(Path(args.maps).expanduser(), args.mode, iface=iface,
               command=lambda session: livox_command(args.mode, session, args.lidar_ip))
     button = make_button(args.button)
+    stay_awake()
     link = Link(args.serial, args.baud)
     log(f'Rig: {args.mode} to {rig.maps}, button {args.button}, display {args.serial}, '
         f'lidar on {rig.iface}')

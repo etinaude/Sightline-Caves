@@ -10,6 +10,7 @@
 # grows, so a power cut loses at most that much; map_bag.sh opens a bag cut off like that.
 set -eo pipefail
 source "$(dirname "$0")/env.sh"  # not -u safe, so source before enabling it
+livox_stay_awake "Recording a scan"
 livox_source_ws
 set -u
 
