@@ -35,8 +35,10 @@ passage: 9.8 MB at 5 cm, 25 MB at 3 cm).
 """
 
 import argparse
+import base64
 import contextlib
 import gzip
+import hashlib
 import json
 import math
 import os
@@ -64,6 +66,32 @@ FORMAT = 3              # the manifest's format: bump when the files change (2: 
                         # cached copies again
 VLR_USER = 'cave-mapping'
 TYPES = {'.laz': 'application/vnd.laszip', '.gz': 'application/gzip', '.png': 'image/png'}
+
+
+def md5_base64(path):
+    """A file's MD5 digest in base64, as Firebase Storage gives it (md5Hash): the page compares
+    it with the copy already online, to upload only the files that changed."""
+    h = hashlib.md5()
+    with open(path, 'rb') as f:
+        for block in iter(lambda: f.read(1 << 20), b''):
+            h.update(block)
+    return base64.b64encode(h.digest()).decode()
+
+
+def with_md5(folder, manifest):
+    """The manifest with each file's md5, worked out and written back for copies made before
+    it had them. Those are the copies already online, so they're told apart without remaking
+    them (a remade LAZ or gzip isn't the same bytes)."""
+    files = [f for f in manifest['files'].values() if f and 'md5' not in f]
+    if not files:
+        return manifest
+    for f in files:
+        f['md5'] = md5_base64(os.path.join(folder, f['name']))
+    path = os.path.join(folder, 'manifest.json')
+    with open(path + '.tmp', 'w') as out:
+        json.dump(manifest, out)
+    os.replace(path + '.tmp', path)
+    return manifest
 
 
 class PublishError(Exception):
@@ -244,8 +272,9 @@ def run_prepare(args, log):
     viewdata.write_png(os.path.join(out, 'thumb.png'), viewdata.thumbnail(xyz))
 
     def entry(name, **extra):
-        return {'name': name, 'size': os.path.getsize(os.path.join(out, name)),
-                'contentType': TYPES[os.path.splitext(name)[1]], **extra}
+        path = os.path.join(out, name)
+        return {'name': name, 'size': os.path.getsize(path),
+                'contentType': TYPES[os.path.splitext(name)[1]], 'md5': md5_base64(path), **extra}
     manifest = {
         'format': FORMAT, 'spacing': spacing, 'points': n, 'smallPoints': int(len(keep)),
         'smallMax': SMALL_MAX, 'options': options, 'view': view, 'mesh': mesh,

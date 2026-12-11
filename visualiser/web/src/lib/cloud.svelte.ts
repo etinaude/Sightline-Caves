@@ -100,12 +100,18 @@ export async function removeFiles(folder: string) {
 	await walk(st.ref(storage, folder));
 }
 
-// Delete every upload folder of a scan but the one its document now points at.
-export async function removeOtherUploads(scanId: string, keep: string) {
+// Delete every file of a scan its document no longer points at (`keep`: their paths): those
+// replaced, and any upload left half done.
+export async function removeUnused(scanId: string, keep: Set<string>) {
 	const { storage, st } = await fileStore();
-	const list = await st.listAll(st.ref(storage, `scans/${scanId}`));
-	for (const folder of list.prefixes)
-		if (folder.fullPath !== keep) await removeFiles(folder.fullPath);
+	const walk = async (ref: ReturnType<typeof st.ref>) => {
+		const list = await st.listAll(ref);
+		await Promise.all(
+			list.items.filter((item) => !keep.has(item.fullPath)).map((item) => st.deleteObject(item))
+		);
+		for (const sub of list.prefixes) await walk(sub);
+	};
+	await walk(st.ref(storage, `scans/${scanId}`));
 }
 
 export const cloud = new Cloud();

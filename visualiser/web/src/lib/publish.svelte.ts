@@ -7,7 +7,7 @@
 // made.
 import { api, apiJson, message } from '#lib/api.ts';
 import { disposition, toThumb } from '#lib/files.ts';
-import { cloud, removeOtherUploads } from '#lib/cloud.svelte.ts';
+import { cloud, removeUnused } from '#lib/cloud.svelte.ts';
 import { fbMessage, fileStore, firebase } from '#lib/firebase.ts';
 import { toCloud } from '#lib/info.ts';
 import { SPACING } from '#lib/spacing.ts';
@@ -51,6 +51,24 @@ async function webp(png: Blob) {
 		img.close();
 		const pic = await toThumb(canvas);
 		return pic.blob.type === 'image/webp' ? pic : null;
+	} catch {
+		return null;
+	}
+}
+
+// How a download is saved: every point and the small copy under the scan's name; the rest is
+// only shown.
+const downloadAs = (part: PublishPartT, scanName: string, fileName: string) =>
+	part === 'raw' || part === 'small'
+		? disposition(part === 'small' ? `${scanName} (small)` : scanName, fileName)
+		: undefined;
+
+// A file's md5 as Storage has it, for uploads from before documents kept md5s; null if it can't
+// be read (gone, say), so it's uploaded again.
+async function onlineMd5(f: CloudFileT) {
+	const { storage, st } = await fileStore();
+	try {
+		return (await st.getMetadata(st.ref(storage, f.path))).md5Hash ?? null;
 	} catch {
 		return null;
 	}
@@ -160,8 +178,43 @@ class Publisher {
 		this.stage = 'idle';
 	}
 
-	// Upload the prepared copies and write the document: a new online scan, or (existing) new
-	// files for one published before, whose old files are then deleted.
+	// What of a scan published before can stay online: its copies that are the same as these
+	// (by md5), and its Info's photo and files and markers' photos that are the same (by name and
+	// size, as updateOnline). Keyed as #uploaded is. Empty for a new scan.
+	async kept(
+		detail: ScanDetailT,
+		m: ManifestT,
+		existing: CloudScanT | null
+	): Promise<Map<string, CloudFileT>> {
+		const kept = new Map<string, CloudFileT>();
+		if (!existing) return kept;
+		for (const part of ORDER) {
+			const now = m.files[part];
+			const old = existing.files[part];
+			if (!now?.md5 || !old) continue;
+			const md5 = old.md5 ?? (part === 'thumb' ? null : await onlineMd5(old));
+			if (md5 === now.md5) kept.set(part, old);
+		}
+		const entrance = existing.files.entrance;
+		if (entrance && detail.info_photo && entrance.size === detail.info_photo.size)
+			kept.set('entrance', entrance);
+		const same = (a: { name: string; size: number }) => (o: CloudFileT) =>
+			o.name === a.name && o.size === a.size;
+		for (const a of detail.info_files) {
+			const o = existing.attachments?.find(same(a));
+			if (o) kept.set(`file:${a.name}:${a.size}`, o);
+		}
+		const photos = existing.markers.flatMap((mk) => mk.photos ?? []);
+		for (const p of detail.marker_photos ?? []) {
+			const o = photos.find(same(p));
+			if (o) kept.set(`photo:${p.name}`, o);
+		}
+		return kept;
+	}
+
+	// Upload the prepared copies and write the document: a new online scan, or (existing) one
+	// published before, for which only what changed is uploaded; the files it no longer uses are
+	// then deleted.
 	async publish(detail: ScanDetailT, form: FormT, existing: CloudScanT | null) {
 		const m = this.manifest;
 		if (!m) return;
@@ -177,12 +230,17 @@ class Publisher {
 				this.#uploaded.clear();
 			}
 			const { folder } = this.#target;
-			const parts = ORDER.filter((p) => m.files[p]);
+			const kept = await this.kept(detail, m, existing);
+			const file = (key: string) => this.#uploaded.get(key) ?? kept.get(key);
+			const parts = ORDER.filter((p) => m.files[p] && !kept.has(p));
 			const sizes = new Map(parts.map((p) => [p, this.#uploaded.get(p)?.size ?? m.files[p]!.size]));
 			const sum = (ps: PublishPartT[]) => ps.reduce((n, p) => n + sizes.get(p)!, 0);
 			// The Info's files and the markers' photos.
 			const photos = detail.marker_photos ?? [];
-			const added = [...detail.info_files, ...photos].reduce((n, f) => n + f.size, 0);
+			const added = [
+				...detail.info_files.filter((a) => !kept.has(`file:${a.name}:${a.size}`)),
+				...photos.filter((p) => !kept.has(`photo:${p.name}`))
+			].reduce((n, f) => n + f.size, 0);
 			this.total = sum(parts) + added;
 			for (const part of parts) {
 				let f = m.files[part]!;
@@ -205,10 +263,7 @@ class Publisher {
 				const task = st.uploadBytesResumable(ref, blob, {
 					contentType: f.contentType,
 					cacheControl: IMMUTABLE,
-					contentDisposition:
-						part === 'raw' || part === 'small'
-							? disposition(part === 'small' ? `${detail.name} (small)` : detail.name, f.name)
-							: undefined
+					contentDisposition: downloadAs(part, detail.name, f.name)
 				});
 				this.#task = task;
 				await uploaded(task, (bytes) => (this.sent = before + bytes));
@@ -216,9 +271,18 @@ class Publisher {
 				const url = await st.getDownloadURL(ref);
 				this.#uploaded.set(part, { ...f, path: ref.fullPath, url });
 			}
+			// Copies kept from before download under the scan's name as it is now.
+			if (existing && existing.name !== detail.name)
+				for (const part of ['raw', 'small'] as const) {
+					const k = kept.get(part);
+					if (k)
+						await st.updateMetadata(st.ref(storage, k.path), {
+							contentDisposition: downloadAs(part, detail.name, k.name)
+						});
+				}
 			// The Info tab's photo of the entrance goes with them.
 			const photo = detail.info_photo && detail.info?.photo;
-			if (photo && !this.#uploaded.has('entrance')) {
+			if (photo && !file('entrance')) {
 				this.#stopIfCancelled();
 				this.current = photo;
 				this.#uploaded.set('entrance', await uploadPhoto(this.scanId, folder, photo));
@@ -232,6 +296,7 @@ class Publisher {
 				label: string,
 				send: (at: number) => Promise<CloudFileT>
 			) => {
+				if (kept.has(key)) return;
 				this.sent = before;
 				if (!this.#uploaded.has(key)) {
 					this.#stopIfCancelled();
@@ -259,15 +324,16 @@ class Publisher {
 			this.sent = this.total;
 			this.current = '';
 			const files = Object.fromEntries(
-				[...ORDER, 'entrance' as const].map((p) => [p, this.#uploaded.get(p) ?? null])
+				[...ORDER, 'entrance' as const].map((p) => [p, file(p) ?? null])
 			) as CloudScanT['files'];
+			const attachments = detail.info_files.map((a) => file(`file:${a.name}:${a.size}`)!);
 			const data = {
 				name: detail.name,
 				cave: detail.cave ?? null,
 				notes: detail.notes ?? null,
 				labels: form.labels,
 				public: form.public,
-				...facts(detail, m, (name) => this.#uploaded.get(`photo:${name}`)),
+				...facts(detail, m, (name) => file(`photo:${name}`)),
 				createdAt: existing?.createdAt ?? fs.serverTimestamp(),
 				updatedAt: fs.serverTimestamp(),
 				points: m.points,
@@ -277,16 +343,19 @@ class Publisher {
 				mesh: m.mesh,
 				files,
 				info: detail.info ? toCloud(detail.info) : undefined, // the Info tab's, as saved
-				attachments: detail.info_files.map((a) => this.#uploaded.get(`file:${a.name}:${a.size}`)!),
+				attachments,
 				format: 1
 			};
 			await fs.setDoc(fs.doc(db, 'scans', docId), data);
 			this.published = docId;
 			this.stage = 'done';
-			// Every other upload of this scan goes: the files replaced (never mixed with the new,
-			// being in another folder), a full copy replaced on its own, and any upload left half
-			// done before.
-			await removeOtherUploads(docId, folder).catch(() => {});
+			const used = [
+				...Object.values(files),
+				...attachments,
+				...photos.map((p) => file(`photo:${p.name}`))
+			];
+			// Published already: a file that can't be deleted only takes space.
+			await removeUnused(docId, new Set(used.flatMap((f) => (f ? [f.path] : [])))).catch(() => {});
 			this.#target = null;
 			this.#uploaded.clear();
 			cloud.refresh();
@@ -296,6 +365,15 @@ class Publisher {
 			this.error = this.#cancelled
 				? 'Cancelled: Publish again carries on where it stopped.'
 				: fbMessage(err);
+		}
+	}
+
+	// The online scan was deleted: what was done for it is no more.
+	unpublished(docId: string) {
+		if (this.#target?.docId === docId) this.#forget();
+		if (this.published === docId) {
+			this.published = null;
+			if (this.stage === 'done') this.stage = this.manifest ? 'ready' : 'idle';
 		}
 	}
 

@@ -408,11 +408,6 @@
 		}
 	}
 
-	.danger {
-		border-color: $error;
-		color: $error;
-	}
-
 	.gap {
 		margin: 0 0 10px;
 	}

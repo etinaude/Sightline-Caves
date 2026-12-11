@@ -15,7 +15,7 @@
 	import Segmented from '#lib/components/Segmented.svelte';
 	import Viewport from '#lib/components/Viewport.svelte';
 	import { fmtSize } from '#lib/files.ts';
-	import { configured, NOT_SET_UP } from '#lib/firebase.ts';
+	import { configured, fbMessage, NOT_SET_UP } from '#lib/firebase.ts';
 	import { drafts } from '#lib/info.svelte.ts';
 	import { savedId } from '#lib/library.svelte.ts';
 	import { publisher, type FormT } from '#lib/publish.svelte.ts';
@@ -33,6 +33,7 @@
 	import { asMarkers, tools } from '#lib/tools.svelte.ts';
 	import type {
 		AlertT,
+		CloudFileT,
 		CloudScanT,
 		ManifestT,
 		MarkerDetailsT,
@@ -69,16 +70,38 @@
 	let m = $derived(publisher.scanId === id ? publisher.manifest : null);
 	let before = $derived(detail ? cloud.fromSource(detail.folder) : undefined);
 	let existing = $derived<CloudScanT | null>(separate ? null : (before ?? null));
-	let total = $derived(m ? PARTS.reduce((n, p) => n + (m.files[p.part]?.size ?? 0), 0) : 0);
-	// The Publish button's tip: what's uploaded, part by part.
+	// What of the copy online can stay (publisher.kept), for one published before; null until known.
+	let kept = $state.raw<Map<string, CloudFileT> | null>(null);
+	// What's uploaded: all of it for a new scan; for one published before, only what changed.
+	let uploads = $derived.by(() => {
+		if (!m || !detail || (existing && !kept)) return null;
+		const keep = kept ?? new Map();
+		const files: { label: string; size: number }[] = PARTS.flatMap((p) => {
+			const f = m.files[p.part];
+			return f && !keep.has(p.part) ? [{ label: p.label, size: f.size }] : [];
+		});
+		if (detail.info_photo && !keep.has('entrance'))
+			files.push({ label: 'Entrance photo', size: detail.info_photo.size });
+		for (const a of detail.info_files)
+			if (!keep.has(`file:${a.name}:${a.size}`)) files.push({ label: a.name, size: a.size });
+		const photos = (detail.marker_photos ?? []).filter((p) => !keep.has(`photo:${p.name}`));
+		if (photos.length)
+			files.push({ label: 'Marker photos', size: photos.reduce((n, p) => n + p.size, 0) });
+		return files;
+	});
+	let total = $derived(uploads?.reduce((n, f) => n + f.size, 0) ?? 0);
+	// The Publish button's tip: what's uploaded, file by file.
 	let contents = $derived(
-		m
-			? PARTS.flatMap((p) => {
-					const f = m.files[p.part];
-					return f ? [`${p.label} ${fmtSize(f.size)}`] : [];
-				}).join(' · ')
-			: undefined
+		uploads &&
+			[
+				uploads.map((f) => `${f.label} ${fmtSize(f.size)}`).join(' · '),
+				existing && 'the rest is online already'
+			]
+				.filter(Boolean)
+				.join('; ')
 	);
+	let deleting = $state(false);
+	let deleteError = $state<string | null>(null);
 	let preparing = $derived(publisher.scanId === id && publisher.stage === 'preparing');
 	let uploading = $derived(publisher.stage === 'uploading');
 	let done = $derived(publisher.scanId === id && publisher.stage === 'done');
@@ -322,6 +345,38 @@
 	// "13,131", "1.8 M".
 	const short = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n.toLocaleString());
 
+	// Which of the copy online can stay, worked out again as the copies or the Info change.
+	$effect(() => {
+		const [d, manifest, online] = [detail, m, existing];
+		kept = null;
+		if (!d || !manifest || !online) return;
+		let current = true;
+		publisher.kept(d, manifest, online).then(
+			(k) => current && (kept = k),
+			() => current && (kept = new Map()) // can't tell: all of it is uploaded
+		);
+		return () => (current = false);
+	});
+
+	async function removeOnline() {
+		const online = before;
+		if (!online) return;
+		const ok = confirm(
+			`Delete "${online.name}" from the online library? Its files there are deleted too. The scan on this computer isn't touched.`
+		);
+		if (!ok) return;
+		deleting = true;
+		deleteError = null;
+		try {
+			await cloud.remove(online.id);
+			publisher.unpublished(online.id);
+		} catch (err) {
+			deleteError = fbMessage(err);
+		} finally {
+			deleting = false;
+		}
+	}
+
 	function publish() {
 		if (!detail) return;
 		publisher.publish(
@@ -381,10 +436,12 @@
 				{publisher.stage === 'failed' && m
 					? 'Try again'
 					: existing
-						? 'Replace the online copy'
+						? 'Update the online copy'
 						: 'Publish'}
 			</span>
-			<span class="size">{m ? fmtSize(total) : ''}</span>
+			<span class="size">
+				{!uploads ? '' : uploads.length ? fmtSize(total) : 'nothing to upload'}
+			</span>
 		</button>
 		{#if publisher.stage === 'failed' && publisher.error && m}
 			<p class="error" role="alert">Not published: {publisher.error}</p>
@@ -536,6 +593,20 @@
 		{#if tools.canMark || tools.markers.length}
 			<Markers />
 		{/if}
+
+		{#if before && account.owner}
+			<section>
+				<h2>Delete online</h2>
+				<p class="hint gap">
+					Takes {before.name} and its files out of the online library. This scan, on this computer, isn't
+					touched.
+				</p>
+				<button class="danger" disabled={deleting || uploading} onclick={removeOnline}>
+					{deleting ? 'Deleting…' : 'Delete from the online library'}
+				</button>
+				{#if deleteError}<Alert title="Not deleted" text={deleteError} small />{/if}
+			</section>
+		{/if}
 	{/if}
 </Panel>
 
@@ -597,6 +668,10 @@
 
 	.spacing + .hint {
 		margin-top: 6px;
+	}
+
+	.gap {
+		margin: 0 0 10px;
 	}
 
 	.check {

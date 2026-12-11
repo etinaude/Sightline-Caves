@@ -577,6 +577,7 @@ class App:
             return build.status()
         manifest = self._manifest(folder)
         if manifest is not None:
+            manifest = publish.with_md5(folder, manifest)
             with contextlib.suppress(OSError):
                 os.utime(folder)  # so the cache keeps the copies used most recently
             return {'state': 'done', 'progress': 1.0, 'error': None,
