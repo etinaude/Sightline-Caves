@@ -136,6 +136,7 @@ Wiring, by header pin number (3.3 V logic). On other boards, set `RIG_BUTTON` an
 ```bash
 scripts/rig/flash_display.sh                            # flash the display on USB, from any computer
 scripts/rig/rig.py --button key --serial /dev/ttyACM0   # try it at a desk: Enter is the button
+scripts/rig/display_check.py --show 5                   # test the display on USB: every screen, 5 s each
 ```
 
 The installer flashes the display on the rig; the flash script installs
