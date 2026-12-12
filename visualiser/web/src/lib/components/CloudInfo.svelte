@@ -6,6 +6,7 @@
 	import { hasOnlineInfo } from '#lib/info.ts';
 	import { library } from '#lib/library.svelte.ts';
 	import { EDITOR } from '#lib/mode.ts';
+	import { phone } from '#lib/phone.svelte.ts';
 	import type { CloudScanT } from '#lib/types/types.ts';
 
 	let { scan }: { scan: CloudScanT } = $props();
@@ -36,7 +37,7 @@
 	<section><p class="hint gap">Nothing about the cave online yet.</p></section>
 {/if}
 
-{#if account.owner}
+{#if account.owner && !phone.on}
 	<section>
 		{#if source}
 			<a class="button" href="/local/{source.id}#tab=info">Change it on this computer</a>

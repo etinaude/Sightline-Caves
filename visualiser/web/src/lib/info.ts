@@ -1,9 +1,9 @@
 // A scan's Info tab: the cave (the scan's name too) and notes, and about the cave (where the
 // entrance is, a photo of it, a description, tags such as wet or tight, and files added to it). The
-// editor keeps it in the scan's folder (info.json, the photo and attachments/, written by
-// server.py); publishing puts it in the scan's document (name, cave, notes, `info`, the photo as
-// files.entrance and the files as `attachments`). This module is shared by the editor and the
-// website.
+// editor keeps it in the scan's folder (info.json, the photos and attachments/, written by
+// server.py); publishing puts it in the scan's document (name, cave, notes, `info`, the photos as
+// files.entrance and files.cover, and the files as `attachments`). This module is shared by the
+// editor and the website.
 import type { CloudScanT, ScanDetailT } from '#lib/types/types.ts';
 
 export type TagGroupT = 'cave' | 'hazard' | 'access' | 'good';
@@ -219,7 +219,17 @@ export type InfoT = {
 	entrance: EntranceT | null;
 	photo: string | null; // a file in the same folder: entrance.webp (entrance.jpg from some browsers)
 	entrance_online: ShareT;
+	cover: string | null; // likewise: cover.webp or cover.jpg
 };
+
+// The Info's photos, kept in the scan's folder and published with it: the entrance's (the Info
+// tab), and the cover (the Publish page), shown on the scan's card in place of its picture. `key`
+// names its file in info.json and is its path on the local server (library/{id}/info/{key});
+// `local` is its file in the scan's details, and `online` its key in a published scan's files.
+export const INFO_PHOTOS = [
+	{ key: 'photo', local: 'info_photo', online: 'entrance', label: 'Entrance photo' },
+	{ key: 'cover', local: 'info_cover', online: 'cover', label: 'Cover photo' }
+] as const;
 
 // The scan document's `info` online (missing on scans published before it).
 export type CloudInfoT = {
@@ -236,7 +246,8 @@ export const emptyInfo = (): InfoT => ({
 	tags: [],
 	entrance: null,
 	photo: null,
-	entrance_online: DEFAULT_SHARE
+	entrance_online: DEFAULT_SHARE,
+	cover: null
 });
 
 // The Info's one text, its description, with the scan's notes after it. A scan's notes come from

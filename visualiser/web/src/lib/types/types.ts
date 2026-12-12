@@ -218,6 +218,7 @@ export type LocalFileT = { name: string; size: number; modified: number };
 export type InfoStateT = {
 	info: InfoT | null;
 	info_photo: LocalFileT | null;
+	info_cover: LocalFileT | null; // the Publish page's
 	info_files: LocalFileT[];
 	info_writable: boolean;
 	info_problem: string | null;
@@ -295,6 +296,7 @@ export type CloudScanT = {
 		mesh: CloudFileT | null;
 		thumb: CloudFileT | null;
 		entrance?: CloudFileT | null; // the Info tab's photo
+		cover?: CloudFileT | null; // the Publish page's photo, on its card in place of thumb
 	};
 	format: 1;
 };

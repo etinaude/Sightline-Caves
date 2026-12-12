@@ -7,6 +7,7 @@
 	let {
 		href,
 		thumb,
+		photo = false,
 		placeholder = '',
 		name,
 		title,
@@ -22,6 +23,7 @@
 	}: {
 		href?: string;
 		thumb?: string | null;
+		photo?: boolean; // thumb is a photo (the cover), which fills the card, not the view from above
 		placeholder?: string; // in place of the picture while there's none
 		name: string;
 		title?: string;
@@ -45,7 +47,7 @@
 			{#if plus}
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
 			{:else if thumb}
-				<img src={thumb} alt="{name} from above" loading="lazy" />
+				<img src={thumb} alt={photo ? name : `${name} from above`} class:photo loading="lazy" />
 			{:else}
 				<span>{placeholder}</span>
 			{/if}
@@ -135,6 +137,7 @@
 
 	.thumb {
 		aspect-ratio: 16 / 10;
+		overflow: hidden; // else a square picture's own height overrides the ratio
 		background: $field;
 		display: flex;
 		align-items: center;
@@ -146,6 +149,10 @@
 			width: 100%;
 			height: 100%;
 			object-fit: contain;
+
+			&.photo {
+				object-fit: cover;
+			}
 		}
 	}
 

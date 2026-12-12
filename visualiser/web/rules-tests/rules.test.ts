@@ -228,6 +228,7 @@ describe.skipIf(!haveEmulators)('rules', () => {
 					.update({
 						info: info({ tags: [] }),
 						'files.entrance': { path: 'scans/pub/u2/entrance.webp', size: 9 },
+						'files.cover': { path: 'scans/pub/u2/cover.webp', size: 9 },
 						updatedAt: new Date()
 					})
 			);
@@ -362,7 +363,9 @@ describe.skipIf(!haveEmulators)('rules', () => {
 			'thumb.png',
 			'thumb.webp',
 			'entrance.webp',
-			'entrance.jpg'
+			'entrance.jpg',
+			'cover.webp',
+			'cover.jpg'
 		];
 
 		test('the owner writes every allowed name, and reads and lists them', async () => {

@@ -171,13 +171,13 @@ a published scan that's on this computer opens as that one, to edit. Signed in a
 (avatar, top right), each scan has the tabs below, with Publish pinned at the foot of each; signed
 out it's view-only, unless no online library is set up. `?` lists the keys.
 
-| Tab                       | What                                                                                                                                                                                                                                                                                                                                                                      |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **New scan** (the + card) | Drop several sessions' `map.pcd` (or their folders) and press _Merge_. They're aligned by shape (a session started where another ended is tried there first); files that aren't the same place, or overlap too little, are refused with the reason. The first file keeps its frame.                                                                                                                                                    |
-| **View**                  | Orbit or fly through, plan and elevation, measure, cross-sections, markers. Colour by height, intensity, scan or _fit_ (where merged scans disagree; grey means only one saw it). The bar on the right hides above or below a height, or an intensity when coloured by it. The timeline under the view replays it (Space plays).                                          |
-| **Info**                  | The cave (it names the scan), a description, the entrance on a map with a photo of it, tags, files to download, and the scan's details (points, size, trims). Changes save by themselves.                                                                                                                                                                                 |
-| **Edit**                  | Trim stray points, make walls (a mesh), level (click three floor points), then _Save_ to `~/cave_maps/<name>/`. Nothing is overwritten: editing a saved scan saves a new one, with its Info and markers.                                                                                                                                                                  |
-| **Publish**               | Upload to the online library, thinned to a point spacing you choose (5 cm keeps the walls' texture; the viewer shows up to 2 M points). Place markers here, with photos taken at them (the camera): they go online with it. Make it public or hidden. Publishing it again uploads only what changed (just the Info, say); _Delete from the online library_ takes it down. |
+| Tab                       | What                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **New scan** (the + card) | Drop several sessions' `map.pcd` (or their folders) and press _Merge_. They're aligned by shape (a session started where another ended is tried there first); files that aren't the same place, or overlap too little, are refused with the reason. The first file keeps its frame.                                                                                                                                                                                      |
+| **View**                  | Orbit or fly through, plan and elevation, measure, cross-sections, markers. Colour by height, intensity, scan or _fit_ (where merged scans disagree; grey means only one saw it). The bar on the right hides above or below a height, or an intensity when coloured by it. The timeline under the view replays it (Space plays).                                                                                                                                         |
+| **Info**                  | The cave (it names the scan), a description, the entrance on a map with a photo of it, tags, files to download, and the scan's details (points, size, trims). Changes save by themselves.                                                                                                                                                                                                                                                                                |
+| **Edit**                  | Trim stray points, make walls (a mesh), level (click three floor points), then _Save_ to `~/cave_maps/<name>/`. Nothing is overwritten: editing a saved scan saves a new one, with its Info and markers.                                                                                                                                                                                                                                                                 |
+| **Publish**               | Upload to the online library, thinned to a point spacing you choose (5 cm keeps the walls' texture; the viewer shows up to 2 M points). Place markers here, with photos taken at them (the camera): they go online with it. Choose a cover photo, shown on its card in the online library in place of the view from above. Make it public or hidden. Publishing it again uploads only what changed (just the Info, say); _Delete from the online library_ takes it down. |
 
 Merging from a terminal (PCD, PLY, XYZ or PTS):
 
@@ -187,15 +187,15 @@ scripts/map_merge.sh --view map.pcd                                         # ex
 scripts/map_merge.sh --help                                                 # overlap, voxel, spacing
 ```
 
-| File                                         | What                                                                                       |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `merged.pcd`, `<name>.pcd`                   | Points: x y z, intensity, `source` (input file, from 0), and `time` if a route was saved   |
-| `*.ply`                                      | The same, coloured by height                                                               |
-| `*.path.csv`                                 | The scanner's route: `time,x,y,z,…`                                                        |
-| `<name>_walls.ply`, `<name>_walls.obj`       | The walls                                                                                  |
-| `markers.json`, `markers.csv`, `photos/`     | Markers (the Publish tab): name, x y z, note, their photos (WebP, at most 1600 px, no GPS) |
-| `info.json`, `entrance.webp`, `attachments/` | The Info tab                                                                               |
-| `report.json`                                | Transforms, fit scores, trims, levelling and settings                                      |
+| File                                                       | What                                                                                       |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `merged.pcd`, `<name>.pcd`                                 | Points: x y z, intensity, `source` (input file, from 0), and `time` if a route was saved   |
+| `*.ply`                                                    | The same, coloured by height                                                               |
+| `*.path.csv`                                               | The scanner's route: `time,x,y,z,…`                                                        |
+| `<name>_walls.ply`, `<name>_walls.obj`                     | The walls                                                                                  |
+| `markers.json`, `markers.csv`, `photos/`                   | Markers (the Publish tab): name, x y z, note, their photos (WebP, at most 1600 px, no GPS) |
+| `info.json`, `entrance.webp`, `attachments/`, `cover.webp` | The Info tab, and the Publish tab's cover photo                                            |
+| `report.json`                                              | Transforms, fit scores, trims, levelling and settings                                      |
 
 Merges are thinned to one point per 2 cm (`--resolution`). Levelled scans are saved with +z up.
 
@@ -212,7 +212,8 @@ Published scans are at **[caves.etinaude.dev](https://caves.etinaude.dev)**: the
 cave's Info, and _Download scan_ (bottom left), a zip of every point and a light copy (LAZ), the
 walls (PLY), markers and their photos, details and a README. Visitors don't sign in. A cave's
 entrance is shown to about 1 km unless its Info makes it exact or hides it, and photos lose their
-GPS position.
+GPS position. On a phone the map fills the screen and the rest is in the sheet at the bottom: tap or
+pull it up. Phones only browse; scans are changed on a computer.
 
 ## 🌐 Your own online library
 

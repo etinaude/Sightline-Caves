@@ -6,6 +6,7 @@
 	import { message, tokenUrl } from '#lib/api.ts';
 	import EntranceMap from '#lib/components/EntranceMap.svelte';
 	import InfoView from '#lib/components/InfoView.svelte';
+	import PhotoDrop from '#lib/components/PhotoDrop.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
 	import Tag from '#lib/components/Tag.svelte';
 	import { fmtSize } from '#lib/files.ts';
@@ -42,7 +43,6 @@
 
 	let busy = $state<'photo' | null>(null);
 	let error = $state<string | null>(null);
-	let over = $state(false); // a file dragged over the photo
 	let overFiles = $state(false); // files dragged over the list
 	let entranceMap = $state<ReturnType<typeof EntranceMap>>();
 
@@ -230,47 +230,15 @@
 			onpick={place}
 			onclear={clearEntrance}
 		/>
-		<div class="photo">
-			<label
-				class="drop"
-				class:over
-				class:empty={!photo}
-				class:off={disabled || busy === 'photo'}
-				title={photo ? 'Click or drop a photo to change it' : undefined}
-				ondragover={(e) => {
-					if (disabled) return;
-					e.preventDefault();
-					over = true;
-				}}
-				ondragleave={() => (over = false)}
-				ondrop={(e) => {
-					e.preventDefault();
-					e.stopPropagation();
-					over = false;
-					choosePhoto(e.dataTransfer?.files[0]);
-				}}
-			>
-				{#if photo}
-					<img src={photo} alt="The cave's entrance" />
-				{:else}
-					<span>
-						{busy === 'photo' ? 'Making it smaller…' : 'Drop a photo here, or click to choose'}
-					</span>
-				{/if}
-				<input
-					type="file"
-					accept="image/*"
-					aria-label="Photo of the entrance"
-					disabled={disabled || busy === 'photo'}
-					onchange={(e) => {
-						const f = e.currentTarget.files?.[0];
-						e.currentTarget.value = '';
-						choosePhoto(f);
-					}}
-				/>
-			</label>
-			{#if photo}<button class="remove" {disabled} onclick={removePhoto}>Remove</button>{/if}
-		</div>
+		<PhotoDrop
+			{photo}
+			label="Photo of the entrance"
+			alt="The cave's entrance"
+			busy={busy === 'photo'}
+			{disabled}
+			onchoose={choosePhoto}
+			onremove={removePhoto}
+		/>
 		<h3>Visitors see</h3>
 		<Segmented
 			label="What visitors see of the entrance"
@@ -378,66 +346,6 @@
 
 	.warn {
 		color: $warn;
-	}
-
-	.photo {
-		position: relative;
-		margin-top: 10px;
-	}
-
-	// The photo, or room for one: click it to choose one, or drop one on it.
-	.drop {
-		display: block;
-		border: 1px solid $line;
-		border-radius: $radius;
-		overflow: hidden;
-		cursor: pointer;
-		transition: border-color 0.15s;
-
-		&.empty {
-			border: 1.5px dashed #4a5464;
-			height: 96px;
-			display: flex;
-			align-items: center;
-			justify-content: center;
-			padding: 0 12px;
-			color: $muted;
-			font-size: 13px;
-			text-align: center;
-		}
-
-		&.over,
-		&:hover:not(.off) {
-			border-color: $accent;
-		}
-
-		&.off {
-			cursor: default;
-		}
-
-		&:focus-within {
-			@include focus-ring;
-		}
-
-		input {
-			@include visually-hidden;
-		}
-
-		img {
-			display: block;
-			width: 100%;
-			max-height: 260px;
-			object-fit: cover;
-		}
-	}
-
-	.remove {
-		position: absolute;
-		top: 8px;
-		right: 8px;
-		padding: 3px 10px;
-		font-size: 12px;
-		background: rgba(13, 16, 20, 0.88);
 	}
 
 	.alt {

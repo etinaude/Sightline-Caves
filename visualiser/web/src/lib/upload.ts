@@ -43,9 +43,9 @@ async function uploadImage(from: string, folder: string, name: string): Promise<
 	return cloudFile(st, ref, name, blob.size, contentType);
 }
 
-// The local scan's Info photo (of the entrance), into an upload folder.
-export const uploadPhoto = (scanId: string, folder: string, name: string) =>
-	uploadImage(`library/${scanId}/info/photo`, folder, name);
+// One of the local scan's Info photos (INFO_PHOTOS, by its key), into an upload folder.
+export const uploadPhoto = (scanId: string, key: string, folder: string, name: string) =>
+	uploadImage(`library/${scanId}/info/${key}`, folder, name);
 
 // One of the markers' photos, into an upload folder's photos/.
 export const uploadMarkerPhoto = (scanId: string, folder: string, name: string) =>

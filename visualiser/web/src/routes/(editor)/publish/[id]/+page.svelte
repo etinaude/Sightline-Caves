@@ -10,12 +10,14 @@
 	import MapPlaceholder from '#lib/components/MapPlaceholder.svelte';
 	import Markers from '#lib/components/Markers.svelte';
 	import Panel from '#lib/components/Panel.svelte';
+	import PhotoDrop from '#lib/components/PhotoDrop.svelte';
 	import Progress from '#lib/components/Progress.svelte';
 	import ScanHeading from '#lib/components/ScanHeading.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
 	import Viewport from '#lib/components/Viewport.svelte';
-	import { fmtSize } from '#lib/files.ts';
+	import { fmtSize, smallPhoto } from '#lib/files.ts';
 	import { configured, fbMessage, NOT_SET_UP } from '#lib/firebase.ts';
+	import { INFO_PHOTOS } from '#lib/info.ts';
 	import { drafts } from '#lib/info.svelte.ts';
 	import { savedId } from '#lib/library.svelte.ts';
 	import { publisher, type FormT } from '#lib/publish.svelte.ts';
@@ -35,6 +37,7 @@
 		AlertT,
 		CloudFileT,
 		CloudScanT,
+		InfoAnswerT,
 		ManifestT,
 		MarkerDetailsT,
 		ScanDetailT
@@ -44,6 +47,9 @@
 
 	// Fewer points than this look coarse online (each is drawn bigger, so not sparse).
 	const FEW = 10_000;
+	// Pixels across the cover photo at most: a card is a few hundred wide, and the library loads a
+	// cover for every scan.
+	const COVER_SIZE = 1200;
 	const PARTS = [
 		{ part: 'small', label: 'Small copy' },
 		{ part: 'raw', label: 'Every point' },
@@ -80,8 +86,10 @@
 			const f = m.files[p.part];
 			return f && !keep.has(p.part) ? [{ label: p.label, size: f.size }] : [];
 		});
-		if (detail.info_photo && !keep.has('entrance'))
-			files.push({ label: 'Entrance photo', size: detail.info_photo.size });
+		for (const p of INFO_PHOTOS) {
+			const f = detail[p.local];
+			if (f && !keep.has(p.online)) files.push({ label: p.label, size: f.size });
+		}
 		for (const a of detail.info_files)
 			if (!keep.has(`file:${a.name}:${a.size}`)) files.push({ label: a.name, size: a.size });
 		const photos = (detail.marker_photos ?? []).filter((p) => !keep.has(`photo:${p.name}`));
@@ -102,6 +110,13 @@
 	);
 	let deleting = $state(false);
 	let deleteError = $state<string | null>(null);
+	let coverBusy = $state(false);
+	let coverError = $state<string | null>(null);
+	let cover = $derived(
+		detail?.info_cover
+			? tokenUrl(`library/${detail.id}/info/cover?v=${detail.info_cover.modified}`)
+			: null
+	);
 	let preparing = $derived(publisher.scanId === id && publisher.stage === 'preparing');
 	let uploading = $derived(publisher.stage === 'uploading');
 	let done = $derived(publisher.scanId === id && publisher.stage === 'done');
@@ -377,6 +392,24 @@
 		}
 	}
 
+	// Saved in the scan's folder at once, like the Info tab's photo: publishing sends it from there.
+	async function setCover(file: File | null) {
+		const scanId = id;
+		coverBusy = true;
+		coverError = null;
+		try {
+			const req = file
+				? { method: 'PUT', blob: await smallPhoto(file, COVER_SIZE) }
+				: { method: 'DELETE' };
+			const state = await apiJson<InfoAnswerT>(`library/${scanId}/info/cover`, req);
+			if (detail?.id === scanId) detail = { ...detail, ...state };
+		} catch (err) {
+			coverError = message(err);
+		} finally {
+			coverBusy = false;
+		}
+	}
+
 	function publish() {
 		if (!detail) return;
 		publisher.publish(
@@ -589,6 +622,25 @@
 				}}
 			/>
 		</section>
+
+		{#if account.editing || cover}
+			<section>
+				<h2>Cover photo</h2>
+				<p class="hint gap">
+					Shown on its card in the online library, in place of the view from above.
+				</p>
+				<PhotoDrop
+					photo={cover}
+					label="Cover photo"
+					alt="The cover of {detail.name}"
+					busy={coverBusy}
+					disabled={!account.editing || !detail.info_writable || coverBusy || uploading}
+					onchoose={(f) => f && setCover(f)}
+					onremove={() => setCover(null)}
+				/>
+				{#if coverError}<Alert title="Cover photo not saved" text={coverError} small />{/if}
+			</section>
+		{/if}
 
 		{#if tools.canMark || tools.markers.length}
 			<Markers />

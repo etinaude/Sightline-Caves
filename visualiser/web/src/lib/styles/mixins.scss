@@ -123,3 +123,10 @@
 	overflow: hidden;
 	clip-path: inset(50%);
 }
+
+// The phone layout (html.mobile, from phone.svelte.ts), inside a component's scoped styles.
+@mixin phone {
+	:global(html.mobile) & {
+		@content;
+	}
+}

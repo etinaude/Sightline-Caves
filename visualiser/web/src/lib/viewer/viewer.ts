@@ -149,6 +149,7 @@ export class Viewer {
 	private radius = 10;
 	private speed = 2;
 	private leftInset = 0;
+	private gizmoShown = true;
 	private keys = new Set<string>();
 	// Going to a point: the target, and the camera's offset from it, over a moment.
 	private targetAnim: {
@@ -312,6 +313,11 @@ export class Viewer {
 	setLeftInset(px: number) {
 		this.leftInset = px;
 		this.resize();
+	}
+
+	setGizmo(on: boolean) {
+		this.gizmoShown = on;
+		this.dirty = true;
 	}
 
 	resize() {
@@ -678,7 +684,10 @@ export class Viewer {
 	}
 
 	resetView() {
-		const d = (this.radius / Math.sin(THREE.MathUtils.degToRad(this.persp.fov / 2))) * 0.85;
+		// Fitted to the narrower way of the view: across, on a portrait phone.
+		const aspect = (window.innerWidth - this.leftInset) / window.innerHeight;
+		const half = Math.atan(this.tanHalfFov() * Math.min(1, aspect));
+		const d = (this.radius / Math.sin(half)) * 0.85;
 		const height = 2 * d * this.tanHalfFov();
 		this.place('3d', new THREE.Vector3(), START, height);
 	}
@@ -912,7 +921,7 @@ export class Viewer {
 		const r = this.canvas.getBoundingClientRect();
 		const x = e.clientX - r.left;
 		const y = e.clientY - r.top;
-		if (this.points && this.gizmo.contains(x, y, r.width, r.height)) {
+		if (this.points && this.gizmoShown && this.gizmo.contains(x, y, r.width, r.height)) {
 			const dir = this.gizmo.hit(x, y, r.width, r.height);
 			if (dir) this.lookAlong(dir);
 			return;
@@ -1055,7 +1064,7 @@ export class Viewer {
 			r.render(this.overlay, this.camera);
 			r.autoClear = true;
 		}
-		if (this.points) this.gizmo.render(r, this.camera, window.innerWidth);
+		if (this.points && this.gizmoShown) this.gizmo.render(r, this.camera, window.innerWidth);
 		this.events.onRender?.();
 	}
 }

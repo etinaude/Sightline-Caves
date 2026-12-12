@@ -1,5 +1,6 @@
 <script lang="ts">
 	// A marker's photos, large, over everything (tools.showing). Its keys are Viewport's.
+	import { phone } from '#lib/phone.svelte.ts';
 	import { tools } from '#lib/tools.svelte.ts';
 	import { view } from '#lib/view.svelte.ts';
 
@@ -22,8 +23,18 @@
 
 	const close = () => (tools.showing = null);
 
+	// A swipe across the photo goes to the next or the one before, as in a phone's gallery.
+	let swipeFrom: number | null = null;
+	function swiped(e: PointerEvent) {
+		if (swipeFrom === null || count < 2) return;
+		const dx = e.clientX - swipeFrom;
+		swipeFrom = null;
+		if (Math.abs(dx) > 50) tools.stepPhoto(dx < 0 ? 1 : -1);
+	}
+
 	function goThere() {
 		if (marker) view.lookAt(marker.p);
+		phone.fold();
 		close();
 	}
 </script>
@@ -31,7 +42,13 @@
 {#if marker && name}
 	<div class="back" role="presentation" onclick={close}></div>
 	<div class="viewer" role="dialog" aria-modal="true" aria-label="Photos at {marker.name}">
-		<div class="frame">
+		<div
+			class="frame"
+			role="presentation"
+			onpointerdown={(e) => (swipeFrom = e.clientX)}
+			onpointerup={swiped}
+			onpointercancel={() => (swipeFrom = null)}
+		>
 			<img
 				src={tools.photoUrl(name)}
 				alt={count > 1 ? `Photo ${i + 1} of ${count} at ${marker.name}` : `At ${marker.name}`}
@@ -82,6 +99,7 @@
 
 <style lang="scss">
 	@use 'variables' as *;
+	@use 'mixins' as *;
 
 	.back {
 		position: fixed;
@@ -101,6 +119,10 @@
 		justify-content: center;
 		gap: 10px;
 		pointer-events: none;
+
+		@include phone {
+			inset: env(safe-area-inset-top) 0 calc(12px + env(safe-area-inset-bottom));
+		}
 	}
 
 	.frame {
@@ -114,6 +136,14 @@
 			object-fit: contain;
 			border-radius: $radius;
 			background: $item;
+
+			// Edge to edge, as phones show photos.
+			@include phone {
+				max-width: 100vw;
+				max-height: calc(100dvh - 150px);
+				border-radius: 0;
+				touch-action: pan-y;
+			}
 		}
 	}
 
@@ -128,6 +158,11 @@
 		line-height: 1;
 		background: rgba(13, 16, 20, 0.6);
 		border-color: transparent;
+
+		// Swiping steps through them on a phone.
+		@include phone {
+			display: none;
+		}
 
 		&.prev {
 			left: 8px;
@@ -148,6 +183,16 @@
 		border: 1px solid $line;
 		border-radius: $radius;
 		pointer-events: auto;
+
+		// Pinned to the bottom, so it doesn't jump with each photo's shape.
+		@include phone {
+			position: fixed;
+			left: 12px;
+			right: 12px;
+			bottom: calc(12px + env(safe-area-inset-bottom));
+			max-width: none;
+			justify-content: space-between;
+		}
 	}
 
 	.caption {
@@ -177,5 +222,18 @@
 		font-size: 18px;
 		line-height: 1;
 		padding: 5px 11px;
+
+		// In the corner, where a phone's photo viewer has it.
+		@include phone {
+			position: fixed;
+			top: calc(12px + env(safe-area-inset-top));
+			right: 12px;
+			width: 44px;
+			height: 44px;
+			padding: 0;
+			border-radius: 50%;
+			font-size: 22px;
+			background: rgba(13, 16, 20, 0.7);
+		}
 	}
 </style>
