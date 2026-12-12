@@ -10,7 +10,8 @@ import pytest
 import cloudio
 import main
 import merge
-from synthetic import Cave, apply, pose_error, random_transform, room, write_pcd
+from synthetic import (Cave, apply, pose_error, random_transform, room, walk, write_pcd,
+                       write_session)
 
 CAVE = Cave(1)
 ROOM_A = room([5, 4, 2.6], [([1, 1, 0], [2, 1.6, 0.8]), ([3.5, 0.2, 0], [4.8, 1, 1.9])], 1)
@@ -187,3 +188,23 @@ def test_a_small_room_is_not_laid_on_a_cave_wall(pieces, tmp_path):
           np.random.default_rng(10))
     with pytest.raises(merge.MergeError):
         merge.merge([desk, pieces['a'][0]])
+
+
+def test_a_session_started_where_the_last_ended_is_placed_there(tmp_path):
+    # b walks back along a, from where a ended, in its own frame: turned and shifted, up shared.
+    a_pts, a_t, a_pt, a_xyz = walk(CAVE, 0, 30, seed=1)
+    b_pts, b_t, b_pt, b_xyz = walk(CAVE, 0, 30, seed=2)
+    duration = b_pt[-1] + 0.3
+    T = np.eye(4)
+    c, s = np.cos(np.radians(130)), np.sin(np.radians(130))
+    T[:2, :2] = [[c, -s], [s, c]]
+    T[:3, 3] = [12.0, -7.0, 0.4]
+    for name, args in (('a', (a_pts, a_t, a_pt, a_xyz)),
+                       ('b', (apply(T, b_pts), duration - b_t, (duration - b_pt)[::-1],
+                              apply(T, b_xyz)[::-1]))):
+        os.makedirs(tmp_path / name)
+        write_session(str(tmp_path / name), *args)
+    result = merge.merge([str(tmp_path / 'a/map.pcd'), str(tmp_path / 'b/map.pcd')])
+    assert [s.fit.proposal for s in result.scans if s.fit] == ['hand-over']
+    rot, shift = pose_error(result.transforms[1], np.linalg.inv(T))
+    assert rot < 0.3 and shift < 0.05, (rot, shift)

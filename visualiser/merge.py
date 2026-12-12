@@ -5,9 +5,12 @@ started, facing whichever way the rig faced. So the maps are lined up from their
 
 1. Each map is thinned to `resolution`, and a coarser copy (one point per `voxel`) gets surface
    normals and FPFH shape descriptors.
-2. Global registration: RANSAC over matching descriptors proposes where a map sits on the others,
-   for the whole map and for local parts of it (sessions often share only a stretch of passage).
-   Not moving it is tried too, for maps that already share a frame.
+2. Where both maps have paths, a session is first tried where the other ended (or began), at
+   any heading: sessions are started where the last one ended. If that passes the checks below,
+   nothing else is tried. Otherwise global registration: RANSAC over matching descriptors
+   proposes where a map sits on the others, for the whole map and for local parts of it
+   (sessions often share only a stretch of passage). Not moving it is tried too, for maps that
+   already share a frame.
 3. Robust point-to-plane ICP refines each proposal. The best is the one with the most points
    lying on the other maps' surfaces, less those near them but off them.
 4. The fit is checked, and a map that fails is an error: the tool never writes a merge it can't
@@ -54,6 +57,11 @@ COVERAGE_REACH = 10         # voxels
 MIN_VOXEL = 0.05
 RANSAC_SEEDS = (1, 2, 3)
 MAX_PARTS = 12
+# Sessions are started where the last one ended (to within about 1 m), facing any way, so one
+# map's path end is tried on the other's start at this many headings, fitted on what both saw
+# within HANDOVER_REACH of there. Maps from GLIM, or levelled at the start, share "up".
+HANDOVER_HEADINGS = 24
+HANDOVER_REACH = 20.0  # m
 
 
 class MergeError(Exception):
@@ -76,7 +84,7 @@ class Fit:
     agreeing: int               # number of agreeing points
     disagreeing: int            # overlapping points that don't agree
     constraint: float           # how firmly the agreeing surfaces pin the fit (0 = they slide)
-    proposal: str = ''          # 'identity', 'ransac N' or 'part K'
+    proposal: str = ''          # 'identity', 'ransac N', 'part K' or 'hand-over'
     voxel: float = 0.0
     ambiguous: bool = False
     conflict: float | None = None  # fraction in the other map's empty space (if checked)
@@ -364,6 +372,64 @@ def register(src, src_fpfh, tgt, tgt_fpfh, v, tick=lambda done, total: None):
     return best
 
 
+def _path_ends(scan, T):
+    """Where scan's path starts and ends, moved by T; None if it has no path."""
+    if scan.route is None or not len(scan.route):
+        return None
+    order = np.argsort(scan.route.time, kind='stable')
+    ends = scan.route.xyz[[order[0], order[-1]]]
+    return ends @ T[:3, :3].T + T[:3, 3]
+
+
+def handovers(scan, scans, placed):
+    """(point of scan, where it would go) pairs: its path's start on a placed map's path end,
+    and its end on a placed map's start, for whichever order the sessions were scanned in."""
+    own = _path_ends(scan, np.eye(4))
+    if own is None:
+        return []
+    pairs = []
+    for j, T in placed.items():
+        other = _path_ends(scans[j], T)
+        if other is not None:
+            pairs += [(own[0], other[1]), (own[1], other[0])]
+    return pairs
+
+
+def register_handover(src, tgt, pairs, v):
+    """The best fit of src onto tgt with one of the handovers() pairs as a starting point, or
+    None if at no pair do both maps have enough points."""
+    o3d = cloudio.o3d()
+    src_pts, tgt_pts = np.asarray(src.points), np.asarray(tgt.points)
+    local = []
+    for here, there in pairs:
+        near_src = src.select_by_index(
+            np.flatnonzero(np.linalg.norm(src_pts - here, axis=1) < HANDOVER_REACH))
+        near_tgt = tgt.select_by_index(
+            np.flatnonzero(np.linalg.norm(tgt_pts - there, axis=1) < HANDOVER_REACH))
+        if min(len(near_src.points), len(near_tgt.points)) < MIN_AGREEING_POINTS:
+            continue
+        for k in range(HANDOVER_HEADINGS):
+            T = np.eye(4)
+            T[:3, :3] = o3d.geometry.get_rotation_matrix_from_axis_angle(
+                [0, 0, 2 * np.pi * k / HANDOVER_HEADINGS])
+            T[:3, 3] = there - T[:3, :3] @ here
+            # Coarse first: half a step off in heading puts walls metres from where they go.
+            T = refine(near_src, near_tgt, refine(near_src, near_tgt, T, 4 * v), v)
+            local.append(evaluate(near_src, near_tgt, T, v))
+    if not local:
+        return None
+    best = max(local, key=lambda f: f.score)
+    ambiguous = best.score > 0 and any(
+        f.score >= AMBIGUOUS * best.score and _distinct(f.T, best.T, v)
+        for f in local if f is not best)
+    # The whole maps may bend apart away from the hand-over (drift): keep whichever of the
+    # local fit and its whole-map refinement lies better on the whole map.
+    fit = max((evaluate(src, tgt, T, v) for T in (best.T, refine(src, tgt, best.T, v))),
+              key=lambda f: f.score)
+    fit.proposal, fit.ambiguous = 'hand-over', ambiguous
+    return fit
+
+
 def problems(fit, opts, onto='the map'):
     """Why a fit can't be trusted, in words; empty if it can."""
     if fit.agreeing == 0:
@@ -439,19 +505,34 @@ def merge(paths, labels=None, opts=None, log=progress.text):
                     work[1] += len(remaining)
                 tgt, tgt_fpfh = _map_features(scans, placed, vv)
                 for i in remaining:
-                    log(f'Fitting {scans[i].label} to {names}')
                     down, fpfh = features(scans[i], vv)
+
+                    def checked(fit):
+                        reasons = problems(fit, opts, onto)
+                        if not reasons:  # the costlier checks, for a fit that passed the rest
+                            fit.coverage = coverage(down, tgt, fit.T, vv)
+                            fit.conflict = free_space_conflict(down, tgt, fit.T, vv)
+                            reasons = problems(fit, opts, onto)
+                        return reasons
 
                     def tick(k, n):
                         log(None, 0.22 + 0.7 * (work[0] + k / n) / work[1])
 
-                    fit = register(down, fpfh, tgt, tgt_fpfh, vv, tick)
+                    pairs = handovers(scans[i], scans, placed) if vv == v else []
+                    fit = None
+                    if pairs:
+                        log(f'Fitting {scans[i].label} to {names} where one session ended '
+                            'and the other began')
+                        fit = register_handover(down, tgt, pairs, vv)
+                        reasons = checked(fit) if fit else ['nothing scanned there']
+                        if reasons:
+                            log(f"  not there ({'; '.join(reasons)}): searching everywhere")
+                            fit = None
+                    if fit is None:
+                        log(f'Fitting {scans[i].label} to {names}')
+                        fit = register(down, fpfh, tgt, tgt_fpfh, vv, tick)
+                        reasons = checked(fit)
                     work[0] += 1
-                    reasons = problems(fit, opts, onto)
-                    if not reasons:  # the costlier checks, for a fit that passed the rest
-                        fit.coverage = coverage(down, tgt, fit.T, vv)
-                        fit.conflict = free_space_conflict(down, tgt, fit.T, vv)
-                        reasons = problems(fit, opts, onto)
                     log('  ' + ('no fit found' if fit.agreeing == 0 else
                                 f'overlap {fit.overlap:.0%}, agreement {fit.agreement:.0%}, '
                                 f'RMS {fit.rms * 100:.1f} cm: '
