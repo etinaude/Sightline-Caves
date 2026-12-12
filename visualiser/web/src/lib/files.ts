@@ -104,17 +104,17 @@ export function saveAs(full: string) {
 
 const PHOTO_SIZE = 1600; // pixels, the longer side of a photo at most
 
-// A photo (of the entrance, or for a marker) at most PHOTO_SIZE across, as WebP (JPEG in a
-// browser that can't make WebP). Drawing it again also leaves out its EXIF, such as where a phone
-// took it.
-export async function smallPhoto(file: File): Promise<Blob> {
+// A photo (of the entrance, the cover, or for a marker) at most `size` pixels across, as WebP
+// (JPEG in a browser that can't make WebP). Drawing it again also leaves out its EXIF, such as
+// where a phone took it.
+export async function smallPhoto(file: File, size = PHOTO_SIZE): Promise<Blob> {
 	let img: ImageBitmap;
 	try {
 		img = await createImageBitmap(file, { imageOrientation: 'from-image' });
 	} catch {
 		throw new Error(`${file.name} isn't a picture this browser can read.`);
 	}
-	const k = Math.min(1, PHOTO_SIZE / Math.max(img.width, img.height));
+	const k = Math.min(1, size / Math.max(img.width, img.height));
 	const canvas = document.createElement('canvas');
 	canvas.width = Math.max(1, Math.round(img.width * k));
 	canvas.height = Math.max(1, Math.round(img.height * k));
