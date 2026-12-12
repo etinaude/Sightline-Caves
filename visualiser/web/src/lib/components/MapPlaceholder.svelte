@@ -11,6 +11,7 @@
 
 <style lang="scss">
 	@use 'variables' as *;
+	@use 'mixins' as *;
 
 	.placeholder {
 		position: fixed;
@@ -23,6 +24,10 @@
 
 		&.full {
 			left: 0;
+		}
+
+		@include phone {
+			inset: 0 0 var(--peek) 0;
 		}
 
 		.big {

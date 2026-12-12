@@ -64,6 +64,7 @@ class View {
 	#scope = '';
 	#lastLabels = '';
 	#leftInset = 0;
+	#gizmo = true;
 	#hashTimer: ReturnType<typeof setTimeout> | undefined;
 	#playFrame = 0;
 
@@ -82,6 +83,7 @@ class View {
 				onRest: () => this.#rested()
 			});
 			this.viewer.setLeftInset(this.#leftInset);
+			this.viewer.setGizmo(this.#gizmo);
 			this.viewer.setHover(true); // the point under the cursor is always shown
 		} catch {
 			this.unsupported = true;
@@ -197,6 +199,11 @@ class View {
 	setLeftInset(px: number) {
 		this.#leftInset = px;
 		this.viewer?.setLeftInset(px);
+	}
+
+	setGizmo(on: boolean) {
+		this.#gizmo = on;
+		this.viewer?.setGizmo(on);
 	}
 
 	setShowPath(on: boolean) {

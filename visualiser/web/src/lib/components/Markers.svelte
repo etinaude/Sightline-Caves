@@ -2,11 +2,17 @@
 	// Named spots on the map (a squeeze, a sump, a survey station), each with the photos taken
 	// there. Editable only on the Publish page, as they go online with what's shown there.
 	import { tip } from '#lib/keys.ts';
-	import { CAMERA, tools } from '#lib/tools.svelte.ts';
+	import { phone } from '#lib/phone.svelte.ts';
+	import { CAMERA, tools, type MarkerT } from '#lib/tools.svelte.ts';
 	import { view } from '#lib/view.svelte.ts';
 
 	let editable = $derived(tools.canMark);
 	let photos = $derived(tools.canAddPhotos);
+
+	function go(m: MarkerT) {
+		view.lookAt(m.p);
+		phone.fold();
+	}
 </script>
 
 <section>
@@ -35,7 +41,7 @@
 							class="small go"
 							title="Go there"
 							aria-label="Go to {m.name}"
-							onclick={() => view.lookAt(m.p)}
+							onclick={() => go(m)}
 						>
 							◎
 						</button>
@@ -74,7 +80,7 @@
 								×
 							</button>
 						{:else}
-							<button class="link" onclick={() => view.lookAt(m.p)}>{m.name}</button>
+							<button class="link" onclick={() => go(m)}>{m.name}</button>
 						{/if}
 					</div>
 					{#if m.photos.length}
@@ -118,6 +124,7 @@
 
 <style lang="scss">
 	@use 'variables' as *;
+	@use 'mixins' as *;
 
 	ul {
 		list-style: none;
@@ -127,6 +134,10 @@
 
 	li {
 		margin-bottom: 6px;
+
+		@include phone {
+			margin-bottom: 0;
+		}
 	}
 
 	.row {
@@ -150,6 +161,11 @@
 		border: 0;
 		padding: 2px 4px;
 		text-align: left;
+
+		// The whole row is the target.
+		@include phone {
+			flex: 1;
+		}
 
 		&:hover {
 			text-decoration: underline;

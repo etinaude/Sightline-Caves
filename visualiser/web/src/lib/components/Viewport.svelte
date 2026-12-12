@@ -7,6 +7,7 @@
 	import Timeline from '#lib/components/Timeline.svelte';
 	import { BINDINGS, KEYS, typing, type KeyIdT } from '#lib/keys.ts';
 	import { EDITOR } from '#lib/mode.ts';
+	import { phone } from '#lib/phone.svelte.ts';
 	import { HINTS, tools } from '#lib/tools.svelte.ts';
 	import { view } from '#lib/view.svelte.ts';
 	import { formatLength } from '#lib/viewer/coords.ts';
@@ -34,6 +35,14 @@
 
 	// The picture is centred in the part of the window the panel doesn't cover.
 	$effect(() => view.setLeftInset(inset));
+	// A phone has no room for the axes beside the side bar, and Plan and Elevation do their job.
+	$effect(() => view.setGizmo(!phone.on));
+
+	// What a tool wants tapped, on a phone: the keys in HINTS aren't there.
+	const TAP: Partial<Record<keyof typeof HINTS, string>> = {
+		measure: 'Tap points',
+		section: 'Tap the passage'
+	};
 
 	// What's hidden that the side bar isn't showing: it shows heights, or intensity when the map
 	// is coloured by intensity.
@@ -164,7 +173,7 @@
 	<PhotoViewer />
 	<RangeBar />
 	<Timeline {inset} />
-	<div class="top" style:left="{inset}px">
+	<div class="top" style:left="{phone.on ? 64 : inset}px">
 		{#each chips as chip (chip.text)}
 			<span class="chip">
 				{chip.text}
@@ -176,7 +185,19 @@
 		{#if tools.note}<span class="note" role="status">{tools.note}</span>{/if}
 	</div>
 
-	{#if readout}
+	<!-- Within the thumb's reach, over the timeline. -->
+	{#if phone.on && tools.tool !== 'none'}
+		<div class="toolbar">
+			<span role="status">{TAP[tools.tool as keyof typeof TAP] ?? HINTS[tools.tool]}</span>
+			{#if tools.tool === 'measure' && tools.drawing}
+				<button onclick={() => tools.back()}>Undo</button>
+			{/if}
+			<button class="primary" onclick={() => tools.use('none')}>Done</button>
+		</div>
+	{/if}
+
+	<!-- A phone has no pointer hovering over the map. -->
+	{#if readout && !phone.on}
 		<div class="readout" style:left="{inset + 12}px">
 			<button
 				class="xyz"
@@ -209,7 +230,7 @@
 		Mouse to look · W A S D to move · E / Q up and down · Shift faster · scroll changes speed · Esc
 		stops
 	</div>
-{:else if hint}
+{:else if hint && !phone.on}
 	<div class="hint" style:margin-left="{inset / 2}px">{hint}</div>
 {/if}
 
@@ -241,6 +262,7 @@
 
 <style lang="scss">
 	@use 'variables' as *;
+	@use 'mixins' as *;
 
 	canvas {
 		position: fixed;
@@ -278,6 +300,43 @@
 
 	.chip {
 		border-color: $warn;
+	}
+
+	// Clear of the back button on the left and the side bar on the right.
+	.top {
+		@include phone {
+			top: calc(16px + env(safe-area-inset-top));
+			right: 56px;
+		}
+	}
+
+	.toolbar {
+		position: fixed;
+		left: 16px;
+		right: 16px;
+		bottom: calc(var(--peek) + 12px);
+		z-index: 9;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 4px 4px 4px 14px;
+		background: $panel-solid;
+		border: 1px solid $accent;
+		border-radius: 999px;
+		box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+		font-size: 15px;
+
+		span {
+			flex: 1;
+			white-space: nowrap;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+
+		button {
+			border-radius: 999px;
+			padding: 7px 18px;
+		}
 	}
 
 	.note {
@@ -329,6 +388,14 @@
 			height: 5px;
 			background: #fff;
 			border: 1px solid $bg;
+		}
+
+		// Above the timeline, on the left: the side bar has the right.
+		@include phone {
+			right: auto;
+			left: 16px;
+			bottom: calc(var(--peek) + 60px);
+			align-items: flex-start;
 		}
 	}
 

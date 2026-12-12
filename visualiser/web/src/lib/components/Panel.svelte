@@ -1,9 +1,11 @@
 <script lang="ts">
 	// The map pages' side panel: the way home, the scan's name over its tabs (it's the same
 	// whichever is open), the page's sections and a footer.
-	import type { Snippet } from 'svelte';
+	import { onMount, type Snippet } from 'svelte';
 	import { tip } from '#lib/keys.ts';
+	import { phone } from '#lib/phone.svelte.ts';
 	import type { TabIdT, TabT } from '#lib/tabs.ts';
+	import { tools } from '#lib/tools.svelte.ts';
 
 	let {
 		hidden = $bindable(false),
@@ -22,23 +24,100 @@
 		children: Snippet;
 		footer?: Snippet; // stays at the bottom of the panel, over what scrolls
 	} = $props();
+
+	// On a phone it's a sheet over the bottom of the map, folded down to the heading until it's
+	// tapped or pulled up. It covers none of the map's width.
+	let measured = $state(0);
+	let pull = $state<number | null>(null); // CSS px the sheet is dragged by
+	let grabbed: { y: number; id: number } | null = null;
+
+	$effect(() => {
+		width = phone.on ? 0 : measured;
+	});
+
+	// Each scan opens on its map.
+	onMount(() => phone.fold());
+
+	// A tool takes taps on the map, so the sheet makes room for them.
+	$effect(() => {
+		if (tools.tool !== 'none') phone.fold();
+	});
+
+	function grab(e: PointerEvent) {
+		if (e.button !== 0) return;
+		(e.currentTarget as Element).setPointerCapture(e.pointerId);
+		grabbed = { y: e.clientY, id: e.pointerId };
+		pull = 0;
+	}
+
+	function drag(e: PointerEvent) {
+		if (!grabbed || e.pointerId !== grabbed.id) return;
+		const dy = e.clientY - grabbed.y;
+		pull = phone.sheetOpen ? Math.max(0, dy) : Math.min(0, dy);
+	}
+
+	// A tap toggles it; a flick either way opens or folds it.
+	function release() {
+		if (!grabbed) return;
+		const dy = pull ?? 0;
+		grabbed = null;
+		pull = null;
+		if (Math.abs(dy) < 8) phone.sheetOpen = !phone.sheetOpen;
+		else if (Math.abs(dy) > 40) phone.sheetOpen = dy < 0;
+	}
 </script>
 
-<aside class:hidden class:with-footer={!!footer} bind:clientWidth={width}>
+<svelte:window
+	onpointerdown={(e) => {
+		if (phone.on && phone.sheetOpen && (e.target as Element).tagName === 'CANVAS') phone.fold();
+	}}
+/>
+
+<aside
+	class:hidden={hidden && !phone.on}
+	class:with-footer={!!footer}
+	class:sheet={phone.on}
+	class:open={phone.sheetOpen}
+	class:pulled={pull !== null}
+	style:--pull={pull === null ? null : `${pull}px`}
+	bind:clientWidth={measured}
+>
 	<header class:tabbed={tabs.length > 0}>
-		<div class="top">
-			<a class="home" href="/" title="All the scans">‹ Cave scans</a>
-			<button
-				class="icon"
-				title={tip('panel', 'Hide this panel')}
-				aria-label="Hide panel"
-				onclick={() => (hidden = true)}
+		{#if phone.on}
+			<div
+				class="grab"
+				role="button"
+				tabindex="0"
+				aria-expanded={phone.sheetOpen}
+				aria-label={phone.sheetOpen ? 'Fold the details down' : 'Show the details'}
+				onpointerdown={grab}
+				onpointermove={drag}
+				onpointerup={release}
+				onpointercancel={release}
+				onkeydown={(e) => {
+					if (e.key !== 'Enter' && e.key !== ' ') return;
+					e.preventDefault();
+					phone.sheetOpen = !phone.sheetOpen;
+				}}
 			>
-				&#x2039;
-			</button>
-		</div>
-		{#if heading}
-			<div class="heading">{@render heading()}</div>
+				<span class="handle" aria-hidden="true"></span>
+				{#if heading}<div class="heading">{@render heading()}</div>{/if}
+			</div>
+		{:else}
+			<div class="top">
+				<a class="home" href="/" title="All the scans">‹ Cave scans</a>
+				<button
+					class="icon"
+					title={tip('panel', 'Hide this panel')}
+					aria-label="Hide panel"
+					onclick={() => (hidden = true)}
+				>
+					&#x2039;
+				</button>
+			</div>
+			{#if heading}
+				<div class="heading">{@render heading()}</div>
+			{/if}
 		{/if}
 		{#if tabs.length}
 			<nav class="tabs" aria-label="Mode">
@@ -66,7 +145,11 @@
 	{/if}
 </aside>
 
-{#if hidden}
+{#if phone.on}
+	<a class="back" href="/" aria-label="All the scans">
+		<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
+	</a>
+{:else if hidden}
 	<button
 		class="icon expand"
 		title={tip('panel', 'Show the panel')}
@@ -210,6 +293,120 @@
 		.on {
 			color: $text;
 			border-bottom-color: $accent;
+		}
+	}
+
+	// The sheet: folded, only its heading shows (--peek, app.scss) and the rest is below the
+	// screen; open, it's as tall as what's in it, up to most of the screen.
+	aside.sheet {
+		top: auto;
+		right: 0;
+		width: auto;
+		max-height: calc(100dvh - 72px);
+		border-right: 0;
+		border-top: 1px solid $line;
+		border-radius: 16px 16px 0 0;
+		background: $panel-solid;
+		box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.45);
+		padding-bottom: env(safe-area-inset-bottom);
+		overflow-y: hidden;
+		scrollbar-gutter: auto;
+		overscroll-behavior: contain;
+		transform: translateY(calc(100% - var(--peek) + var(--pull, 0px)));
+		transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+
+		&.open {
+			overflow-y: auto;
+			transform: translateY(var(--pull, 0px));
+		}
+
+		&.pulled {
+			transition: none;
+		}
+
+		&.with-footer {
+			padding-bottom: 0;
+		}
+
+		header {
+			border-radius: 16px 16px 0 0;
+		}
+
+		.tabs {
+			margin-bottom: 0;
+		}
+
+		footer {
+			padding-bottom: calc(12px + env(safe-area-inset-bottom));
+		}
+
+		// A phone on its side: a card on the left, leaving the rest of the map in sight.
+		@media (min-width: 600px) {
+			right: auto;
+			left: 12px;
+			width: 400px;
+			border: 1px solid $line;
+			border-bottom: 0;
+		}
+	}
+
+	.grab {
+		display: flex;
+		flex-direction: column;
+		height: var(--peek-head);
+		margin: 0 -16px;
+		padding: 0 16px;
+		cursor: grab;
+		touch-action: none;
+		user-select: none;
+
+		&:focus-visible {
+			outline: 2px solid $accent;
+			outline-offset: -2px;
+		}
+
+		.heading {
+			padding: 0;
+		}
+	}
+
+	.handle {
+		display: block;
+		width: 36px;
+		height: 5px;
+		margin: 8px auto 10px;
+		border-radius: 3px;
+		background: $button-line;
+	}
+
+	.back {
+		position: fixed;
+		top: calc(12px + env(safe-area-inset-top));
+		left: 12px;
+		z-index: 10;
+		display: grid;
+		place-items: center;
+		width: 44px;
+		height: 44px;
+		border-radius: 50%;
+		background: $panel;
+		border: 1px solid $line;
+		color: $text;
+		box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+
+		svg {
+			width: 22px;
+			height: 22px;
+			fill: none;
+			stroke: currentColor;
+			stroke-width: 2.2;
+			stroke-linecap: round;
+			stroke-linejoin: round;
+		}
+
+		&:focus-visible {
+			outline: 2px solid $accent;
+			outline-offset: 2px;
 		}
 	}
 

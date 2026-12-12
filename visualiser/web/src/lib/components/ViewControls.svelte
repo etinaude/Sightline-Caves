@@ -2,6 +2,7 @@
 	// How the map is drawn. The website colours by height or intensity only (MODES).
 	import Segmented from '#lib/components/Segmented.svelte';
 	import { tip } from '#lib/keys.ts';
+	import { phone } from '#lib/phone.svelte.ts';
 	import type { ViewHeaderT } from '#lib/types/types.ts';
 	import { NO_FIT_CSS, PALETTE, VIRIDIS_CSS } from '#lib/viewer/colours.ts';
 	import { clock } from '#lib/viewer/route.ts';
@@ -141,14 +142,18 @@
 				/>
 				Where the scanner went
 			</span>
-			<span class="hint">{clock(duration ?? 0)}</span>
+			<!-- The phone's timeline, always in sight, says it already. -->
+			{#if !phone.on}<span class="hint">{clock(duration ?? 0)}</span>{/if}
 		</label>
 	{/if}
-	<div class="buttons">
-		<button onclick={() => view.startFlying()} title={tip('fly')}>
-			{view.flying ? 'Flying (Esc stops)' : 'Fly through'}
-		</button>
-	</div>
+	<!-- Flying steers with the mouse and keys. -->
+	{#if !phone.on}
+		<div class="buttons">
+			<button onclick={() => view.startFlying()} title={tip('fly')}>
+				{view.flying ? 'Flying (Esc stops)' : 'Fly through'}
+			</button>
+		</div>
+	{/if}
 </section>
 
 <style lang="scss">

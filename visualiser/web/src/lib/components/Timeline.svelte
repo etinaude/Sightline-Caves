@@ -3,6 +3,8 @@
 	// made, by the recording's clock when the scanner's path was saved, else in the order its
 	// points were recorded. Click or drag to jump; the button plays from there.
 	import { tip } from '#lib/keys.ts';
+	import { phone } from '#lib/phone.svelte.ts';
+	import { tools } from '#lib/tools.svelte.ts';
 	import { clock } from '#lib/viewer/route.ts';
 	import { view } from '#lib/view.svelte.ts';
 
@@ -58,7 +60,12 @@
 	}
 </script>
 
-<div class="timeline" style:left="{inset + 16}px">
+<!-- On a phone a tool's buttons take its place (Viewport). -->
+<div
+	class="timeline"
+	hidden={phone.on && tools.tool !== 'none'}
+	style:left="{phone.on ? 16 : inset + 16}px"
+>
 	<button
 		class="play"
 		aria-label={view.playing ? 'Pause' : 'Play the scan'}
@@ -79,7 +86,7 @@
 			{/if}
 		</svg>
 	</button>
-	<span class="end">{label(0)}</span>
+	<span class="end start">{label(0)}</span>
 	<div
 		class="track"
 		class:dragging={drag !== null}
@@ -119,6 +126,7 @@
 
 <style lang="scss">
 	@use 'variables' as *;
+	@use 'mixins' as *;
 
 	// Ends left of the scale bar (Viewport's .scale: 126 px from the right, at most ~125 px wide).
 	.timeline {
@@ -132,6 +140,14 @@
 		gap: 10px;
 		user-select: none;
 		touch-action: none;
+
+		// The whole width, above the folded sheet; clear of the side bar's foot on the right.
+		@include phone {
+			right: 16px;
+			bottom: calc(var(--peek) + 14px);
+			height: 40px;
+			gap: 12px;
+		}
 	}
 
 	.play {
@@ -148,6 +164,17 @@
 			height: 10px;
 			fill: currentColor;
 		}
+
+		@include phone {
+			width: 40px;
+			height: 40px;
+			background: $panel-solid;
+
+			svg {
+				width: 14px;
+				height: 14px;
+			}
+		}
 	}
 
 	.end {
@@ -159,6 +186,13 @@
 
 		&.faded {
 			opacity: 0.45;
+		}
+
+		// Room for the track: the handle says where it is while it's moved.
+		&.start {
+			@include phone {
+				display: none;
+			}
 		}
 	}
 
@@ -237,6 +271,13 @@
 		&.on {
 			background: $accent;
 			border-color: #fff;
+		}
+
+		// A finger-sized target around the slim handle.
+		&::before {
+			content: '';
+			position: absolute;
+			inset: -12px -16px;
 		}
 
 		&:focus-visible {

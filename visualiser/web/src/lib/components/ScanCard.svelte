@@ -137,6 +137,7 @@
 
 	.thumb {
 		aspect-ratio: 16 / 10;
+		overflow: hidden; // else a square picture's own height overrides the ratio
 		background: $field;
 		display: flex;
 		align-items: center;

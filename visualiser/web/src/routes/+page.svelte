@@ -11,6 +11,7 @@
 	import { configured, NOT_SET_UP } from '#lib/firebase.ts';
 	import { KINDS, KIND_LABEL, library, when, type SortT } from '#lib/library.svelte.ts';
 	import { EDITOR, EMULATORS } from '#lib/mode.ts';
+	import { phone } from '#lib/phone.svelte.ts';
 	import type { CloudScanT, ScanT } from '#lib/types/types.ts';
 
 	let main: HTMLElement;
@@ -100,15 +101,21 @@
 	<div class="controls">
 		<input
 			type="search"
-			placeholder="Search names, caves, notes and tags"
+			placeholder={phone.on ? 'Search' : 'Search names, caves, notes and tags'}
 			aria-label="Search"
 			bind:value={library.search}
 		/>
-		<select aria-label="Sort" bind:value={library.sort}>
-			{#each SORTS as s (s.value)}
-				<option value={s.value}>{s.label}</option>
-			{/each}
-		</select>
+		<!-- On a phone, an icon button that opens the phone's own picker. -->
+		<label class="sort">
+			<svg viewBox="0 0 24 24" aria-hidden="true">
+				<path d="M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4" />
+			</svg>
+			<select aria-label="Sort" bind:value={library.sort}>
+				{#each SORTS as s (s.value)}
+					<option value={s.value}>{s.label}</option>
+				{/each}
+			</select>
+		</label>
 	</div>
 
 	{#if configured}
@@ -142,7 +149,7 @@
 							when={cloudWhen(s)}
 							facts={[
 								pointsText(s.points),
-								s.files.raw ? `${fmtSize(s.files.raw.size)} raw` : null,
+								s.files.raw && !phone.on ? `${fmtSize(s.files.raw.size)} raw` : null,
 								extent(s.view.min, s.view.max)
 							]
 								.filter(Boolean)
@@ -150,7 +157,7 @@
 							badges={cloudBadges(s)}
 							tags={s.info?.tags}
 							flag={s.public ? null : 'Hidden'}
-							foot={account.owner}
+							foot={account.owner && !phone.on}
 						>
 							{#snippet children()}
 								{#if account.owner}
@@ -264,11 +271,16 @@
 
 <style lang="scss">
 	@use 'variables' as *;
+	@use 'mixins' as *;
 
 	main {
 		height: 100%;
 		overflow-y: auto;
 		padding: 0 24px 32px;
+
+		@include phone {
+			padding: 0 16px calc(24px + env(safe-area-inset-bottom));
+		}
 	}
 
 	header {
@@ -285,6 +297,17 @@
 
 		h1 {
 			font-size: 20px;
+		}
+
+		// The title scrolls away; the search row under it stays.
+		@include phone {
+			position: static;
+			padding: calc(12px + env(safe-area-inset-top)) 0 8px;
+			min-height: 0;
+
+			h1 {
+				font-size: 24px;
+			}
 		}
 	}
 
@@ -317,6 +340,68 @@
 
 		input[type='search'] {
 			width: 280px;
+		}
+
+		// Search and sort stay in reach under the title as the list scrolls.
+		@include phone {
+			position: sticky;
+			top: 0;
+			z-index: 1;
+			flex-wrap: nowrap;
+			gap: 8px;
+			margin: 0 -16px;
+			padding: 4px 16px 10px;
+			background: $bg;
+
+			// 16 px, or the phone zooms in on the field.
+			input[type='search'] {
+				flex: 1;
+				min-width: 0;
+				height: 44px;
+				font-size: 16px;
+				padding: 0 14px;
+				border-radius: 22px;
+			}
+		}
+	}
+
+	.sort svg {
+		display: none;
+	}
+
+	.sort {
+		@include phone {
+			position: relative;
+			flex: none;
+			display: grid;
+			place-items: center;
+			width: 44px;
+			height: 44px;
+			border-radius: 50%;
+			background: $button;
+			border: 1px solid $button-line;
+
+			&:focus-within {
+				@include focus-ring;
+			}
+
+			svg {
+				display: block;
+				width: 20px;
+				height: 20px;
+				fill: none;
+				stroke: $text;
+				stroke-width: 2;
+				stroke-linecap: round;
+				stroke-linejoin: round;
+			}
+
+			select {
+				position: absolute;
+				inset: 0;
+				opacity: 0;
+				font-size: 16px;
+			}
 		}
 	}
 

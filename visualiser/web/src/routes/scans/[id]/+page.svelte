@@ -19,6 +19,7 @@
 	import Viewport from '#lib/components/Viewport.svelte';
 	import { fmtSize } from '#lib/files.ts';
 	import { configured, fbMessage, NOT_SET_UP } from '#lib/firebase.ts';
+	import { phone } from '#lib/phone.svelte.ts';
 	import { openedTab, tabFromUrl, VISITOR_TABS, type TabIdT, type TabT } from '#lib/tabs.ts';
 	import { asMarkers, tools } from '#lib/tools.svelte.ts';
 	import type { AlertT, CloudScanT } from '#lib/types/types.ts';
@@ -35,8 +36,9 @@
 	let tab = $state<TabIdT>(tabFromUrl('view'));
 
 	let id = $derived(page.params.id ?? '');
+	let editing = $derived(account.owner && !phone.on);
 	let tabs = $derived<TabT[]>(
-		account.owner
+		editing
 			? [...VISITOR_TABS, { id: 'edit', label: 'Edit' }, { id: 'publish', label: 'Publish' }]
 			: scan
 				? VISITOR_TABS
@@ -128,7 +130,10 @@
 			: missing
 				? 'No such scan'
 				: loading
-					? 'Downloading the scan…'
+					? // On a phone the sheet with the progress bar is folded.
+						phone.on && toGet
+						? `Downloading… ${Math.round(Math.min(1, got / toGet) * 100)}%`
+						: 'Downloading the scan…'
 					: 'Opening…'}
 	/>
 </Viewport>
@@ -197,7 +202,7 @@
 		/>
 	{/if}
 
-	{#if scan && account.owner}
+	{#if scan && editing}
 		<!-- Kept while another tab is open, so details being typed aren't lost. -->
 		<div hidden={shownTab !== 'edit'}>
 			<ScanEdit {scan} part="edit" onchange={changed} />

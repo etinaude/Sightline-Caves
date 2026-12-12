@@ -16,6 +16,25 @@
 	box-sizing: border-box;
 }
 
+// The phone layout's sheet (Panel.svelte): how much of it shows folded, which what floats over
+// the bottom of the map stays above.
+html.mobile {
+	--peek-head: 72px;
+	--peek: calc(var(--peek-head) + env(safe-area-inset-bottom));
+	-webkit-tap-highlight-color: transparent;
+
+	// Finger-sized.
+	button:not(.small),
+	a.button {
+		min-height: 42px;
+	}
+
+	button.small {
+		min-width: 36px;
+		min-height: 36px;
+	}
+}
+
 [hidden] {
 	display: none !important;
 }
