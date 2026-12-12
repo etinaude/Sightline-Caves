@@ -1,5 +1,5 @@
 """Tests for a scan's Info (the Info tab) and markers (the Publish tab): info.json, the entrance
-photo, markers.json and the markers' photos in the scan's own folder, the one thing the editor
+and cover photos, markers.json and the markers' photos in the scan's own folder, the one thing the editor
 writes there, through /api/library/{id}/info, /markers and /photos.
 Run: scripts/test_map_merge.sh -k info"""
 
@@ -38,7 +38,8 @@ def test_info_round_trip(site, root):
     when = os.stat(folder).st_mtime_ns
     status, body = send(site, f'library/{sid("big_room")}/info')
     assert status == 200
-    assert body == {'info': None, 'info_photo': None, 'info_files': [], 'info_problem': None,
+    assert body == {'info': None, 'info_photo': None, 'info_cover': None, 'info_files': [],
+                    'info_problem': None,
                     'info_writable': True, 'name': 'Migovec', 'cave': 'Migovec', 'notes': None,
                     'tags': []}
     detail = send(site, f'library/{sid("big_room")}')[1]
@@ -51,10 +52,11 @@ def test_info_round_trip(site, root):
         'cave': None, 'notes': None,
         'description': 'Shakehole by the wall, then a crawl.', 'tags': ['wet', 'squeeze'],
         'entrance': {'lat': 51.2345679, 'lon': -2.3456, 'alt': 312.0}, 'photo': None,
-        'entrance_online': 'exact'}
+        'entrance_online': 'exact', 'cover': None}
     assert body['tags'] == ['wet', 'squeeze']
     on_disk = json.loads((folder / 'info.json').read_text())
-    assert on_disk == {k: v for k, v in body['info'].items() if v is not None or k == 'photo'}
+    assert on_disk == {k: v for k, v in body['info'].items()
+                       if v is not None or k in ('photo', 'cover')}
     assert os.stat(folder).st_mtime_ns == when  # the folder still dates from its save
     assert not [n for n in os.listdir(folder) if n.endswith('.part')]
 
@@ -67,7 +69,7 @@ def test_info_round_trip(site, root):
     (folder / 'info.json').write_text(json.dumps({'tags': ['bats'], 'zip': {'v': 2}}))
     assert send(site, f'library/{sid("big_room")}/info')[1]['info'] == {
         'cave': None, 'notes': None, 'description': '', 'tags': ['bats'],
-        'entrance': None, 'photo': None, 'entrance_online': 'approximate'}
+        'entrance': None, 'photo': None, 'entrance_online': 'approximate', 'cover': None}
     status, body = send(site, f'library/{sid("big_room")}/info', 'PUT',
                         {'description': 'x', 'tags': [], 'entrance': None})
     assert status == 200 and body['info']['entrance_online'] == 'approximate'
@@ -125,6 +127,28 @@ def test_the_entrance_photo(site, root):
     assert sorted(os.listdir(folder)) == ['info.json', 'map.pcd']
     scans = {s['folder']: s for s in send(site, 'library')[1]['scans']}
     assert scans['Migovec/trip4']['modified'] == modified  # still dated as recorded
+
+
+def test_the_cover_photo_is_kept_apart_from_the_entrance_photo(site, root):
+    folder = root / 'Migovec' / 'trip4'
+    scan = sid('Migovec/trip4')
+    send(site, f'library/{scan}/info/photo', 'PUT', raw=WEBP)
+    status, body = send(site, f'library/{scan}/info/cover', 'PUT', raw=JPEG)
+    assert status == 200, body
+    assert (body['info']['cover'], body['info']['photo']) == ('cover.jpg', 'entrance.webp')
+    assert body['info_cover']['name'] == 'cover.jpg' and body['info_cover']['size'] == len(JPEG)
+    assert send(site, f'library/{scan}/info/cover')[1] == ('image/jpeg', JPEG)
+
+    send(site, f'library/{scan}/info', 'PUT', INFO)  # the photos stay
+    body = send(site, f'library/{scan}/info/cover', 'PUT', raw=WEBP)[1]
+    assert body['info']['cover'] == 'cover.webp' and body['info']['tags'] == ['wet', 'squeeze']
+    assert not (folder / 'cover.jpg').exists()
+
+    status, body = send(site, f'library/{scan}/info/cover', 'DELETE')
+    assert status == 200 and body['info']['cover'] is None and body['info_cover'] is None
+    assert body['info']['photo'] == 'entrance.webp'
+    assert send(site, f'library/{scan}/info/cover')[0] == 404
+    assert sorted(os.listdir(folder)) == ['entrance.webp', 'info.json', 'map.pcd']
 
 
 def test_a_read_only_folder_says_so_and_stays_as_it_is(site, root):

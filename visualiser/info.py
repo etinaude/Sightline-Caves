@@ -1,13 +1,16 @@
 """A scan's Info (the Info tab): which cave (its name too), notes, and about the cave: where
-the entrance is, a photo of it, a description, tags and files added to it; and its markers (the
-Publish tab): named spots, with photos taken there. They're kept in the scan's own folder (a loose
+the entrance is, a photo of it, a description, tags and files added to it; its cover photo (the
+Publish tab), shown on its card in the online library; and its markers (the Publish tab): named
+spots, with photos taken there. They're kept in the scan's own folder (a loose
 cloud, which shares its folder with others, keeps them beside it under its file name instead:
 cave.pcd.info.json, cave.pcd.markers.json, cave.pcd.photos/…; see Place):
 
     info.json       {"cave": str, "notes": str, "description": str, "tags": [id],
                      "entrance": {"lat", "lon", "alt"} | null, "photo": "entrance.webp" | null,
-                     "entrance_online": "exact" | "approximate" | "none"}
+                     "entrance_online": "exact" | "approximate" | "none",
+                     "cover": "cover.webp" | null}
     entrance.webp   the photo, at most about 1600 px (entrance.jpg from a browser without WebP)
+    cover.webp      the cover photo, likewise (or cover.jpg)
     attachments/    files added to the Info (a survey, a PDF, a trip report…), kept as they
                     came, only offered for downloading
     markers.json    {"levelled": bool, "markers": [{"name", "note", "p": [x, y, z],
@@ -44,7 +47,9 @@ import shutil
 import unicodedata
 
 FILE = 'info.json'
-PHOTOS = {'entrance.webp': 'image/webp', 'entrance.jpg': 'image/jpeg'}
+PHOTO_TYPES = {'.webp': 'image/webp', '.jpg': 'image/jpeg'}
+# The Info's photos, by the info.json key that names each: its file is <stem>.webp or <stem>.jpg.
+PHOTO_STEMS = {'photo': 'entrance', 'cover': 'cover'}
 PHOTO_MAX = 8 << 20          # bytes: a 1600 px WebP is a few hundred kB
 SHARES = ('exact', 'approximate', 'none')
 DEFAULT_SHARE = 'approximate'
@@ -63,7 +68,6 @@ MARKERS_CSV = 'markers.csv'
 MAX_MARKERS = 2000
 PHOTO_DIR = 'photos'         # the markers' photos
 MARKER_PHOTO = re.compile(r'^[A-Za-z0-9_-]{1,40}\.(webp|jpg)$')  # a name add_marker_photo gives
-PHOTO_TYPES = {'.webp': 'image/webp', '.jpg': 'image/jpeg'}
 MARKER_PHOTOS = 50           # photos on one marker, at most (web/src/lib/tools.svelte.ts's)
 
 
@@ -75,7 +79,11 @@ class InfoError(Exception):
 
 def empty():
     return {'cave': None, 'notes': None, 'description': '', 'tags': [],
-            'entrance': None, 'photo': None, 'entrance_online': DEFAULT_SHARE}
+            'entrance': None, 'photo': None, 'entrance_online': DEFAULT_SHARE, 'cover': None}
+
+
+def _photo_names(key):
+    return {PHOTO_STEMS[key] + ext for ext in PHOTO_TYPES}
 
 
 def _entrance(value, strict):
@@ -120,7 +128,6 @@ def normalise(raw):
     """info.json as read: what's usable of it, with defaults for the rest. A detail (cave, notes)
     it doesn't have is None: the save's (report.json) stands."""
     raw = raw if isinstance(raw, dict) else {}
-    photo = raw.get('photo')
     share = raw.get('entrance_online')
     return {
         **{k: _text(raw.get(k), most) for k, most in TEXTS.items()},
@@ -128,13 +135,14 @@ def normalise(raw):
         if isinstance(raw.get('description'), str) else '',
         'tags': _tags(raw.get('tags'), False),
         'entrance': _entrance(raw.get('entrance'), False),
-        'photo': photo if photo in PHOTOS else None,
         'entrance_online': share if share in SHARES else DEFAULT_SHARE,
+        **{key: raw.get(key) if raw.get(key) in _photo_names(key) else None
+           for key in PHOTO_STEMS},
     }
 
 
 def validate(body):
-    """What the page sends to save (all but the photo, which has its own call), checked."""
+    """What the page sends to save (all but the photos, which have their own calls), checked."""
     if not isinstance(body, dict):
         raise InfoError(400, 'Bad info')
     description = body.get('description', '')
@@ -205,8 +213,9 @@ def read(where):
     if not os.path.isfile(where.path(FILE)):
         return None
     info = normalise(_raw(where))
-    if info['photo'] and not os.path.isfile(where.path(info['photo'])):
-        info['photo'] = None
+    for key in PHOTO_STEMS:
+        if info[key] and not os.path.isfile(where.path(info[key])):
+            info[key] = None
     return info
 
 
@@ -221,13 +230,16 @@ def state(scan):
     """What a scan's page needs to show and edit its info."""
     where = place(scan)
     info = read(where)
-    photo = None
-    if info and info['photo']:
-        with contextlib.suppress(OSError):
-            st = os.stat(where.path(info['photo']))
-            photo = {'name': info['photo'], 'size': st.st_size, 'modified': st.st_mtime_ns}
+
+    def photo(key):
+        if info and info[key]:
+            with contextlib.suppress(OSError):
+                st = os.stat(where.path(info[key]))
+                return {'name': info[key], 'size': st.st_size, 'modified': st.st_mtime_ns}
+        return None
     why = problem(scan)
-    return {'info': info, 'info_photo': photo, 'info_files': list_files(where),
+    return {'info': info, 'info_photo': photo('photo'), 'info_cover': photo('cover'),
+            'info_files': list_files(where),
             'info_problem': why, 'info_writable': why is None and os.access(scan.dir, os.W_OK)}
 
 
@@ -288,7 +300,7 @@ def _save(where, changes):
 
 
 def write(where, body):
-    """Save the details, description, tags, entrance and its sharing; the photo and the files
+    """Save the details, description, tags, entrance and its sharing; the photos and the files
     stay as they are."""
     values = validate(body)
     where = _at(where)
@@ -296,7 +308,7 @@ def write(where, body):
     with _Keep(where.dir):
         try:
             current = read(where) or empty()
-            _save(where, {**values, 'photo': current['photo']})
+            _save(where, {**values, **{key: current[key] for key in PHOTO_STEMS}})
         except OSError as e:
             raise _refused(where.dir, e)
     return read(where)
@@ -304,7 +316,7 @@ def write(where, body):
 
 def photo_ext(data):
     """A photo's extension from its first bytes: .webp, .jpg, or None for anything else (the
-    entrance photo's, and the markers' photos)."""
+    Info's photos, and the markers' photos)."""
     if data[:4] == b'RIFF' and data[8:12] == b'WEBP':
         return '.webp'
     if data[:3] == b'\xff\xd8\xff':
@@ -312,52 +324,49 @@ def photo_ext(data):
     return None
 
 
-def _photo_type(data):
-    ext = photo_ext(data)
-    return 'entrance' + ext if ext else None
-
-
-def write_photo(where, data):
-    """The entrance photo (WebP, or JPEG), in place of any before it."""
+def write_photo(where, data, key='photo'):
+    """One of the Info's photos (WebP, or JPEG; key as in PHOTO_STEMS), in place of any before
+    it."""
     if len(data) > PHOTO_MAX:
         raise InfoError(413, f'The photo is too big (at most {PHOTO_MAX >> 20} MB)')
-    name = _photo_type(data)
-    if not name:
+    ext = photo_ext(data)
+    if not ext:
         raise InfoError(415, 'The photo must be a WebP or JPEG image')
+    name = PHOTO_STEMS[key] + ext
     where = _at(where)
     _writable(where)
     with _Keep(where.dir):
         try:
             _put(where.path(name), data)
-            for other in PHOTOS:
+            for other in _photo_names(key):
                 if other != name and os.path.isfile(where.path(other)):
                     os.remove(where.path(other))
-            _save(where, {**(read(where) or empty()), 'photo': name})
+            _save(where, {**(read(where) or empty()), key: name})
         except OSError as e:
             raise _refused(where.dir, e)
     return read(where)
 
 
-def remove_photo(where):
+def remove_photo(where, key='photo'):
     where = _at(where)
     info = read(where)
-    if not info or not info['photo']:
+    if not info or not info[key]:
         return info
     _writable(where)
     with _Keep(where.dir):
         try:
             with contextlib.suppress(FileNotFoundError):
-                os.remove(where.path(info['photo']))
-            _save(where, {**info, 'photo': None})
+                os.remove(where.path(info[key]))
+            _save(where, {**info, key: None})
         except OSError as e:
             raise _refused(where.dir, e)
     return read(where)
 
 
-def photo_path(where):
+def photo_path(where, key='photo'):
     where = _at(where)
     info = read(where)
-    return where.path(info['photo']) if info and info['photo'] else None
+    return where.path(info[key]) if info and info[key] else None
 
 
 def link_or_copy(src, dest):
@@ -371,7 +380,7 @@ def link_or_copy(src, dest):
 
 def copy(src, dest):
     """Carry a scan's info (from its folder, or a Place) over to a new scan saved from it, in the
-    folder dest (Save as a new scan): info.json, its photo and its files (linked where they can
+    folder dest (Save as a new scan): info.json, its photos and its files (linked where they can
     be: they're never changed in place). True if there was any."""
     if not src:
         return False
@@ -382,9 +391,10 @@ def copy(src, dest):
         return False
     if has_info:
         _put_json(to.path(FILE), _raw(src))
-        photo = (read(src) or {}).get('photo')
-        if photo:
-            shutil.copyfile(src.path(photo), to.path(photo))
+        info = read(src) or {}
+        for key in PHOTO_STEMS:
+            if info.get(key):
+                shutil.copyfile(src.path(info[key]), to.path(info[key]))
     if names:
         os.makedirs(to.path(FILES), exist_ok=True)
         for f in names:

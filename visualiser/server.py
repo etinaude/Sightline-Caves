@@ -1009,9 +1009,9 @@ class Handler(BaseHTTPRequestHandler):
         raise HttpError(404, 'Not found')
 
     def _info(self, scan, rest, get):
-        """The Info tab's info.json, entrance photo and files, in the scan's own folder or, for a
-        loose cloud, beside it (info.py). The page offers changing them only to whoever can edit
-        (signed in, as for Edit). Each answer is the Info as it now is, with the scan's name,
+        """The Info tab's info.json, photos (the entrance's, and the Publish tab's cover) and
+        files, in the scan's own folder or, for a loose cloud, beside it (info.py). The page
+        offers changing them only to whoever can edit (signed in, as for Edit). Each answer is the Info as it now is, with the scan's name,
         cave, notes and tags that it sets."""
         where = scaninfo.place(scan)
 
@@ -1032,12 +1032,13 @@ class Handler(BaseHTTPRequestHandler):
                     raise scaninfo.InfoError(409, why)
                 scaninfo.write(where, body)
                 return answer()
-            if rest == ['photo'] and get:
-                path = None if why else scaninfo.photo_path(where)
+            key = rest[0] if len(rest) == 1 and rest[0] in scaninfo.PHOTO_STEMS else None
+            if key and get:
+                path = None if why else scaninfo.photo_path(where, key)
                 if path is None:
                     raise HttpError(404, 'No photo')
-                return self._send_file(path, scaninfo.PHOTOS[scaninfo.read(where)['photo']])
-            if rest == ['photo'] and self.command == 'PUT':
+                return self._send_file(path, scaninfo.PHOTO_TYPES[os.path.splitext(path)[1]])
+            if key and self.command == 'PUT':
                 length = self._length()
                 if length > scaninfo.PHOTO_MAX:
                     raise HttpError(413, f'The photo is too big (at most '
@@ -1045,12 +1046,12 @@ class Handler(BaseHTTPRequestHandler):
                 data = self.rfile.read(length)
                 if why:
                     raise scaninfo.InfoError(409, why)
-                scaninfo.write_photo(where, data)
+                scaninfo.write_photo(where, data, key)
                 return answer()
-            if rest == ['photo'] and self.command == 'DELETE':
+            if key and self.command == 'DELETE':
                 if why:
                     raise scaninfo.InfoError(409, why)
-                scaninfo.remove_photo(where)
+                scaninfo.remove_photo(where, key)
                 return answer()
         except scaninfo.InfoError as e:
             raise HttpError(e.code, str(e))

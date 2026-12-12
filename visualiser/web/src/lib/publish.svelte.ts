@@ -1,6 +1,6 @@
 // Publishing a scan from this computer to the online library. The local server prepares its two
 // copies (publish.py: every point as LAZ, and a thinned copy for the viewer), then the browser
-// uploads them to Storage, with the Info tab's photo and files and the markers' photos, and writes
+// uploads them to Storage, with the Info's photos and files and the markers' photos, and writes
 // the scan's document last (named and described as its Info says), so a scan is never listed
 // before all its files are there. A failed or cancelled upload can be retried: what was sent is
 // kept. The picture is turned into WebP on the way, which is several times smaller than the PNG
@@ -9,7 +9,7 @@ import { api, apiJson, message } from '#lib/api.ts';
 import { disposition, toThumb } from '#lib/files.ts';
 import { cloud, removeUnused } from '#lib/cloud.svelte.ts';
 import { fbMessage, fileStore, firebase } from '#lib/firebase.ts';
-import { toCloud } from '#lib/info.ts';
+import { INFO_PHOTOS, toCloud } from '#lib/info.ts';
 import { SPACING } from '#lib/spacing.ts';
 import type {
 	CloudFileT,
@@ -128,7 +128,8 @@ class Publisher {
 	#task: { cancel(): boolean } | null = null;
 	#cancelled = false;
 	#target: { docId: string; folder: string } | null = null;
-	// By part, 'entrance', `file:${name}:${size}`, or a marker's `photo:${name}`.
+	// By part, an Info photo's key online (INFO_PHOTOS), `file:${name}:${size}`, or a marker's
+	// `photo:${name}`.
 	#uploaded = new Map<string, CloudFileT>();
 
 	get manifest(): ManifestT | null {
@@ -179,7 +180,7 @@ class Publisher {
 	}
 
 	// What of a scan published before can stay online: its copies that are the same as these
-	// (by md5), and its Info's photo and files and markers' photos that are the same (by name and
+	// (by md5), and its Info's photos and files and markers' photos that are the same (by name and
 	// size, as updateOnline). Keyed as #uploaded is. Empty for a new scan.
 	async kept(
 		detail: ScanDetailT,
@@ -195,9 +196,10 @@ class Publisher {
 			const md5 = old.md5 ?? (part === 'thumb' ? null : await onlineMd5(old));
 			if (md5 === now.md5) kept.set(part, old);
 		}
-		const entrance = existing.files.entrance;
-		if (entrance && detail.info_photo && entrance.size === detail.info_photo.size)
-			kept.set('entrance', entrance);
+		for (const p of INFO_PHOTOS) {
+			const old = existing.files[p.online];
+			if (old && old.size === detail[p.local]?.size) kept.set(p.online, old);
+		}
 		const same = (a: { name: string; size: number }) => (o: CloudFileT) =>
 			o.name === a.name && o.size === a.size;
 		for (const a of detail.info_files) {
@@ -280,12 +282,13 @@ class Publisher {
 							contentDisposition: downloadAs(part, detail.name, k.name)
 						});
 				}
-			// The Info tab's photo of the entrance goes with them.
-			const photo = detail.info_photo && detail.info?.photo;
-			if (photo && !file('entrance')) {
+			// The Info's photos go with them.
+			for (const p of INFO_PHOTOS) {
+				const photo = detail[p.local] && detail.info?.[p.key];
+				if (!photo || file(p.online)) continue;
 				this.#stopIfCancelled();
 				this.current = photo;
-				this.#uploaded.set('entrance', await uploadPhoto(this.scanId, folder, photo));
+				this.#uploaded.set(p.online, await uploadPhoto(this.scanId, p.key, folder, photo));
 			}
 			// Then the Info's files and the markers' photos: each sent once (a retry skips those sent),
 			// its progress counted on from the bytes before it (`at`).
@@ -324,7 +327,7 @@ class Publisher {
 			this.sent = this.total;
 			this.current = '';
 			const files = Object.fromEntries(
-				[...ORDER, 'entrance' as const].map((p) => [p, file(p) ?? null])
+				[...ORDER, ...INFO_PHOTOS.map((p) => p.online)].map((p) => [p, file(p) ?? null])
 			) as CloudScanT['files'];
 			const attachments = detail.info_files.map((a) => file(`file:${a.name}:${a.size}`)!);
 			const data = {

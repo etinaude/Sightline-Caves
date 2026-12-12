@@ -136,7 +136,8 @@
 					{#each online as s (s.id)}
 						<ScanCard
 							href={opens(s)}
-							thumb={s.files.thumb?.url}
+							thumb={(s.files.cover ?? s.files.thumb)?.url}
+							photo={Boolean(s.files.cover)}
 							name={s.name}
 							when={cloudWhen(s)}
 							facts={[
