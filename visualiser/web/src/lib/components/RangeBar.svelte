@@ -257,6 +257,14 @@
 		gap: 6px;
 		user-select: none;
 		touch-action: none;
+
+		// Under the top row (back button, chips), and above the timeline.
+		// Its labels are wider than it: room for them on the right.
+		@include phone {
+			right: 22px;
+			top: calc(76px + env(safe-area-inset-top));
+			bottom: calc(var(--peek) + 96px);
+		}
 	}
 
 	.end {
@@ -352,6 +360,13 @@
 		&.on {
 			background: $accent;
 			border-color: #fff;
+		}
+
+		// A finger-sized target around the slim handle.
+		&::before {
+			content: '';
+			position: absolute;
+			inset: -14px -12px;
 		}
 
 		&:focus-visible {

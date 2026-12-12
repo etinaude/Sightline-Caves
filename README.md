@@ -194,7 +194,8 @@ Published scans are at **[caves.etinaude.dev](https://caves.etinaude.dev)**: the
 cave's Info, and _Download scan_ (bottom left), a zip of every point and a light copy (LAZ), the
 walls (PLY), markers and their photos, details and a README. Visitors don't sign in. A cave's
 entrance is shown to about 1 km unless its Info makes it exact or hides it, and photos lose their
-GPS position.
+GPS position. On a phone the map fills the screen and the rest is in the sheet at the bottom: tap or
+pull it up. Phones only browse; scans are changed on a computer.
 
 ## 🌐 Your own online library
 
