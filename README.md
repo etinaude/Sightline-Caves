@@ -84,7 +84,7 @@ scripts/livox/visualise.sh           # live point cloud in RViz
 scripts/livox/slam.sh                # build the map live with FAST-LIO2 into <session>/map.pcd
 scripts/livox/record.sh              # or record raw lidar + IMU to <session>/bag...
 scripts/livox/map_bag.sh <session>   # ...and map it later, as slam.sh would have
-scripts/livox/glim_bag.sh <session>  # ...or with GLIM, which closes loops, into <session>/glim
+scripts/livox/glim_bag.sh <session>  # ...or with GLIM, into <session>_glim
 ```
 
 - **Hold the rig still until the first scan shows in RViz** (~10 s) while FAST-LIO2 measures
@@ -102,7 +102,7 @@ scripts/livox/glim_bag.sh <session>  # ...or with GLIM, which closes loops, into
   2026-12-11 building loop it ended 0.6-1.6 m from the start (runs differ) where FAST-LIO2 ended
   3.9 m away, and it kept track through a 32 min session that FAST-LIO2 lost. It linked no
   submaps across either loop, though, so it isn't closing loops yet, and its maps are sparser. It only reads the bag,
-  and writes `map.pcd` and `map.path.csv` into `<session>/glim` for the editor. Install GLIM once (it isn't
+  and writes `map.pcd` and `map.path.csv` into `<session>_glim`, which the editor lists as a scan. Install GLIM once (it isn't
   in install.sh, as it needs a third-party package source):
   `curl -s --compressed https://koide3.github.io/ppa/ubuntu2404/KEY.gpg | gpg --dearmor | sudo tee /etc/apt/trusted.gpg.d/koide3_ppa.gpg >/dev/null`,
   then `echo "deb [signed-by=/etc/apt/trusted.gpg.d/koide3_ppa.gpg] https://koide3.github.io/ppa/ubuntu2404 ./" | sudo tee /etc/apt/sources.list.d/koide3_ppa.list`

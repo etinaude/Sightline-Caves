@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Map a recorded session with GLIM, which, unlike FAST-LIO (map_bag.sh), corrects the whole path
-# when it comes back to somewhere it has been. Saves map.pcd and map.path.csv in SESSION/glim.
+# Map a recorded session with GLIM, a second opinion beside FAST-LIO (map_bag.sh): it tracks with
+# the IMU over a window of scans and keeps a pose graph of submaps. Saves map.pcd and map.path.csv
+# in SESSION_glim, beside the session, so the editor lists it as a scan of its own.
 #   scripts/livox/glim_bag.sh SESSION [-o DIR] [--skip S]
 #     SESSION    the session folder, or its bag folder
-#     -o DIR     where to save the map (default SESSION/glim)
+#     -o DIR     where to save the map (default SESSION_glim)
 #     --skip S   start S seconds in (default 8), past the driver's start-up burst, as map_bag.sh does
 # The session's bag is only read. GLIM can't read the lidar's own message type, so a PointCloud2
 # copy goes in DIR while it runs (about half the bag's size), then is deleted. GLIM's full result
@@ -44,7 +45,8 @@ if [ ! -f "$bag/metadata.yaml" ]; then
   echo "No closed bag in $bag: run map_bag.sh on it first, which repairs one cut off by a power cut." >&2
   exit 1
 fi
-out=${out:-$session/glim}
+# Not inside the session: the editor lists a session folder as its one map.pcd.
+out=${out:-${session}_glim}
 if [ -e "$out/map.pcd" ]; then
   echo "$out already holds a map: pick another folder with -o." >&2
   exit 1
