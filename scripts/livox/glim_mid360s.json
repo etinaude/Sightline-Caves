@@ -1,7 +1,9 @@
 {
   "//": ["Our settings over GLIM's installed ones (glim.py config); GLIM's files explain each.",
          "acc_scale: the Mid-360S's IMU reports g. T_lidar_imu is fast_lio_mid360s.yaml's extrinsic,",
-         "and the near cut and map spacing match its blind (0.3 m) and filter_size_map (0.2 m)."],
+         "and the near cut and map spacing match its blind (0.3 m) and filter_size_map (0.2 m).",
+         "The resolutions are GLIM's indoor values (its parameters page). With its outdoor CPU defaults",
+         "(1 m scan grid, 1 m GICP voxels) the 2026-12-11 building loop sank 142 m in 13 min."],
   "config.json": {
     "global": {
       "config_odometry": "config_odometry_cpu.json",
@@ -25,17 +27,25 @@
   "config_preprocess.json": {
     "preprocess": {
       "distance_near_thresh": 0.3,
+      "downsample_resolution": 0.25,
       "num_threads": 4
     }
   },
   "config_odometry_cpu.json": {
     "odometry_estimation": {
-      "num_threads": 8
+      "num_threads": 8,
+      "ivox_resolution": 0.5
     }
   },
   "config_sub_mapping_cpu.json": {
     "sub_mapping": {
-      "submap_downsample_resolution": 0.2
+      "submap_downsample_resolution": 0.2,
+      "submap_voxel_resolution": 0.25
+    }
+  },
+  "config_global_mapping_cpu.json": {
+    "global_mapping": {
+      "submap_voxel_resolution": 0.25
     }
   }
 }

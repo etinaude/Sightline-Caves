@@ -96,11 +96,13 @@ scripts/livox/glim_bag.sh <session>  # ...or with GLIM, which closes loops, into
 - **On long trips, record and map at home.** `record.sh` shows how long until the disk is full.
   `map_bag.sh --rate 3` plays the bag three times as fast, several can run at once, and it opens
   a bag cut off by a power cut.
-- **To close loops, map a bag with GLIM.** FAST-LIO2 never corrects the path behind it, so
-  coming back to the start shows any drift. `glim_bag.sh` maps the same bag with
-  [GLIM](https://koide3.github.io/glim/), which re-aligns every part of the map that overlaps
-  another and bends the whole path to fit, on the CPU. It only reads the bag, and writes
-  `map.pcd` and `map.path.csv` into `<session>/glim` for the editor. Install GLIM once (it isn't
+- **For a second opinion, map a bag with GLIM.** `glim_bag.sh` maps the same bag with
+  [GLIM](https://koide3.github.io/glim/) on the CPU, which tracks with the IMU over a window of
+  scans and keeps a pose graph of submaps that it can link where they overlap. On the
+  2026-12-11 building loop it ended 0.6-1.6 m from the start (runs differ) where FAST-LIO2 ended
+  3.9 m away, and it kept track through a 32 min session that FAST-LIO2 lost. It linked no
+  submaps across either loop, though, so it isn't closing loops yet, and its maps are sparser. It only reads the bag,
+  and writes `map.pcd` and `map.path.csv` into `<session>/glim` for the editor. Install GLIM once (it isn't
   in install.sh, as it needs a third-party package source):
   `curl -s --compressed https://koide3.github.io/ppa/ubuntu2404/KEY.gpg | gpg --dearmor | sudo tee /etc/apt/trusted.gpg.d/koide3_ppa.gpg >/dev/null`,
   then `echo "deb [signed-by=/etc/apt/trusted.gpg.d/koide3_ppa.gpg] https://koide3.github.io/ppa/ubuntu2404 ./" | sudo tee /etc/apt/sources.list.d/koide3_ppa.list`
