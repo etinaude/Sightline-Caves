@@ -84,7 +84,8 @@ scripts/livox/visualise.sh           # live point cloud in RViz
 scripts/livox/slam.sh                # build the map live with FAST-LIO2 into <session>/map.pcd
 scripts/livox/record.sh              # or record raw lidar + IMU to <session>/bag...
 scripts/livox/map_bag.sh <session>   # ...and map it later, as slam.sh would have
-scripts/livox/glim_bag.sh <session>  # ...or with GLIM, into <session>_glim
+scripts/livox/glim_bag.sh <session>  # ...or with GLIM, loops closed, into <session>_glim
+scripts/livox/glim_join.sh <a> <b>   # join GLIM-mapped sessions, in the order scanned
 ```
 
 - **Hold the rig still until the first scan shows in RViz** (~10 s) while FAST-LIO2 measures
@@ -96,14 +97,16 @@ scripts/livox/glim_bag.sh <session>  # ...or with GLIM, into <session>_glim
 - **On long trips, record and map at home.** `record.sh` shows how long until the disk is full.
   `map_bag.sh --rate 3` plays the bag three times as fast, several can run at once, and it opens
   a bag cut off by a power cut.
-- **For a second opinion, map a bag with GLIM.** `glim_bag.sh` maps the same bag with
-  [GLIM](https://koide3.github.io/glim/) on the CPU, which tracks with the IMU over a window of
-  scans and keeps a pose graph of submaps that it can link where they overlap. On the
-  2026-12-11 building loop it ended 0.6-1.6 m from the start (runs differ) where FAST-LIO2 ended
-  3.9 m away, and it kept track through a 32 min session that FAST-LIO2 lost. It linked no
-  submaps across either loop, though, so it isn't closing loops yet, and its maps are sparser. It only reads the bag,
-  and writes `map.pcd` and `map.path.csv` into `<session>_glim`, which the editor lists as a scan. Install GLIM once (it isn't
-  in install.sh, as it needs a third-party package source):
+- **To close loops, map a bag with GLIM.** FAST-LIO2 never corrects the path behind it, so a
+  place visited twice can come out twice. `glim_bag.sh` maps the bag with
+  [GLIM](https://koide3.github.io/glim/) on the CPU, then fits every place the walk came back to
+  onto its first visit and bends the walk to agree. On the 2026-12-11 32 min session the
+  courtyard came back 3-7 m off, two copies of it; closed, its revisits agree to 2-7 cm. It only
+  reads the bag, and writes `map.pcd` and `map.path.csv` into `<session>_glim`, which the editor
+  lists as a scan. `glim_join.sh A B ...` joins sessions mapped this way into one map, closing
+  loops across them too: start each session within about 1 m of where the last one ended. Both
+  need the editor's Python (`scripts/map_merge.sh --setup`). Install GLIM once (it isn't in
+  install.sh, as it needs a third-party package source):
   `curl -s --compressed https://koide3.github.io/ppa/ubuntu2404/KEY.gpg | gpg --dearmor | sudo tee /etc/apt/trusted.gpg.d/koide3_ppa.gpg >/dev/null`,
   then `echo "deb [signed-by=/etc/apt/trusted.gpg.d/koide3_ppa.gpg] https://koide3.github.io/ppa/ubuntu2404 ./" | sudo tee /etc/apt/sources.list.d/koide3_ppa.list`
   and `sudo apt update && sudo apt install ros-jazzy-glim-ros && sudo ldconfig` (GTSAM lands in
@@ -170,7 +173,7 @@ out it's view-only, unless no online library is set up. `?` lists the keys.
 
 | Tab                       | What                                                                                                                                                                                                                                                                                                                                                                      |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **New scan** (the + card) | Drop several sessions' `map.pcd` (or their folders) and press _Merge_. They're aligned by shape; files that aren't the same place, or overlap too little, are refused with the reason. The first file keeps its frame.                                                                                                                                                    |
+| **New scan** (the + card) | Drop several sessions' `map.pcd` (or their folders) and press _Merge_. They're aligned by shape (a session started where another ended is tried there first); files that aren't the same place, or overlap too little, are refused with the reason. The first file keeps its frame.                                                                                                                                                    |
 | **View**                  | Orbit or fly through, plan and elevation, measure, cross-sections, markers. Colour by height, intensity, scan or _fit_ (where merged scans disagree; grey means only one saw it). The bar on the right hides above or below a height, or an intensity when coloured by it. The timeline under the view replays it (Space plays).                                          |
 | **Info**                  | The cave (it names the scan), a description, the entrance on a map with a photo of it, tags, files to download, and the scan's details (points, size, trims). Changes save by themselves.                                                                                                                                                                                 |
 | **Edit**                  | Trim stray points, make walls (a mesh), level (click three floor points), then _Save_ to `~/cave_maps/<name>/`. Nothing is overwritten: editing a saved scan saves a new one, with its Info and markers.                                                                                                                                                                  |
@@ -197,7 +200,8 @@ scripts/map_merge.sh --help                                                 # ov
 Merges are thinned to one point per 2 cm (`--resolution`). Levelled scans are saved with +z up.
 
 - Give sessions at least 5 m of passage in common: start each a little before the last ended.
-- The merge is rigid, so a session that drifted lines up only where it overlaps.
+- The merge is rigid, so a session that drifted lines up only where it overlaps, and may be
+  refused. Sessions mapped with GLIM can be bent together instead: `glim_join.sh`.
 - Featureless or look-alike places may be refused as ambiguous.
 - The editor only answers on `localhost`. Its caches in `~/.cache/cave-mapping` are safe to
   delete.

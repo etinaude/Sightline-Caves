@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Map a recorded session with GLIM, a second opinion beside FAST-LIO (map_bag.sh): it tracks with
-# the IMU over a window of scans and keeps a pose graph of submaps. Saves map.pcd and map.path.csv
-# in SESSION_glim, beside the session, so the editor lists it as a scan of its own.
+# the IMU over a window of scans, then glim.py closes its loops (fits each revisit, bends the walk
+# to agree). Saves map.pcd and map.path.csv in SESSION_glim, beside the session, so the editor
+# lists it as a scan of its own. glim_join.sh joins sessions mapped this way.
 #   scripts/livox/glim_bag.sh SESSION [-o DIR] [--skip S]
 #     SESSION    the session folder, or its bag folder
 #     -o DIR     where to save the map (default SESSION_glim)
@@ -10,6 +11,7 @@
 # copy goes in DIR while it runs (about half the bag's size), then is deleted. GLIM's full result
 # stays in DIR/dump: open it with `ros2 run glim_ros offline_viewer DIR/dump`. Needs GLIM:
 #   sudo apt install ros-jazzy-glim-ros    (from https://koide3.github.io/ppa, see the README)
+# and the editor's Python, with Open3D, for the loops: scripts/map_merge.sh --setup
 set -eo pipefail
 source "$(dirname "$0")/env.sh"  # not -u safe, so source before enabling it
 livox_source_ws
@@ -51,6 +53,11 @@ if [ -e "$out/map.pcd" ]; then
   echo "$out already holds a map: pick another folder with -o." >&2
   exit 1
 fi
+venv_python="${MAP_MERGE_VENV:-$LIVOX_HOME/venv}/bin/python"  # map_merge.sh's
+if [ ! -x "$venv_python" ]; then
+  echo "Closing loops needs the editor's Python: run scripts/map_merge.sh --setup once." >&2
+  exit 1
+fi
 if ! ros2 pkg prefix glim_ros >/dev/null 2>&1; then
   echo "GLIM isn't installed: see the README's GLIM section." >&2
   exit 1
@@ -75,5 +82,6 @@ echo "Mapping with GLIM (CPU); it saves when the bag ends, so a stopped run save
 ros2 run glim_ros glim_rosbag "$converted" --ros-args -p config_path:="$out/config" \
   -p dump_path:="$out/dump" -p auto_quit:=true -p start_offset:="$(printf %.3f "$skip")" </dev/null
 
-python3 "$LIVOX_SCRIPTS/glim.py" export "$out/dump" "$out"
+echo "Closing loops..." >&2
+"$venv_python" "$LIVOX_SCRIPTS/glim.py" export "$out/dump" "$out"
 echo "Map: $out/map.pcd" >&2
