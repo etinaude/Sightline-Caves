@@ -2,11 +2,12 @@
 // Everyone sees the public ones; the owner sees all of them and can change or delete them. Kept
 // here rather than in a page, so coming back to the list doesn't wait for it again.
 import { account } from '#lib/account.svelte.ts';
+import { cardPicture } from '#lib/files.ts';
 import { fbMessage, fileStore, firebase } from '#lib/firebase.ts';
 import { tagWords } from '#lib/info.ts';
 import { searcher, sorter, type SortT } from '#lib/scanlist.ts';
 import { counted, gunzip } from '#lib/streams.ts';
-import type { CloudScanT } from '#lib/types/types.ts';
+import type { CloudFileT, CloudScanT } from '#lib/types/types.ts';
 
 // The fields the owner edits on a published scan.
 export type EditT = Partial<Pick<CloudScanT, 'name' | 'cave' | 'notes' | 'labels' | 'public'>>;
@@ -41,10 +42,31 @@ class Cloud {
 			this.scans = snap.docs.map((d) => fromDoc(d.id, d.data()));
 			this.asOwner = owner;
 			this.error = null;
+			if (owner) this.#addCards();
 		} catch (err) {
 			this.error = fbMessage(err);
 		} finally {
 			this.loaded = true;
+		}
+	}
+
+	// Give each scan whose card picture is missing or out of date (published before cards, or its
+	// picture changed since) a new one, one at a time, behind the list. Not counted as a change
+	// (updatedAt); one that fails is tried again next time.
+	async #addCards() {
+		const { db, fs } = await firebase();
+		for (const s of this.scans) {
+			const { source, card } = cardOf(s);
+			if (!source || card) continue;
+			try {
+				const made = await cardFile(source, Boolean(s.files.cover));
+				await fs.updateDoc(fs.doc(db, 'scans', s.id), { 'files.card': made });
+				this.scans = this.scans.map((o) =>
+					o.id === s.id ? { ...o, files: { ...o.files, card: made } } : o
+				);
+			} catch {
+				// Offline, or the list changed under it: the card shows the file meanwhile.
+			}
 		}
 	}
 
@@ -138,6 +160,30 @@ export async function fetchFile(
 	}
 	if (gzipped) body = gunzip(body);
 	return new Response(body).arrayBuffer();
+}
+
+// A scan's card picture: the file it shows (the cover, else the picture from above), and its small
+// copy kept in the document when that was made from this very file (else null: a scan published
+// before cards, or whose picture changed since).
+export function cardOf(s: CloudScanT): { source: CloudFileT | null; card: CloudFileT | null } {
+	const source = s.files.cover ?? s.files.thumb ?? null;
+	const card = source && s.files.card?.path === source.path ? s.files.card : null;
+	return { source, card };
+}
+
+// The card picture to keep in a scan's document, made from its file in Storage.
+export async function cardFile(source: CloudFileT, photo: boolean): Promise<CloudFileT> {
+	const blob = await cardPicture(
+		new Blob([await fetchFile(source.url, false)], { type: source.contentType }),
+		photo
+	);
+	const url = await new Promise<string>((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onload = () => resolve(reader.result as string);
+		reader.onerror = () => reject(reader.error);
+		reader.readAsDataURL(blob);
+	});
+	return { name: 'card', size: blob.size, contentType: blob.type, path: source.path, url };
 }
 
 // "1.2 M points", "48,000 points".

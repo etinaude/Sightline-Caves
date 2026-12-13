@@ -326,9 +326,13 @@ class Publisher {
 				);
 			this.sent = this.total;
 			this.current = '';
-			const files = Object.fromEntries(
-				[...ORDER, ...INFO_PHOTOS.map((p) => p.online)].map((p) => [p, file(p) ?? null])
-			) as CloudScanT['files'];
+			const files = {
+				...Object.fromEntries(
+					[...ORDER, ...INFO_PHOTOS.map((p) => p.online)].map((p) => [p, file(p) ?? null])
+				),
+				// Still right if its picture is the same; else made again once the list is read.
+				card: existing?.files.card ?? null
+			} as CloudScanT['files'];
 			const attachments = detail.info_files.map((a) => file(`file:${a.name}:${a.size}`)!);
 			const data = {
 				name: detail.name,

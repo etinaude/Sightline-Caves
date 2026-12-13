@@ -7,7 +7,9 @@
 	let {
 		href,
 		thumb,
+		sharp = null,
 		photo = false,
+		first = false,
 		placeholder = '',
 		name,
 		title,
@@ -23,7 +25,9 @@
 	}: {
 		href?: string;
 		thumb?: string | null;
+		sharp?: string | null; // a sharper copy of thumb, shown over it once loaded
 		photo?: boolean; // thumb is a photo (the cover), which fills the card, not the view from above
+		first?: boolean; // among the first cards, seen without scrolling: its picture is asked for first
 		placeholder?: string; // in place of the picture while there's none
 		name: string;
 		title?: string;
@@ -39,6 +43,8 @@
 	} = $props();
 
 	let known = $derived(knownTags(tags));
+	let sharpLoaded = $state(false);
+	let alt = $derived(photo ? name : `${name} from above`);
 </script>
 
 <li class:plus>
@@ -47,7 +53,27 @@
 			{#if plus}
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
 			{:else if thumb}
-				<img src={thumb} alt={photo ? name : `${name} from above`} class:photo loading="lazy" />
+				<!-- Later cards' pictures wait until scrolled near, so the first come sooner. -->
+				<img
+					src={thumb}
+					{alt}
+					class:photo
+					loading={first ? 'eager' : 'lazy'}
+					fetchpriority={first ? 'high' : 'auto'}
+					decoding="async"
+				/>
+				{#if sharp}
+					<img
+						src={sharp}
+						alt=""
+						class="sharp"
+						class:photo
+						class:loaded={sharpLoaded}
+						loading="lazy"
+						decoding="async"
+						onload={() => (sharpLoaded = true)}
+					/>
+				{/if}
 			{:else}
 				<span>{placeholder}</span>
 			{/if}
@@ -136,6 +162,7 @@
 	}
 
 	.thumb {
+		position: relative;
 		aspect-ratio: 16 / 10;
 		overflow: hidden; // else a square picture's own height overrides the ratio
 		background: $field;
@@ -152,6 +179,17 @@
 
 			&.photo {
 				object-fit: cover;
+			}
+
+			&.sharp {
+				position: absolute;
+				inset: 0;
+				opacity: 0;
+				transition: opacity 0.2s;
+
+				&.loaded {
+					opacity: 1;
+				}
 			}
 		}
 	}

@@ -297,6 +297,9 @@ export type CloudScanT = {
 		thumb: CloudFileT | null;
 		entrance?: CloudFileT | null; // the Info tab's photo
 		cover?: CloudFileT | null; // the Publish page's photo, on its card in place of thumb
+		// A small copy of the card's picture (cover, else thumb) as a data: URL, so the list shows it
+		// with the documents (cloud.svelte.ts cardFile); `path` is the file it was made from.
+		card?: CloudFileT | null;
 	};
 	format: 1;
 };

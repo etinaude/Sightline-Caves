@@ -4,7 +4,7 @@
 	import { onMount, tick } from 'svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import { tokenUrl } from '#lib/api.ts';
-	import { cloud, pointsText } from '#lib/cloud.svelte.ts';
+	import { cardOf, cloud, pointsText } from '#lib/cloud.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
 	import ScanCard from '#lib/components/ScanCard.svelte';
 	import { fmtSize } from '#lib/files.ts';
@@ -41,6 +41,8 @@
 	];
 
 	let online = $derived(cloud.shown(library.search, library.sort));
+	// About how many cards show before scrolling (a few rows of a wide window's).
+	const FIRST = 8;
 
 	const extent = (min: number[], max: number[]) =>
 		`${min.map((a, i) => (max[i] - a).toFixed(0)).join(' × ')} m`;
@@ -140,11 +142,14 @@
 
 			{#if online.length}
 				<ul>
-					{#each online as s (s.id)}
+					{#each online as s, i (s.id)}
+						{@const { source, card } = cardOf(s)}
 						<ScanCard
 							href={opens(s)}
-							thumb={(s.files.cover ?? s.files.thumb)?.url}
+							thumb={(card ?? source)?.url}
+							sharp={card && source && card.size < source.size ? source.url : null}
 							photo={Boolean(s.files.cover)}
+							first={i < FIRST}
 							name={s.name}
 							when={cloudWhen(s)}
 							facts={[
