@@ -32,8 +32,9 @@ jobs:
       - name: Install Open3D's system libraries
         run: sudo apt-get install -y --no-install-recommends libgl1 libgomp1
 
+      # The annotate plugin puts each failure on the run's summary page.
       - name: Install Python packages
-        run: pip install -r visualiser/requirements.txt pytest
+        run: pip install -r visualiser/requirements.txt pytest pytest-github-actions-annotate-failures
 
       # The merges and wall meshes (marked slow) take ~10 s each; run them locally with
       # scripts/test_map_merge.sh.
