@@ -1,5 +1,6 @@
 <script lang="ts">
-	// What's known about a saved scan, online or on this computer: the Info tab's Details.
+	// What's known about a saved scan, online or on this computer: the Info tab's Details, last in
+	// the tab, so it also carries who made the scanner and where its code is.
 	import FitTable from '#lib/components/FitTable.svelte';
 	import type { ReportT, ViewHeaderT, WallsInfoT } from '#lib/types/types.ts';
 	import { pointsAndSize } from '#lib/view.svelte.ts';
@@ -44,13 +45,35 @@
 		{/if}
 		<li>{levelled ? 'Levelled' : 'Not levelled'}</li>
 	</ul>
+	<p class="credit">
+		<a href="https://github.com/etinaude/cave-mapping" target="_blank" rel="noopener">
+			Etienne Naude (@etinaude)
+		</a>
+	</p>
 </section>
 
 <style lang="scss">
+	@use 'variables' as *;
+
 	ul {
 		margin: 8px 0 0;
 		padding-left: 18px;
 		font-size: 13px;
 		line-height: 1.6;
+	}
+
+	.credit {
+		margin: 16px 0 0;
+		font-size: 12px;
+
+		a {
+			color: $muted;
+			text-decoration: none;
+
+			&:hover {
+				color: $accent-l;
+				text-decoration: underline;
+			}
+		}
 	}
 </style>
