@@ -1,0 +1,42 @@
+name: Bug report
+description: Something doesn't work as the README says it should.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `scripts/map_merge.sh ...`
+        2. ...
+  - type: dropdown
+    id: part
+    attributes:
+      label: Part
+      options:
+        - Install (install.sh)
+        - Scanning (rig, lidar, FAST-LIO, GLIM)
+        - Record button or display
+        - Editor (merge, finish, publish)
+        - Website (caves.etinaude.dev)
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: env
+    attributes:
+      label: Environment
+      description: OS and version, computer or board (x86-64 PC, NanoPi, Raspberry Pi), browser if it's the editor or website.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or output
+      description: Paste error output here. Leave out anything private, such as keys or addresses.
+      render: text

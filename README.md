@@ -5,6 +5,7 @@
 **An open-source, ~£1,000 LiDAR rig and toolkit for surveying caves.**<br>
 Scan underground, stitch the scans into one map, and share it in 3D on the web.
 
+[![CI](https://github.com/etinaude/cave-mapping/actions/workflows/ci.yml/badge.svg)](https://github.com/etinaude/cave-mapping/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-3fb6a8)](LICENSE)
 [![ROS 2 Jazzy](https://img.shields.io/badge/ROS_2-Jazzy-3fb6a8)](https://docs.ros.org/en/jazzy/)
 [![Scan library](https://img.shields.io/badge/scans-caves.etinaude.dev-3fb6a8)](https://caves.etinaude.dev)
@@ -278,6 +279,7 @@ bun run format   # Prettier
 
 ```bash
 scripts/test_map_merge.sh                  # the editor's Python tests (slow; pytest arguments pass through)
+scripts/test_map_merge.sh -m "not slow"    # the same without the slow merges, as CI runs them
 scripts/map_merge_firebase.sh test         # the security rules' tests
 scripts/map_merge_firebase.sh emulators    # Firebase on this computer, the website at http://localhost:5050
 MAP_MERGE_EMULATORS=1 scripts/map_merge.sh # the editor on the emulators
@@ -289,6 +291,9 @@ pio run -e preview -t exec                 # draw every display screen to displa
 The emulators need Java 21 and the Firebase CLI; sign in on them by running
 `__testSignIn('owner@example.test')` in the browser's console. Build ROS code through `scripts/`:
 they make sure the system Python is used.
+
+To contribute, see [CONTRIBUTING](.github/CONTRIBUTING.md); report security problems
+[privately](.github/SECURITY.md).
 
 ## 🩺 Troubleshooting
 
