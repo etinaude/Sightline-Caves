@@ -56,6 +56,7 @@ def test_pcd_and_ply_round_trip(tmp_path):
         assert np.allclose(back_intensity, intensity)
 
 
+@pytest.mark.slow
 def test_merge_recovers_the_true_poses(pieces):
     # Given in an order where c can only be placed once b is: c overlaps only b.
     order = ['c', 'a', 'b']
@@ -71,6 +72,7 @@ def test_merge_recovers_the_true_poses(pieces):
     assert set(np.unique(result.source)) == {0, 1, 2}
 
 
+@pytest.mark.slow
 def test_a_different_cave_is_refused(pieces, tmp_path):
     other = str(tmp_path / 'other.pcd')
     moved(Cave(2).sample(0, 30, seed=4), other, np.random.default_rng(4))
@@ -78,6 +80,7 @@ def test_a_different_cave_is_refused(pieces, tmp_path):
         merge.merge([pieces['a'][0], other])
 
 
+@pytest.mark.slow
 def test_pieces_that_dont_overlap_are_refused(tmp_path):
     rng = np.random.default_rng(5)
     near, far = str(tmp_path / 'near.pcd'), str(tmp_path / 'far.pcd')
@@ -87,6 +90,7 @@ def test_pieces_that_dont_overlap_are_refused(tmp_path):
         merge.merge([near, far])
 
 
+@pytest.mark.slow
 def test_different_rooms_are_refused(tmp_path):
     # Box rooms line up at a corner and agree there; only the free-space check catches it.
     rng = np.random.default_rng(6)
@@ -97,6 +101,7 @@ def test_different_rooms_are_refused(tmp_path):
         merge.merge([a, b])
 
 
+@pytest.mark.slow
 def test_the_same_room_twice_merges(tmp_path):
     rng = np.random.default_rng(7)
     a, b = str(tmp_path / 'first.pcd'), str(tmp_path / 'second.pcd')
@@ -108,6 +113,7 @@ def test_the_same_room_twice_merges(tmp_path):
     assert rot < 0.5 and shift < 0.05, (rot, shift)
 
 
+@pytest.mark.slow
 def test_bad_files_are_named(tmp_path):
     good = str(tmp_path / 'good.pcd')
     write_pcd(good, CAVE.sample(0, 5, seed=1))
@@ -122,6 +128,7 @@ def test_bad_files_are_named(tmp_path):
         merge.merge([good, str(tmp_path / 'missing.pcd')])
 
 
+@pytest.mark.slow
 def test_the_same_file_twice_is_left_out(pieces, tmp_path):
     copy = str(tmp_path / 'copy.pcd')
     shutil.copy(pieces['a'][0], copy)
@@ -130,6 +137,7 @@ def test_the_same_file_twice_is_left_out(pieces, tmp_path):
     assert 'same file' in result.warnings[0]
 
 
+@pytest.mark.slow
 def test_command_line_writes_outputs_and_wont_overwrite(pieces, tmp_path):
     out = str(tmp_path / 'merged')
     assert main.main([pieces['a'][0], pieces['b'][0], '-o', out]) == 0
@@ -143,6 +151,7 @@ def test_command_line_writes_outputs_and_wont_overwrite(pieces, tmp_path):
         main.main([pieces['a'][0], pieces['b'][0], '-o', out])
 
 
+@pytest.mark.slow
 def test_command_line_fails_cleanly(pieces, tmp_path):
     other = str(tmp_path / 'other.pcd')
     moved(Cave(2).sample(0, 30, seed=4), other, np.random.default_rng(8))
@@ -151,6 +160,7 @@ def test_command_line_fails_cleanly(pieces, tmp_path):
     assert not os.path.exists(out)
 
 
+@pytest.mark.slow
 def test_a_merged_map_can_be_merged_again(pieces, tmp_path):
     out = str(tmp_path / 'ab')
     assert main.main([pieces['a'][0], pieces['b'][0], '-o', out]) == 0
@@ -182,6 +192,7 @@ def test_coverage_tells_a_patch_on_a_wall_from_the_same_surface():
     assert merge.coverage(down['flat'], down['tube'], eye, v) < merge.MIN_COVERAGE
 
 
+@pytest.mark.slow
 def test_a_small_room_is_not_laid_on_a_cave_wall(pieces, tmp_path):
     desk = str(tmp_path / 'desk.pcd')
     moved(room([3, 2, 1.8], [([0.2, 0.2, 0], [1.4, 0.9, 0.75])], 10, n=15000), desk,
@@ -190,6 +201,7 @@ def test_a_small_room_is_not_laid_on_a_cave_wall(pieces, tmp_path):
         merge.merge([desk, pieces['a'][0]])
 
 
+@pytest.mark.slow
 def test_a_session_started_where_the_last_ended_is_placed_there(tmp_path):
     # b walks back along a, from where a ended, in its own frame: turned and shifted, up shared.
     a_pts, a_t, a_pt, a_xyz = walk(CAVE, 0, 30, seed=1)

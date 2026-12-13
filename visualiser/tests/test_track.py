@@ -118,6 +118,7 @@ def test_timeline_lays_scans_end_to_end():
     assert merge.timeline([b], [np.eye(4)]) == (None, None)
 
 
+@pytest.mark.slow
 def test_merge_brings_the_paths(sessions, tmp_path):
     a, b = sessions['a'], sessions['b']
     result = merge.merge([a['cloud'], b['cloud']], ['a', 'b'])

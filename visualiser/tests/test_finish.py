@@ -98,6 +98,7 @@ def _facing_and_fit(v, tri, cave, start, end, spacing):
     return inward, float(np.median(err)), covered
 
 
+@pytest.mark.slow
 def test_walls_face_the_passage_and_fit_it(wall):
     v, tri, info = finish.walls(wall, 'normal')
     inward, err, covered = _facing_and_fit(v, tri, CAVE, 1, 21, info['spacing_m'])
@@ -107,6 +108,7 @@ def test_walls_face_the_passage_and_fit_it(wall):
     assert info['oriented_by_test'] > 0.9
 
 
+@pytest.mark.slow
 def test_walls_of_a_room_face_into_it():
     size = np.array([5.0, 4.0, 2.6])
     p = room(size, [([1, 1, 0], [2, 1.6, 0.8])], seed=3, n=80000)
@@ -120,6 +122,7 @@ def test_walls_of_a_room_face_into_it():
     assert np.mean(inward) > 0.95
 
 
+@pytest.mark.slow
 def test_walls_leave_unscanned_gaps_open():
     """Two stretches of passage with 3 m unscanned between: no wall invented across the gap."""
     p = np.vstack([CAVE.sample(1, 8, points_per_m=8000, seed=1),
