@@ -28,6 +28,11 @@
 	// On a phone it's a sheet over the bottom of the map, folded down to the heading until it's
 	// tapped or pulled up. It covers none of the map's width.
 	let measured = $state(0);
+	// The scrolling part's scrollbar, taken out of its right padding so its content keeps the
+	// same margin on both sides.
+	let bodyOuter = $state(0);
+	let bodyInner = $state(0);
+	let bar = $derived(Math.max(0, bodyOuter - bodyInner));
 	let pull = $state<number | null>(null); // CSS px the sheet is dragged by
 	let grabbed: { y: number; id: number } | null = null;
 
@@ -144,7 +149,15 @@
 			</nav>
 		{/if}
 	</header>
-	{@render children()}
+	<!-- Only this scrolls: the header and footer span the panel, its scrollbar beside none of them. -->
+	<div
+		class="body"
+		bind:offsetWidth={bodyOuter}
+		bind:clientWidth={bodyInner}
+		style:padding-right="{Math.max(4, 16 - bar)}px"
+	>
+		{@render children()}
+	</div>
 	{#if footer}
 		<footer>{@render footer()}</footer>
 	{/if}
@@ -168,46 +181,43 @@
 <style lang="scss">
 	@use 'variables' as *;
 
+	// A column: the header on top, what scrolls, and the footer at the bottom however short the
+	// rest is.
 	aside {
 		position: fixed;
 		top: 0;
 		left: 0;
 		bottom: 0;
 		width: $panel-width;
-		overflow-y: auto;
-		scrollbar-gutter: stable;
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
 		background: $panel;
 		border-right: 1px solid $line;
-		padding: 0 16px 16px;
 		z-index: 10;
 
 		&.hidden {
 			display: none;
 		}
-
-		// A column, so the footer can sit at the bottom however short the rest is.
-		&.with-footer:not(.hidden) {
-			display: flex;
-			flex-direction: column;
-			padding-bottom: 0;
-
-			> :global(*) {
-				flex-shrink: 0;
-			}
-		}
 	}
 
 	header {
-		position: sticky;
-		top: 0;
+		flex: none;
 		background: $panel-solid;
-		margin: 0 -16px;
 		padding: 0 16px;
-		z-index: 1;
+	}
+
+	.body {
+		flex: 1 1 auto;
+		min-height: 0;
+		overflow-y: auto;
+		scrollbar-gutter: stable;
+		scrollbar-width: thin;
+		padding: 0 16px 16px;
 	}
 
 	// Under the tabs' line, the first section needs no line of its own.
-	header.tabbed + :global(section) {
+	header.tabbed + .body > :global(section:first-child) {
 		border-top: 0;
 	}
 
@@ -226,13 +236,10 @@
 	}
 
 	footer {
-		position: sticky;
-		bottom: 0;
-		margin: auto -16px 0;
+		flex: none;
 		padding: 12px 16px;
 		background: $panel-solid;
 		border-top: 1px solid $line;
-		z-index: 1;
 	}
 
 	.top {
@@ -331,15 +338,21 @@
 		background: $panel-solid;
 		box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.45);
 		padding-bottom: env(safe-area-inset-bottom);
-		overflow-y: hidden;
-		scrollbar-gutter: auto;
-		overscroll-behavior: contain;
 		transform: translateY(calc(100% - var(--peek) + var(--pull, 0px)));
 		transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
 
+		.body {
+			overflow-y: hidden;
+			scrollbar-gutter: auto;
+			overscroll-behavior: contain;
+		}
+
 		&.open {
-			overflow-y: auto;
 			transform: translateY(var(--pull, 0px));
+
+			.body {
+				overflow-y: auto;
+			}
 		}
 
 		&.pulled {
@@ -376,8 +389,6 @@
 		display: flex;
 		flex-direction: column;
 		height: var(--peek-head);
-		margin: 0 -16px;
-		padding: 0 16px;
 		cursor: grab;
 		touch-action: none;
 		user-select: none;
