@@ -29,6 +29,16 @@ livox_source_ws() {
   return 0
 }
 
+# Keep the computer awake until this script ends, a laptop with its lid shut say: suspending,
+# on the lid or when idle, can't get past this lock without an admin's password. Started in the
+# background in a session of its own, Ctrl-C doesn't reach it, so it lasts until the script has
+# saved and exited.
+livox_stay_awake() {
+  command -v systemd-inhibit >/dev/null || return 0
+  setsid systemd-inhibit --what=sleep:idle --who="Cave mapping" --why="$1" --mode=block \
+    tail --pid=$$ -f /dev/null >/dev/null 2>&1 &
+}
+
 # Give $LIVOX_IFACE the address $LIVOX_HOST_IP by switching it to the livox profile.
 livox_net_up() {
   if ip -4 -o addr show dev "$LIVOX_IFACE" 2>/dev/null | grep -q " $LIVOX_HOST_IP/"; then

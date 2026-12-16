@@ -9,6 +9,7 @@
 # the rest and stops. Launch arguments (slam_config:=..., ...) are in mid360s.launch.py.
 set -eo pipefail
 source "$(dirname "$0")/env.sh"  # not -u safe, so source before enabling it
+livox_stay_awake "Building a map"
 livox_source_ws
 set -u
 
