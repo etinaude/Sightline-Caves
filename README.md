@@ -262,6 +262,11 @@ Pages. Everything else works without them.
    cd visualiser/web && bun run build && bunx wrangler pages deploy build --project-name <project>
    ```
 
+   `visualiser/web/functions/` goes with it (Pages looks for it in the root directory, not in
+   `build`): it writes each scan's title, description and picture into its page for link
+   previews on WhatsApp, Discord, Facebook and the like, reading `VITE_FIREBASE_PROJECT_ID`.
+   Scans live at `/scans/<name>`; older `/scans/<id>` links are sent on there.
+
 Only the owner's verified Google address, filled into the rules when they're deployed, can write
 or see hidden scans. Anyone else who signs in is signed out again. The Firebase config in the
 site isn't a secret: the rules protect the data, and the key restriction protects your quota.
