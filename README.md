@@ -2,7 +2,7 @@
 
 <img src="visualiser/web/static/favicon.svg" alt="" width="96">
 
-# Cave Mapping
+# Sightline Caves
 
 **An open-source, ~£1,000 LiDAR rig and toolkit for surveying caves.**<br>
 Scan underground, turn the scans into one map, and share it in 3D on the web.

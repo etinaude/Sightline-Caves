@@ -93,11 +93,11 @@
 	}
 </script>
 
-<svelte:head><title>Scans · cave mapping</title></svelte:head>
+<svelte:head><title>Sightline Caves</title></svelte:head>
 
 <main bind:this={main} onscroll={() => (library.scrollTop = main.scrollTop)}>
 	<header>
-		<h1><img src="/favicon.svg" alt="" width="32" height="32" />Cave scans</h1>
+		<h1><img src="/favicon.svg" alt="" width="32" height="32" />Sightline Caves</h1>
 		{#if EMULATORS}<span class="emulators">Emulators: test data</span>{/if}
 	</header>
 

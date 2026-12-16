@@ -106,7 +106,7 @@ def stay_awake():
     """Keeps the computer from sleeping when idle until rig.py ends: env.sh's livox_stay_awake
     (which says why a laptop lid needs more)."""
     try:
-        subprocess.Popen(['systemd-inhibit', '--what=sleep:idle', '--who=Cave mapping',
+        subprocess.Popen(['systemd-inhibit', '--what=sleep:idle', '--who=Sightline Caves',
                           '--why=Waiting for the record button', '--mode=block',
                           'tail', f'--pid={os.getpid()}', '-f', '/dev/null'],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

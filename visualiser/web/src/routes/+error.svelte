@@ -3,7 +3,7 @@
 	import { page } from '$app/state';
 </script>
 
-<svelte:head><title>Not found · cave scans</title></svelte:head>
+<svelte:head><title>Not found · Sightline Caves</title></svelte:head>
 
 <main>
 	<p class="big">{page.status === 404 ? 'No such page' : 'Something went wrong'}</p>

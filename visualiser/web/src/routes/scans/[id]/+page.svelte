@@ -122,7 +122,7 @@
 	}
 </script>
 
-<svelte:head><title>{scan?.name ?? 'Scan'} · cave mapping</title></svelte:head>
+<svelte:head><title>{scan?.name ?? 'Scan'} · Sightline Caves</title></svelte:head>
 
 <Viewport
 	inset={panelWidth}

@@ -105,7 +105,7 @@
 			</div>
 		{:else}
 			<div class="top">
-				<a class="home" href="/" title="All the scans">‹ Cave scans</a>
+				<a class="home" href="/" title="All the scans">‹ Sightline Caves</a>
 				<button
 					class="icon"
 					title={tip('panel', 'Hide this panel')}

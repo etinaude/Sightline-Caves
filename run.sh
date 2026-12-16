@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cave Mapping: one menu for the whole job.
+# Sightline Caves: one menu for the whole job.
 #   ./run.sh                    the menu
 #   ./run.sh scan               record a session (the lidar plugged in and powered)
 #   ./run.sh feedback           flash, check or try the round status display
@@ -18,7 +18,7 @@ cave_config_load
 maps=${RIG_MAPS:-$HOME/cave_maps}
 
 banner() {
-  printf '\n%s  ⛰  Cave Mapping%s  %s%s%s\n' "$C_BOLD$C_CYAN" "$C_RESET" "$C_DIM" "$root" "$C_RESET" >&2
+  printf '\n%s  ⛰  Sightline Caves%s  %s%s%s\n' "$C_BOLD$C_CYAN" "$C_RESET" "$C_DIM" "$root" "$C_RESET" >&2
 }
 
 # One menu line: key, name, what it does, and a status hint.
@@ -59,7 +59,7 @@ lidar_hint() {
 
 needs_install() {
   [ -f "${LIVOX_HOME:-$HOME/livox}/ws/install/setup.bash" ] ||
-    die "Cave Mapping isn't installed on this computer yet: run ./install.sh first."
+    die "Sightline Caves isn't installed on this computer yet: run ./install.sh first."
 }
 
 menu() {

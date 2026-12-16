@@ -30,7 +30,7 @@ declare const HTMLRewriter: {
 };
 declare const caches: { default: Cache };
 
-const SITE_NAME = 'Cave scans';
+const SITE_NAME = 'Sightline Caves';
 const SITE_DESCRIPTION = '3D lidar scans of caves, to view and download.';
 const TTL = 300; // seconds the scans' list is kept, so a busy link isn't a query per visit
 const DESCRIPTION_MAX = 200;
@@ -194,7 +194,7 @@ export async function preview(ctx: ContextT, key: string | null): Promise<Respon
 		// Not permanent: a renamed scan's slug changes.
 		if (slug !== key) return Response.redirect(`${url.origin}/scans/${slug}${url.search}`, 302);
 		meta = {
-			title: `${scan.name} · cave mapping`,
+			title: `${scan.name} · ${SITE_NAME}`,
 			name: scan.name,
 			description:
 				cut(scan.description) ||

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install Cave Mapping and everything it needs on Ubuntu 24.04 or a derivative (KDE neon, ...):
+# Install Sightline Caves and everything it needs on Ubuntu 24.04 or a derivative (KDE neon, ...):
 # a PC, or the rig's single-board computer (Raspberry Pi, NanoPi, ...) with everything plugged in.
 # Safe to re-run; re-running updates it.
 #
@@ -102,7 +102,7 @@ main() {
   fi
 
   if $clone; then
-    step "Cave Mapping -> $dir"
+    step "Sightline Caves -> $dir"
     if [ -d "$dir/.git" ]; then
       git -C "$dir" pull --ff-only || echo "Not updated (local changes?): carrying on with it as it is."
     else
@@ -161,7 +161,7 @@ main() {
     echo
   fi
   cat <<EOF
-Cave Mapping is in $dir. Open a new terminal (so bun is on PATH), then:
+Sightline Caves is in $dir. Open a new terminal (so bun is on PATH), then:
 
   cd $dir
   ./run.sh

@@ -420,7 +420,7 @@
 	}
 </script>
 
-<svelte:head><title>Publish {detail?.name ?? ''} · cave mapping</title></svelte:head>
+<svelte:head><title>Publish {detail?.name ?? ''} · Sightline Caves</title></svelte:head>
 
 <Viewport
 	inset={panelWidth}
