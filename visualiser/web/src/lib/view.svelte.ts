@@ -5,7 +5,7 @@ import { readHash, writeHash } from '#lib/hash.ts';
 import { EDITOR } from '#lib/mode.ts';
 import type { ColourModeT, MeshHeaderT, ShowT, ViewHeaderT } from '#lib/types/types.ts';
 import { turn, type Frame, type LevelT, type Vec3T } from '#lib/viewer/coords.ts';
-import { readRoute, routeAt, routeSegments, type RouteT } from '#lib/viewer/route.ts';
+import { clock, readRoute, routeAt, routeSegments, type RouteT } from '#lib/viewer/route.ts';
 import {
 	Viewer,
 	defaultSlider,
@@ -45,7 +45,6 @@ class View {
 	pointSize = 40; // fixed per map, from its point spacing
 	showing = $state<ShowT>('walls');
 	hasMesh = $state(false); // walls to show
-	showRemoved = $state(true);
 	flying = $state(false);
 	projection = $state<ProjectionT>('3d');
 	level = $state.raw<LevelT | null>(null);
@@ -61,6 +60,7 @@ class View {
 	showPath = $state(true);
 
 	onClick: ((hit: PickT | null) => void) | null = null; // the active tool's (tools.svelte.ts)
+	onNewPoints: (() => void) | null = null; // what was marked to delete is gone (cleanup.svelte.ts)
 	#scope = '';
 	#lastLabels = '';
 	#leftInset = 0;
@@ -98,6 +98,7 @@ class View {
 		this.header = this.frame = this.hover = this.route = null;
 		this.hasMesh = false;
 		this.#lastLabels = '';
+		this.onNewPoints?.();
 	}
 
 	// Which map is shown (a merge job, or a saved scan). Its levelling is remembered per map for
@@ -110,7 +111,7 @@ class View {
 		this.intensityCuts = NO_INTENSITY_CUTS;
 	}
 
-	// keepView: the same map after a trim or undo, so the camera, colours and point size stay.
+	// keepView: the same map after a clean-up or undo, so the camera, colours and point size stay.
 	show(header: ViewHeaderT, buf: ArrayBuffer, keepView: boolean) {
 		const viewer = this.viewer;
 		if (!viewer) return;
@@ -152,6 +153,7 @@ class View {
 		this.extent = viewer.extent;
 		this.frame = viewer.frame;
 		this.header = header;
+		this.onNewPoints?.();
 	}
 
 	// New names for the scans a map was merged from: only the legend and readout use them.
@@ -159,10 +161,6 @@ class View {
 		if (!this.header) return;
 		this.#lastLabels = labels.join('\n');
 		this.header = { ...this.header, labels };
-	}
-
-	setRemoved(buf: ArrayBuffer | null) {
-		this.viewer?.setRemoved(buf);
 	}
 
 	setMesh(header: MeshHeaderT, buf: ArrayBuffer) {
@@ -184,11 +182,6 @@ class View {
 	setShow(what: ShowT) {
 		this.showing = what;
 		this.viewer?.setShow(what);
-	}
-
-	setShowRemoved(on: boolean) {
-		this.showRemoved = on;
-		this.viewer?.setShowRemoved(on);
 	}
 
 	setFitMax(metres: number) {
@@ -218,7 +211,7 @@ class View {
 	// points), or null for all of it: the end is all of it, so playing from there starts over.
 	play() {
 		if (!this.viewer || !this.header) return;
-		this.#showPoints();
+		this.showPoints();
 		let share = this.reveal ?? 0;
 		let last = performance.now();
 		this.playing = true;
@@ -242,12 +235,12 @@ class View {
 	// Dragged to a moment of it: stays there until played, or dragged to the end.
 	scrub(share: number) {
 		this.pause();
-		this.#showPoints();
+		this.showPoints();
 		this.#reveal(share);
 	}
 
-	// Playing, or filtering by intensity, is of the points: walls alone would hide it.
-	#showPoints() {
+	// Playing, filtering by intensity and cleaning up are of the points: walls alone would hide it.
+	showPoints() {
 		if (this.hasMesh && this.showing === 'walls') this.setShow('points');
 	}
 
@@ -256,15 +249,27 @@ class View {
 		this.reveal = share;
 		const viewer = this.viewer;
 		if (!viewer) return;
-		const route = this.route;
-		if (share === null || !route) {
-			viewer.setReveal(share === null ? null : share * viewer.pointCount);
-			viewer.setRouteProgress(null);
-			return;
-		}
-		const at = routeAt(route, route.start + share * (route.end - route.start));
-		viewer.setReveal(at.count);
+		const at = share === null ? null : this.#routeAt(share);
+		viewer.setReveal(share === null ? null : (at?.count ?? share * viewer.pointCount));
 		viewer.setRouteProgress(at);
+	}
+
+	#routeAt(share: number) {
+		const route = this.route;
+		return route && routeAt(route, route.start + share * (route.end - route.start));
+	}
+
+	// How many of the points shown had been scanned by then, a share of the way through.
+	pointsBy(share: number) {
+		const n = this.viewer?.pointCount ?? 0;
+		if (share <= 0) return 0;
+		return share >= 1 ? n : Math.round(this.#routeAt(share)?.count ?? share * n);
+	}
+
+	// A moment of the scan, as the timeline has it: by the clock, or else how far through.
+	moment(share: number) {
+		const r = this.route;
+		return r ? clock(share * (r.end - r.start)) : `${Math.round(share * 100)}%`;
 	}
 
 	setProjection(p: ProjectionT) {
@@ -319,7 +324,7 @@ class View {
 	setIntensityCuts(cuts: IntensityCutsT) {
 		this.intensityCuts = cuts;
 		this.viewer?.setIntensityCuts(cuts.below, cuts.above);
-		if (cuts.above !== null || cuts.below !== null) this.#showPoints();
+		if (cuts.above !== null || cuts.below !== null) this.showPoints();
 	}
 
 	// Show only a slab `thickness` thick around height h (the side bar's Slice here).
@@ -372,6 +377,10 @@ class View {
 	faceSection() {
 		if (this.cuts.section) this.viewer?.faceSection(this.cuts.section);
 		this.#rested();
+	}
+
+	setDrawing(on: boolean) {
+		this.viewer?.setDrawing(on);
 	}
 
 	setToolActive(on: boolean) {

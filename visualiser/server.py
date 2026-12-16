@@ -5,9 +5,11 @@ to the 3D explorer: the editor build of the Svelte app in web/, built into web/b
 edit.sh (with Bun). (The same app's website build is the public library, on Cloudflare
 Pages; it has no server of ours.)
 
-After a merge, the Finish tools work on it in steps, each a `finish.py --json` subprocess: trim
-stray points (a new stage of the map, which Undo drops), make walls (a mesh on the current
-stage), and save the current stage, with its walls, as the final scan in a named folder.
+After a merge, the Finish tools work on it in steps, each a `finish.py --json` subprocess: clean
+it up, by taking out strays, ghosts, an area or an end of the recording (each a new stage of the
+map, which Undo drops), make walls (a mesh on the current stage), and save the current stage, with
+its walls, as the final scan in a named folder. Strays and ghosts are looked for first (find), for
+the page to show, then dropped.
 
 The Scans page lists the scans saved in out_root and opens them view-only (library.py): nothing
 it asks for writes there, but for a scan's Info and markers (info.json, markers.json, their
@@ -65,7 +67,8 @@ DOWNLOADS = {'merged.pcd': 'application/octet-stream', 'merged.ply': 'applicatio
 ID = re.compile(r'^[A-Za-z0-9_-]{1,40}$')
 PATH_MAX = 64 << 20  # bytes in an uploaded path file: 10 h of FAST-LIO's is about 20 MB
 NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$')
-VERBS = {'merge': 'merge', 'trim': 'trim', 'walls': 'make the walls', 'save': 'save',
+VERBS = {'merge': 'merge', 'find': 'look for those', 'drop': 'delete those', 'area': 'delete that',
+         'cut': 'delete that', 'walls': 'make the walls', 'save': 'save',
          'prepare': 'prepare the view', 'publish': 'prepare the copies to publish'}
 # small.ply: the small copy before publish.FORMAT 2 (small.laz), left in older caches.
 PUBLISH_FILES = ('raw.laz', 'small.laz', 'small.ply', 'view.json', 'view.bin.gz', 'mesh.json',
@@ -90,19 +93,22 @@ class Job:
         os.makedirs(os.path.join(self.dir, 'inputs'))
         self.files = {}         # file id -> {'label', 'path', 'size'}
         self.state = 'idle'     # of the latest task: idle, running, done, failed, cancelled
-        self.task = None        # merge, trim, walls or save
+        self.task = None        # merge, find, drop, area, cut, walls or save
         self.log = []
         self.progress = 0.0
         self.error = None
         self.result = None      # the merge's 'done' event: out_dir, report, labels, warnings
         self.view = None        # folder holding view.json and view.bin of the current stage
-        # The merged map, then each trim of it: {'kind': 'merge' or 'trim', 'points': file,
-        # 'view': folder, 'dir': folder or None, 'info': trim counts, 'walls': [{'dir', 'info'}
-        # (dir holding mesh.json and mesh.bin, and walls.ply unless 'ply' names the mesh)]}.
+        # The merged map, then what each clean-up left of it: {'kind': 'merge', 'strays',
+        # 'ghosts', 'area' or 'cut', 'points': file, 'view': folder, 'info': the step's counts,
+        # 'walls': [{'dir', 'info'} (dir holding mesh.json and mesh.bin, and walls.ply unless
+        # 'ply' names the mesh)]}.
         self.stages = []
+        self.found = None       # what find last found in the current stage: {'what', 'dir'}
         self.saved = None       # the latest save's 'done' event: dir, files
         # Opened from the library (App.edit): {'id', 'name', 'kind'} of the scan, and what its
-        # report says was done before ('trims', 'merged_folder', 'folder'), for the next save's.
+        # report says was done before ('trims', 'edits', 'merged_folder', 'folder'), for the next
+        # save's.
         self.source = None
         self.prior = {}
         self.proc = None
@@ -211,7 +217,7 @@ class App:
             cmd += [f"--label={f['label']}" for f in files]
             cmd += ['--'] + [f['path'] for f in files]
             job.result = job.view = job.saved = None
-            job.stages = []
+            job.stages, job.found = [], None
             job.source, job.prior = None, {}  # a new merge, not the library scan any more
             first = files[0]['path']
 
@@ -222,7 +228,7 @@ class App:
                 job.view = view_dir
                 points = (os.path.join(done['out_dir'], 'merged.pcd') if done.get('out_dir')
                           else first)
-                job.stages = [{'kind': 'merge', 'points': points, 'view': view_dir, 'dir': None,
+                job.stages = [{'kind': 'merge', 'points': points, 'view': view_dir,
                                'info': None, 'walls': []}]
             self._launch(job, 'merge', cmd, merged)
 
@@ -276,20 +282,63 @@ class App:
     def _finish_cmd(self, step, *args):
         return [sys.executable, os.path.join(HERE, 'finish.py'), step, '--json', *args]
 
-    def trim(self, job, strength):
+    def find(self, job, what):
+        """Look for strays or ghosts in the current stage, for the page to show and drop()."""
         with job.lock:
             self._idle(job)
             stage = job.stage()
-            out = job.next_dir('stage')
-            cmd = self._finish_cmd('trim', f'--strength={strength}',
-                                   f"--base-view={job.stages[0]['view']}", '--', stage['points'],
-                                   out)
+            out = job.next_dir('found')
+            job.found = None
 
-            def trimmed(info):
-                job.stages.append({'kind': 'trim', 'points': os.path.join(out, 'points.pcd'),
-                                   'view': out, 'dir': out, 'info': info, 'walls': []})
-                job.view = out
-            self._launch(job, 'trim', cmd, trimmed)
+            def made(_):
+                job.found = {'what': what, 'dir': out}
+            self._launch(job, 'find', self._finish_cmd(
+                'find', f'--what={what}', f"--view={stage['view']}", '--', stage['points'], out),
+                made)
+
+    def drop(self, job, level):
+        """Remove what find() found, as far as level (finish.py's)."""
+        with job.lock:
+            self._idle(job)
+            if job.found is None:
+                raise HttpError(409, 'Look for them again: the map has changed since')
+            strays = job.found['what'] == 'strays'
+            if level not in finish.STRENGTHS if strays else not _between(level, 1, 255):
+                raise HttpError(400, 'Bad level')
+            self._clean(job, 'drop', job.found['what'], f"--found={job.found['dir']}",
+                        f'--level={level}')
+
+    def area(self, job, outlines):
+        """Remove what outlines drawn on the view take in (_outlines)."""
+        with job.lock:
+            self._idle(job)
+            view = job.stage()['view']
+            path = job.next_dir('outlines') + '.json'
+            with open(path, 'w') as f:
+                json.dump(outlines, f)
+            self._clean(job, 'area', 'area', f'--outlines={path}', f'--view={view}')
+
+    def cut(self, job, start, end):
+        """Keep the part of the map from share start to share end of its timeline (None: from
+        its beginning, to its end)."""
+        with job.lock:
+            self._idle(job)
+            self._clean(job, 'cut', 'cut', *([f'--from={start}'] if start is not None else []),
+                        *([f'--to={end}'] if end is not None else []))
+
+    def _clean(self, job, step, kind, *args):
+        """Run a step that leaves a new stage of the map. The caller holds job.lock."""
+        stage = job.stage()
+        out = job.next_dir('stage')
+        cmd = self._finish_cmd(step, *args, f"--base-view={job.stages[0]['view']}", '--',
+                               stage['points'], out)
+
+        def made(info):
+            job.stages.append({'kind': kind, 'points': os.path.join(out, 'points.pcd'),
+                               'view': out, 'info': info, 'walls': []})
+            job.view = out
+            job.found = None
+        self._launch(job, step, cmd, made)
 
     def walls(self, job, detail):
         with job.lock:
@@ -305,7 +354,7 @@ class App:
             self._launch(job, 'walls', cmd, made)
 
     def undo(self, job):
-        """Take back the latest trim or walls."""
+        """Take back the latest clean-up or walls."""
         with job.lock:
             self._idle(job)
             stage = job.stage()
@@ -314,6 +363,7 @@ class App:
             elif len(job.stages) > 1:
                 job.stages.pop()
                 job.view = job.stages[-1]['view']
+                job.found = None
             else:
                 raise HttpError(409, 'Nothing to undo')
 
@@ -340,9 +390,12 @@ class App:
                 'scans': result.get('labels'),
                 'merged_folder': result.get('out_dir') or prior.get('merged_folder'),
                 'merge': result.get('report'),
-                # A library scan's own trims first, then this job's.
+                # A library scan's own first, then this job's: strays removed, and the rest.
                 'trims': list(prior.get('trims') or [])
-                + [s['info'] for s in job.stages if s['kind'] == 'trim'],
+                + [s['info'] for s in job.stages if s['kind'] == 'strays'],
+                'edits': list(prior.get('edits') or [])
+                + [{'kind': s['kind'], **s['info']} for s in job.stages
+                   if s['kind'] in ('ghosts', 'area', 'cut')],
                 'walls': walls['info'] if walls else None,
                 'cave': cave or None, 'notes': notes or None,
             }
@@ -430,6 +483,7 @@ class App:
                     info = {}
             walls.append({'dir': folder, 'info': info, 'ply': scan.walls})
         trims = report.get('trims') if final else None
+        edits = report.get('edits') if final else None
         job = self.new_job()
         with job.lock:
             job.state, job.task, job.progress, job.view = 'done', 'merge', 1.0, folder
@@ -437,10 +491,11 @@ class App:
                           'report': report.get('merge') if final else (
                               scan.report if scan.kind == 'merge' else None),
                           'labels': scan.labels(), 'warnings': []}
-            job.stages = [{'kind': 'merge', 'points': scan.cloud, 'view': folder, 'dir': None,
+            job.stages = [{'kind': 'merge', 'points': scan.cloud, 'view': folder,
                            'info': None, 'walls': walls}]
             job.source = {'id': scan.id, 'name': scan.name(), 'kind': scan.kind}
             job.prior = {'trims': list(trims) if isinstance(trims, list) else [],
+                         'edits': list(edits) if isinstance(edits, list) else [],
                          'merged_folder': report.get('merged_folder') if final else None,
                          'folder': scan.rel,
                          # Its Info and markers, which a save takes as they are then.
@@ -697,6 +752,44 @@ def _level(value):
             'from': source if source in ('points', 'saved') else 'points'}
 
 
+def _share(value):
+    """A share of a scan's timeline from the page (0-1), or None if not given."""
+    if value is None:
+        return None
+    if not _between(value, 0, 1):
+        raise HttpError(400, 'Where to cut must be a share of the scan, from 0 to 1')
+    return float(value)
+
+
+def _between(value, low, high):
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and low <= value <= high)
+
+
+def _numbers(value, count):
+    """Whether value is a list of `count` finite numbers."""
+    return isinstance(value, list) and len(value) == count and all(
+        _between(v, -1e12, 1e12) for v in value)
+
+
+def _outlines(value):
+    """Outlines drawn on the view, from the page (see finish.inside)."""
+    if not isinstance(value, list) or not 1 <= len(value) <= 500:
+        raise HttpError(400, 'Draw round something first')
+    for o in value:
+        good = (isinstance(o, dict) and o.get('op') in ('add', 'take', 'invert')
+                and isinstance(o.get('planes'), list) and len(o['planes']) <= 8
+                and all(_numbers(p, 4) for p in o['planes']) and _numbers(o.get('shades'), 2)
+                and (o.get('shown') is None or _between(o['shown'], 0, 1e12)))
+        if good and o['op'] != 'invert':
+            polygon = o.get('polygon')
+            good = (_numbers(o.get('matrix'), 16) and isinstance(polygon, list)
+                    and 3 <= len(polygon) <= 2000 and all(_numbers(c, 2) for c in polygon))
+        if not good:
+            raise HttpError(400, 'Bad outline')
+    return value
+
+
 def _spacing(value, text=False):
     """The small copy's point spacing: centimetres from 0.5 to 100, to the millimetre (the page
     sends a JSON number, the query string text)."""
@@ -849,11 +942,24 @@ class Handler(BaseHTTPRequestHandler):
         if rest == ['cancel'] and self.command == 'POST':
             app.cancel(job)
             return self._send(200, {'ok': True})
-        if rest == ['trim'] and self.command == 'POST':
-            strength = self._json_body().get('strength', 'normal')
-            if strength not in finish.STRENGTHS:
-                raise HttpError(400, f"Strength must be {', '.join(finish.STRENGTHS)}")
-            app.trim(job, strength)
+        if rest == ['find'] and self.command == 'POST':
+            what = self._json_body().get('what')
+            if what not in ('strays', 'ghosts'):
+                raise HttpError(400, 'Look for strays or ghosts')
+            app.find(job, what)
+            return self._send(200, {'ok': True})
+        if rest == ['drop'] and self.command == 'POST':
+            app.drop(job, self._json_body().get('level'))
+            return self._send(200, {'ok': True})
+        if rest == ['area'] and self.command == 'POST':
+            app.area(job, _outlines(self._json_body().get('outlines')))
+            return self._send(200, {'ok': True})
+        if rest == ['cut'] and self.command == 'POST':
+            body = self._json_body()
+            start, end = _share(body.get('from')), _share(body.get('to'))
+            if (start is None and end is None) or (end if end is not None else 1) <= (start or 0):
+                raise HttpError(400, 'Cut the start or the end, leaving some of the scan')
+            app.cut(job, start, end)
             return self._send(200, {'ok': True})
         if rest == ['walls'] and self.command == 'POST':
             detail = self._json_body().get('detail', 'normal')
@@ -877,12 +983,12 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(404, 'Nothing to show yet')
             path = os.path.join(view, rest[0])
             return self._send_file(path, _type(path))
-        if rest == ['removed.bin'] and get:
+        if rest == ['found.bin'] and get:
             with job.lock:
-                stage = job.stage()
-            if stage['kind'] != 'trim':
-                raise HttpError(404, 'Nothing trimmed')
-            return self._send_file(os.path.join(stage['dir'], 'removed.bin'),
+                found = job.found
+            if found is None:
+                raise HttpError(404, 'Nothing looked for')
+            return self._send_file(os.path.join(found['dir'], 'found.bin'),
                                    'application/octet-stream')
         if rest in (['mesh.json'], ['mesh.bin']) and get:
             with job.lock:

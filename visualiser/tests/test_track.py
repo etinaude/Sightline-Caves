@@ -169,7 +169,7 @@ def test_filled_times():
     assert track.filled(t).tolist() == [-np.inf, 1, 1, 1, 3, 3]
 
 
-def test_trim_and_level_keep_the_path(sessions, tmp_path, capsys):
+def test_a_clean_up_and_level_keep_the_path(sessions, tmp_path, capsys):
     a = sessions['a']
     d = str(tmp_path)
     xyz, inten, times = cloudio.read_cloud(a['cloud'], with_time=True)
@@ -180,7 +180,9 @@ def test_trim_and_level_keep_the_path(sessions, tmp_path, capsys):
         events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
         assert code == 0, events[-1]
         return events[-1]['done']
-    run(['trim', a['cloud'], f'{d}/s1', '--strength', 'light', '--base-view', f'{d}/view0'])
+    run(['find', a['cloud'], f'{d}/f1', '--what', 'strays', '--view', f'{d}/view0'])
+    run(['drop', a['cloud'], f'{d}/s1', '--found', f'{d}/f1', '--level', 'light',
+         '--base-view', f'{d}/view0'])
     kept, _, _, kept_times = cloudio.read_cloud(f'{d}/s1/points.pcd', with_source=True,
                                                 with_time=True)
     assert len(kept_times) == len(kept) and np.all(np.diff(kept_times) >= 0)
@@ -196,6 +198,32 @@ def test_trim_and_level_keep_the_path(sessions, tmp_path, capsys):
     saved = track.read(f'{d}/final/cave.pcd')
     assert np.allclose(saved.xyz, track.read(a['cloud']).xyz @ rot.T, atol=1e-3)
     assert cloudio.read_cloud(f'{d}/final/cave.ply', with_time=True)[2] is not None
+
+
+def test_a_cut_keeps_a_stretch_of_time_and_its_path(sessions, tmp_path, capsys):
+    a = sessions['a']
+    d = str(tmp_path)
+    xyz, inten, _ = cloudio.read_cloud(a['cloud'], with_time=True)
+    viewdata.write(f'{d}/view0', xyz, inten, None, ['map.pcd'])
+    route = track.read(a['cloud'])
+    t0, t1 = route.time.min(), route.time.max()
+    for name, args, lo, hi in (('end', ['--to', '0.75'], t0, t0 + 0.75 * (t1 - t0)),
+                               ('start', ['--from', '0.25'], t0 + 0.25 * (t1 - t0), t1)):
+        code = finish.main(['cut', a['cloud'], f'{d}/{name}', '--base-view', f'{d}/view0',
+                            '--json'] + args)
+        info = json.loads(capsys.readouterr().out.splitlines()[-1])['done']
+        assert code == 0 and info['by'] == 'time'
+        _, _, _, times = cloudio.read_cloud(f'{d}/{name}/points.pcd', with_source=True,
+                                            with_time=True)
+        slack = track.TIME_SLACK + 1e-4
+        assert len(times) == info['kept'] and times.min() >= lo - slack
+        assert times.max() <= hi + slack
+        # About a quarter of the walk goes, and the path with it.
+        assert 0.15 < info['removed'] / info['points'] < 0.35
+        kept = track.read(f'{d}/{name}/points.pcd')
+        assert kept.time.min() >= lo - slack and kept.time.max() <= hi + slack
+        assert json.load(open(f'{d}/{name}/view.json'))['path']['count'] > 0
+    assert info['from_s'] == round(0.25 * (t1 - t0), 1) and info['to_s'] is None
 
 
 def test_a_cloud_without_a_path_is_as_before(tmp_path):

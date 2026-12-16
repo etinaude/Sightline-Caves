@@ -1,4 +1,4 @@
-// The 3D explorer: the merged points, what a trim removed, and the walls. Orbit and fly; plan and
+// The 3D explorer: the merged points, those about to go marked red, and the walls. Orbit and fly; plan and
 // elevation views; cuts; the point under the cursor; eye-dome lighting. Everything in the map is
 // in one group turned by the map's Frame (levelling included), and colours are worked out on the
 // GPU. The scanner's path is drawn over it all, after the eye-dome lighting. It draws only when
@@ -11,6 +11,7 @@ import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import type { ColourModeT, MeshHeaderT, ShowT, ViewHeaderT } from '#lib/types/types.ts';
 import { Frame, vec, type LevelT, type Vec3T } from './coords';
+import { simplify, type OutlineT } from './area';
 import { EDL_FRAGMENT, EDL_VERTEX } from './edl';
 import { Gizmo } from './gizmo';
 import { segmentsTo } from './route';
@@ -50,7 +51,7 @@ export type ViewerEventsT = {
 };
 
 export type ShowOptionsT = {
-	keepView: boolean; // the same map after a trim or undo: the camera and height colours stay
+	keepView: boolean; // the same map after a clean-up or undo: the camera and height colours stay
 	mode: ColourModeT;
 	pointSize: number;
 	level: LevelT | null;
@@ -108,7 +109,7 @@ export class Viewer {
 
 	private readonly renderer: THREE.WebGLRenderer;
 	private readonly scene = new THREE.Scene();
-	private readonly map = new THREE.Group(); // points, removed points and walls, in map coordinates
+	private readonly map = new THREE.Group(); // points and walls, in map coordinates
 	private readonly overlay = new THREE.Scene(); // drawn over the map: the scanner's path
 	private readonly overlayMap = new THREE.Group(); // turned with `map`
 	private readonly persp = new THREE.PerspectiveCamera(60, 1, 0.03, 1000);
@@ -136,14 +137,13 @@ export class Viewer {
 
 	private points: PointsT | null = null;
 	private data: { pos: Float32Array; intensity: Uint8Array; source: Uint8Array } | null = null;
-	private removed: PointsT | null = null; // red points: what the latest trim took out
 	private mesh: MeshT | null = null; // the walls
 	private route: RouteLineT | null = null; // the scanner's path
 	private routeShown = false;
+	private revealed: number | null = null; // playing the scan: how many points are shown
 
 	private cuts: CutsT = { above: null, below: null, section: null };
 	private showing: ShowT = 'walls'; // with walls made: points, walls or both
-	private showRemoved = true;
 	private dirty = true;
 	private moving = false;
 	private radius = 10;
@@ -294,7 +294,6 @@ export class Viewer {
 		if (this.flying) this.fly.unlock();
 		this.orbit.dispose();
 		this.fly.dispose();
-		this.setRemoved(null);
 		this.clearMesh();
 		this.setRoute(null);
 		if (this.points) disposeObject(this.points);
@@ -381,6 +380,8 @@ export class Viewer {
 		this.map.add(this.points);
 		this.data = { pos, intensity, source };
 		this.u.uFresh.value = 0; // every point, as a new map is shown
+		this.u.uMarking.value = false;
+		this.revealed = null;
 
 		const ext = header.max.map((v, i) => v - header.min[i]);
 		this.radius = Math.max(0.5, Math.hypot(...ext) / 2);
@@ -438,17 +439,57 @@ export class Viewer {
 		this.place('3d', this.frame.toWorld(target), START, height);
 	}
 
-	// What the latest trim removed, drawn in red (float32 xyz relative to the view's centre).
-	setRemoved(buf: ArrayBuffer | null) {
-		if (this.removed) disposeObject(this.removed);
-		this.removed = null;
-		if (buf && buf.byteLength >= 12) {
-			const geometry = new THREE.BufferGeometry();
-			geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(buf), 3));
-			this.removed = new THREE.Points(geometry, pointsMaterial(this.u, this.planes, 0xff4d3d));
-			this.map.add(this.removed);
-		}
-		this.applyShow();
+	// The points about to be deleted, drawn red: a 1 for each, in order; null for none.
+	setMarks(marks: Uint8Array | null) {
+		if (!this.points) return;
+		const geometry = this.points.geometry;
+		const now = geometry.getAttribute('marked');
+		if (!marks) geometry.deleteAttribute('marked');
+		else if (now?.array === marks) now.needsUpdate = true;
+		else geometry.setAttribute('marked', new THREE.BufferAttribute(marks, 1));
+		this.u.uMarking.value = marks !== null;
+		this.dirty = true;
+	}
+
+	// The points as they're drawn, for choosing some of them (area.ts).
+	get shownPoints() {
+		return this.data;
+	}
+
+	// Left-drags draw outlines instead of turning the view, which right-drags then do.
+	setDrawing(on: boolean) {
+		const { ROTATE, PAN, DOLLY } = THREE.MOUSE;
+		this.orbit.mouseButtons = {
+			LEFT: on ? null : ROTATE,
+			MIDDLE: DOLLY,
+			RIGHT: on ? ROTATE : PAN
+		};
+		this.orbit.touches.ONE = on ? null : THREE.TOUCH.ROTATE;
+	}
+
+	// A line drawn round part of the view (CSS px), or everything turned about without one, with
+	// what's hidden now: what isn't shown is never chosen. null: too small to be meant.
+	outline(op: OutlineT['op'], line: [number, number][] = []): OutlineT | null {
+		if (!this.frame) return null;
+		const back = this.frame.rotation.clone().invert();
+		const seen = {
+			planes: this.planes.map((p) => {
+				const n = p.normal.clone().applyQuaternion(back);
+				return [n.x, n.y, n.z, p.constant] as [number, number, number, number];
+			}),
+			shades: this.u.uKeep.value.toArray() as [number, number],
+			shown: this.revealed
+		};
+		if (op === 'invert') return { op, ...seen };
+		const corners = simplify(line, 1);
+		if (corners.length < 3) return null;
+		this.camera.updateMatrixWorld();
+		const matrix = new THREE.Matrix4()
+			.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse)
+			.multiply(this.map.matrixWorld);
+		const [w, h] = [window.innerWidth, window.innerHeight];
+		const polygon = corners.map(([x, y]): [number, number] => [(2 * x) / w - 1, 1 - (2 * y) / h]);
+		return { op, ...seen, matrix: matrix.toArray(), polygon };
 	}
 
 	setMesh(header: MeshHeaderT, buf: ArrayBuffer) {
@@ -487,16 +528,10 @@ export class Viewer {
 		this.applyShow();
 	}
 
-	setShowRemoved(on: boolean) {
-		this.showRemoved = on;
-		this.applyShow();
-	}
-
 	private applyShow() {
 		const what = this.mesh ? this.showing : 'points';
 		if (this.points) this.points.visible = what !== 'walls';
 		if (this.mesh) this.mesh.visible = what !== 'points';
-		if (this.removed) this.removed.visible = this.showRemoved;
 		this.dirty = true;
 	}
 
@@ -508,6 +543,7 @@ export class Viewer {
 		const n = this.points.geometry.getAttribute('position').count;
 		const shown = count === null ? n : Math.round(Math.min(n, Math.max(0, count)));
 		this.points.geometry.setDrawRange(0, count === null ? Infinity : shown);
+		this.revealed = count === null ? null : shown;
 		this.u.uReveal.value = shown;
 		this.u.uFresh.value = count === null || shown >= n ? 0 : Math.max(1, n * FRESH);
 		this.dirty = true;
@@ -842,9 +878,7 @@ export class Viewer {
 		);
 		camera.updateProjectionMatrix();
 		const background = this.scene.background;
-		const removedVisible = this.removed?.visible ?? false;
 		this.scene.background = null;
-		if (this.removed) this.removed.visible = false;
 		const pointsMaterial = this.points!.material;
 		const meshMaterial = this.mesh?.material;
 		this.points!.material = this.pickPoints;
@@ -858,7 +892,6 @@ export class Viewer {
 		this.renderer.setClearAlpha(clear);
 		this.points!.material = pointsMaterial;
 		if (this.mesh && meshMaterial) this.mesh.material = meshMaterial;
-		if (this.removed) this.removed.visible = removedVisible;
 		this.scene.background = background;
 		this.offset(camera);
 

@@ -95,7 +95,6 @@
 			const points = await fetchFile(s.files.view.url, true, (b) => current() && (got = b));
 			if (!current()) return;
 			view.show({ ...s.view, labels: s.labels }, points, false);
-			view.setRemoved(null);
 			if (s.mesh && s.files.mesh) {
 				const base = got;
 				const buf = await fetchFile(s.files.mesh.url, true, (b) => current() && (got = base + b));

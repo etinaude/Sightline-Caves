@@ -1,5 +1,5 @@
-// The dropped files, the merge of them on the server, and the finishing steps since (trim, walls,
-// save). The server runs one task at a time per job; this polls it and loads what it makes. A scan
+// The dropped files, the merge of them on the server, and the finishing steps since (cleaning up,
+// walls, save). The server runs one task at a time per job; this polls it and loads what it makes. A scan
 // from the library can be finished the same way (edit): its job starts from the scan as it is.
 import { replaceState } from '$app/navigation';
 import { api, apiBuffer, apiJson, message, upload } from '#lib/api.ts';
@@ -19,7 +19,10 @@ import type {
 import { view } from '#lib/view.svelte.ts';
 
 const FAILED: Partial<Record<TaskT, string>> = {
-	trim: "Couldn't trim",
+	find: "Couldn't look for those",
+	drop: "Couldn't delete those",
+	area: "Couldn't delete that",
+	cut: "Couldn't cut that off",
 	walls: "Couldn't make the walls",
 	save: "Couldn't save"
 };
@@ -45,7 +48,6 @@ class Session {
 		voxel: null as number | null,
 		resolution: MERGE_DEFAULTS.resolution as number | null
 	});
-	trimStrength = $state('normal');
 	wallsDetail = $state('normal');
 	finalName = $state('');
 	// The cave and notes of the library scan being edited, carried into the new scan's report
@@ -84,10 +86,18 @@ class Session {
 		return currentStage(this.job);
 	}
 
-	// Steps of this job's own since it began (trims, walls), saved or not.
+	// Steps of this job's own since it began (clean-ups, walls), saved or not.
 	get changed() {
 		const stages = this.job.stages ?? [];
 		return stages.length > 1 || (stages.at(-1)?.walls.length ?? 0) !== this.carriedWalls;
+	}
+
+	// What Undo would take back: not the walls a scan from the library came with.
+	get undoable(): 'walls' | 'deleting' | null {
+		const stages = this.job.stages ?? [];
+		const walls = this.stage?.walls.length ?? 0;
+		if (walls > (stages.length === 1 ? this.carriedWalls : 0)) return 'walls';
+		return stages.length > 1 ? 'deleting' : null;
 	}
 
 	get pending() {
@@ -315,7 +325,7 @@ class Session {
 			this.resultShown = true;
 			this.finalName = defaultName();
 			if (s.view && this.onScreen) await this.#loadStage(s, false);
-		} else if (s.task === 'trim') {
+		} else if (s.task === 'drop' || s.task === 'area' || s.task === 'cut') {
 			if (this.onScreen) await this.#loadStage(s, true);
 		} else if (s.task === 'walls') {
 			if (!this.onScreen) return;
@@ -330,15 +340,12 @@ class Session {
 		if (this.stage && !this.finalName) this.finalName = defaultName();
 	}
 
-	// The current stage of the map: its points, what its trim removed, and its walls.
+	// The current stage of the map: its points and its walls.
 	async #loadStage(s: JobT, keepView: boolean) {
 		try {
 			const header = await apiJson<ViewHeaderT>(`jobs/${this.jobId}/view.json`);
 			view.show(header, await apiBuffer(`jobs/${this.jobId}/view.bin`), keepView);
-			const stage = currentStage(s);
-			const trimmed = stage?.kind === 'trim' && stage.info?.removed;
-			view.setRemoved(trimmed ? await apiBuffer(`jobs/${this.jobId}/removed.bin`) : null);
-			if (stage?.walls.length) await this.#loadMesh();
+			if (currentStage(s)?.walls.length) await this.#loadMesh();
 			else view.clearMesh();
 		} catch (err) {
 			this.setError("Couldn't show the map", message(err));
@@ -392,7 +399,7 @@ class Session {
 		this.#nameIfNeeded();
 	}
 
-	// Finish a scan from the library: trim it, make its walls, level it, mark it, and save the
+	// Finish a scan from the library: clean it up, make its walls, level it, mark it, and save the
 	// result as a new scan (the original is never changed). Its page shows it already.
 	async edit(d: ScanDetailT) {
 		const r = await apiJson<{ id: string; suggested: string }>(`library/${d.id}/edit`, {
@@ -439,6 +446,7 @@ class Session {
 		this.error = this.finishError = null;
 	}
 
+	// Resolves once the step has ended, however it did: job says how.
 	async runStep(step: TaskT, body: object) {
 		if (this.busy) return;
 		this.finishError = null;
@@ -453,7 +461,7 @@ class Session {
 		this.finishMsg = 'Starting…';
 		this.finishBar = 0;
 		this.job = { ...this.job, state: 'running', task: step };
-		this.#poll();
+		await this.#poll();
 	}
 
 	async undo() {

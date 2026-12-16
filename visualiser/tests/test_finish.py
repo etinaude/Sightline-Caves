@@ -152,15 +152,22 @@ def run(args, capsys):
     return code, events
 
 
-def test_steps_trim_walls_save(mapdir, capsys):
+def test_steps_strays_walls_save(mapdir, capsys):
     d = str(mapdir)
-    code, ev = run(['trim', f'{d}/merged.pcd', f'{d}/s1', '--strength', 'normal',
-                    '--base-view', f'{d}/view0'], capsys)
+    code, ev = run(['find', f'{d}/merged.pcd', f'{d}/f1', '--what', 'strays', '--view',
+                    f'{d}/view0'], capsys)
+    assert code == 0
+    found = np.fromfile(f'{d}/f1/found.bin', np.uint8)
+    whole, _ = cloudio.read_cloud(f'{d}/merged.pcd')
+    for i, strength in enumerate(finish.STRENGTHS):
+        assert np.array_equal(found >> i & 1 == 0, finish.trim(whole, strength)[0])
+    code, ev = run(['drop', f'{d}/merged.pcd', f'{d}/s1', '--found', f'{d}/f1', '--level',
+                    'normal', '--base-view', f'{d}/view0'], capsys)
     assert code == 0
     info = ev[-1]['done']
+    assert info['strength'] == 'normal' and info['removed'] == np.count_nonzero(found & 2) > 0
     xyz, inten, src = cloudio.read_cloud(f'{d}/s1/points.pcd', with_source=True)
     assert len(xyz) == info['kept'] and set(src.tolist()) == {0, 1} and inten.any()
-    assert os.path.getsize(f'{d}/s1/removed.bin') == 12 * info['removed_shown'] > 0
     view = json.load(open(f'{d}/s1/view.json'))
     assert view['centre'] == json.load(open(f'{d}/view0/view.json'))['centre']
     assert view['total'] == info['kept']
@@ -194,6 +201,34 @@ def test_steps_trim_walls_save(mapdir, capsys):
     assert code == 1 and 'already exists' in ev[-1]['error']
     code, ev = run(['save', f'{d}/missing.pcd', f'{d}/final2', '--name', 'x'], capsys)
     assert code == 1 and 'not found' in ev[-1]['error'] and not os.path.exists(f'{d}/final2')
+
+
+LEFT_HALF = {'op': 'add', 'matrix': np.eye(4).ravel().tolist(), 'planes': [], 'shades': [0, 1],
+             'shown': None, 'polygon': [[-1, -1], [0, -1], [0, 1], [-1, 1]]}
+
+
+def test_an_outline_takes_only_what_was_shown():
+    rng = np.random.default_rng(4)
+    xyz = rng.uniform(-0.99, 0.99, (5000, 3)).astype(np.float32)
+    shade = rng.integers(0, 256, 5000).astype(np.uint8)
+    order = np.arange(5000)
+
+    def chosen(*outlines):
+        return finish.inside(xyz, shade, order, outlines)
+    left = xyz[:, 0] < 0
+    assert np.array_equal(chosen(LEFT_HALF), left)
+    # A height slice, an intensity filter and a replay part of the way each leave the rest alone.
+    above = {**LEFT_HALF, 'planes': [[0, 0, 1, 0]]}
+    assert np.array_equal(chosen(above), left & (xyz[:, 2] >= 0))
+    assert np.array_equal(chosen({**LEFT_HALF, 'shades': [0.5, 1]}), left & (shade >= 127.5))
+    assert np.array_equal(chosen({**LEFT_HALF, 'shown': 1000}), left & (order < 1000))
+    # Taken away again, and turned about.
+    assert np.array_equal(chosen(LEFT_HALF, {**above, 'op': 'take'}), left & (xyz[:, 2] < 0))
+    invert = {'op': 'invert', 'planes': [], 'shades': [0, 1], 'shown': None}
+    assert np.array_equal(chosen(LEFT_HALF, invert), ~left)
+    # A shape with a bite out of it.
+    bite = {**LEFT_HALF, 'polygon': [[-1, -1], [1, -1], [1, 1], [0, 0], [-1, 1]]}
+    assert np.array_equal(chosen(bite), xyz[:, 1] < np.abs(xyz[:, 0]))
 
 
 def test_level_rotation_is_the_smallest_turn_to_up():
@@ -290,7 +325,7 @@ def test_interface_finish_flow(server, tmp_path):
     write_pcd(str(tmp_path / 'one.pcd'), p)
     _, j = api.call('jobs', 'POST')
     job = j['id']
-    status, _ = api.call(f'jobs/{job}/trim', 'POST', {'strength': 'normal'})
+    status, _ = api.call(f'jobs/{job}/find', 'POST', {'what': 'strays'})
     assert status == 409                                      # nothing merged yet
     with open(tmp_path / 'one.pcd', 'rb') as f:
         assert serving.request(api.app, f'/api/jobs/{job}/files/f1', 'PUT', f.read(),
@@ -298,17 +333,29 @@ def test_interface_finish_flow(server, tmp_path):
     assert api.call(f'jobs/{job}/run', 'POST', {'order': ['f1']})[0] == 200
     s = api.wait(job)
     assert s['state'] == 'done' and len(s['stages']) == 1
-    assert api.call(f'jobs/{job}/removed.bin')[0] == 404
+    assert api.call(f'jobs/{job}/found.bin')[0] == 404
+    assert api.call(f'jobs/{job}/drop', 'POST', {'level': 'normal'})[0] == 409
     assert api.call(f'jobs/{job}/mesh.json')[0] == 404
     assert api.call(f'jobs/{job}/undo', 'POST')[0] == 409
-    assert api.call(f'jobs/{job}/trim', 'POST', {'strength': 'max'})[0] == 400
+    assert api.call(f'jobs/{job}/find', 'POST', {'what': 'people'})[0] == 400
     assert api.call(f'jobs/{job}/walls', 'POST', {'detail': 'huge'})[0] == 400
 
-    assert api.call(f'jobs/{job}/trim', 'POST', {'strength': 'strong'})[0] == 200
+    # A scan with no path has no ghosts to find, and says why.
+    assert api.call(f'jobs/{job}/find', 'POST', {'what': 'ghosts'})[0] == 200
     s = api.wait(job)
-    assert s['state'] == 'done' and s['task'] == 'trim' and len(s['stages']) == 2
-    removed = api.call(f'jobs/{job}/removed.bin')[1]
-    assert len(removed) == 12 * s['stages'][1]['info']['removed_shown']
+    assert s['state'] == 'failed' and 'path' in s['error'] and len(s['stages']) == 1
+
+    assert api.call(f'jobs/{job}/find', 'POST', {'what': 'strays'})[0] == 200
+    s = api.wait(job)
+    assert s['state'] == 'done' and len(s['stages']) == 1     # only looked for
+    found = np.frombuffer(api.call(f'jobs/{job}/found.bin')[1], np.uint8)
+    assert len(found) == api.call(f'jobs/{job}/view.json')[1]['shown']
+    assert api.call(f'jobs/{job}/drop', 'POST', {'level': 'max'})[0] == 400
+    assert api.call(f'jobs/{job}/drop', 'POST', {'level': 'strong'})[0] == 200
+    s = api.wait(job)
+    assert s['state'] == 'done' and s['stages'][1]['kind'] == 'strays'
+    assert s['stages'][1]['info']['removed'] >= np.count_nonzero(found & 4) > 0
+    assert api.call(f'jobs/{job}/found.bin')[0] == 404        # they were the last stage's
 
     assert api.call(f'jobs/{job}/walls', 'POST', {'detail': 'coarse'})[0] == 200
     s = api.wait(job)
@@ -320,9 +367,32 @@ def test_interface_finish_flow(server, tmp_path):
     assert api.call(f'jobs/{job}/undo', 'POST')[0] == 200     # the walls
     _, s = api.call(f'jobs/{job}')
     assert len(s['stages']) == 2 and not s['stages'][1]['walls']
-    assert api.call(f'jobs/{job}/undo', 'POST')[0] == 200     # the trim
+    assert api.call(f'jobs/{job}/undo', 'POST')[0] == 200     # the strays
     _, s = api.call(f'jobs/{job}')
     assert len(s['stages']) == 1
+
+    # Cut at a share of the timeline: with no path, of the points in the order they came.
+    assert api.call(f'jobs/{job}/cut', 'POST', {'from': 0.5, 'to': 0.5})[0] == 400
+    assert api.call(f'jobs/{job}/cut', 'POST', {'to': 2})[0] == 400
+    assert api.call(f'jobs/{job}/cut', 'POST', {})[0] == 400
+    assert api.call(f'jobs/{job}/cut', 'POST', {'to': 0.5})[0] == 200
+    s = api.wait(job)
+    assert s['state'] == 'done' and s['task'] == 'cut' and s['stages'][1]['kind'] == 'cut'
+    cut = s['stages'][1]['info']
+    assert cut['by'] == 'order' and abs(cut['kept'] - cut['points'] / 2) <= 1
+
+    # Delete what an outline takes in: the left half of clip space, where x is the map's own.
+    view = api.call(f'jobs/{job}/view.json')[1]
+    half = {**LEFT_HALF, 'matrix': (np.diag([0.01, 0.01, 0.01, 1])).ravel().tolist()}
+    assert api.call(f'jobs/{job}/area', 'POST', {'outlines': []})[0] == 400
+    assert api.call(f'jobs/{job}/area', 'POST',
+                    {'outlines': [{**half, 'matrix': [1, 2]}]})[0] == 400
+    assert api.call(f'jobs/{job}/area', 'POST', {'outlines': [half]})[0] == 200
+    s = api.wait(job)
+    assert s['state'] == 'done' and s['stages'][2]['kind'] == 'area'
+    area = s['stages'][2]['info']
+    left = api.call(f'jobs/{job}/view.json')[1]
+    assert left['min'][0] >= 0 > view['min'][0] and left['total'] == area['kept']
 
     assert api.call(f'jobs/{job}/save', 'POST', {'name': '../escape'})[0] == 400
     assert api.call(f'jobs/{job}/save', 'POST', {'name': 'cave_1'})[0] == 200
@@ -331,4 +401,6 @@ def test_interface_finish_flow(server, tmp_path):
     assert sorted(os.listdir(out_root / 'cave_1')) == ['cave_1.pcd', 'cave_1.ply', 'report.json']
     report = json.load(open(out_root / 'cave_1' / 'report.json'))
     assert report['scans'] == ['one.pcd'] and report['trims'] == [] and report['walls'] is None
+    assert report['edits'] == [{'kind': 'cut', **cut}, {'kind': 'area', **area}]
+    assert report['points'] == area['kept']
     assert api.call(f'jobs/{job}/save', 'POST', {'name': 'cave_1'})[0] == 409

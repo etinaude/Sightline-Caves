@@ -69,14 +69,16 @@ const ROUND = /* glsl */ `
   if (dot(c, c) > 0.25) discard;
 `;
 
+const MARKED = 'vec3(1.0, 0.302, 0.239)'; // $removed in variables.scss
+
 const POINTS_VERTEX = /* glsl */ `
 #include <common>
 #include <clipping_planes_pars_vertex>
 attribute float intensity;
 attribute float source;
 attribute float fit;
-uniform vec4 uFixed;       // a fixed colour when alpha > 0: the trimmed points
-uniform float uSizeMul;
+attribute float marked;    // about to be deleted: red (0 without the attribute)
+uniform bool uMarking;     // some are
 uniform float uReveal;     // playing the scan: how many points are drawn (the draw range's)
 uniform float uFresh;      // and how many of the newest of those show brighter (0: none)
 varying vec3 vColour;
@@ -85,15 +87,18 @@ ${POINT_SIZE}
 ${KEEP}
 void main() {
   ${HIDE}
-  vColour = uFixed.a > 0.0 ? uFixed.rgb : colourOf(position, intensity, source, fit);
-  if (uFresh > 0.0 && uFixed.a == 0.0) {
+  vColour = colourOf(position, intensity, source, fit);
+  // The height colours have a red of their own, so what stays is greyed.
+  if (uMarking) vColour = vec3(0.12 + 0.5 * dot(vColour, vec3(0.30, 0.59, 0.11)));
+  if (marked > 0.0) vColour = ${MARKED};
+  if (uFresh > 0.0 && marked == 0.0) {
     // Points are in the order they were recorded, so the last drawn are the newest.
     float age = clamp((uReveal - float(gl_VertexID)) / uFresh, 0.0, 1.0);
     vColour = mix(vec3(0.80, 1.00, 0.96), vColour, age * age);
   }
   vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mvPosition;
-  gl_PointSize = pointSize(mvPosition) * uSizeMul;
+  gl_PointSize = pointSize(mvPosition) + (marked > 0.0 ? 1.5 : 0.0);
   #include <clipping_planes_vertex>
 }
 `;
@@ -177,6 +182,7 @@ export function sharedUniforms() {
 		uOrtho: { value: 0 },
 		uReveal: { value: 0 },
 		uFresh: { value: 0 },
+		uMarking: { value: false },
 		uKeep: { value: new THREE.Vector2(0, 1) }
 	};
 }
@@ -186,15 +192,9 @@ export function disposeShared(u: SharedT) {
 	u.tPalette.value.dispose();
 }
 
-// fixed: one colour for every point (the trimmed ones), instead of colouring them.
-export function pointsMaterial(u: SharedT, planes: THREE.Plane[], fixed: number | null = null) {
-	const c = new THREE.Color(fixed ?? 0);
+export function pointsMaterial(u: SharedT, planes: THREE.Plane[]) {
 	return new THREE.ShaderMaterial({
-		uniforms: {
-			...u,
-			uFixed: { value: new THREE.Vector4(c.r, c.g, c.b, fixed === null ? 0 : 1) },
-			uSizeMul: { value: fixed === null ? 1 : 1.6 }
-		},
+		uniforms: { ...u },
 		vertexShader: POINTS_VERTEX,
 		fragmentShader: POINTS_FRAGMENT,
 		clipping: true,

@@ -1,12 +1,13 @@
 <script lang="ts">
 	// Finishing the map being edited (a new merge, or a scan from the library), and saving it.
+	import { cleanup } from '#lib/cleanup.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
 	import Progress from '#lib/components/Progress.svelte';
 	import { tip } from '#lib/keys.ts';
 	import { savedId } from '#lib/library.svelte.ts';
 	import { isMerge, session } from '#lib/session.svelte.ts';
 	import { tools } from '#lib/tools.svelte.ts';
-	import type { StageT, TrimInfoT } from '#lib/types/types.ts';
+	import type { CleanupT, StageT } from '#lib/types/types.ts';
 	import { view } from '#lib/view.svelte.ts';
 
 	let { stage }: { stage: StageT } = $props();
@@ -14,65 +15,75 @@
 	let job = $derived(session.job);
 	let stages = $derived(job.stages ?? []);
 	let busy = $derived(job.state === 'running');
-	let stepRunning = $derived(busy && !isMerge(job));
-	let trims = $derived(stages.filter((s) => s.kind === 'trim').length);
-	let trim = $derived(stage.kind === 'trim' ? stage.info : null);
+	// A clean-up's progress is in its bar, over the view.
+	let stepRunning = $derived(busy && !isMerge(job) && !cleanup.kind);
 	let walls = $derived(stage.walls.at(-1));
 	let stale = $derived(!walls && stages.slice(0, -1).some((s) => s.walls.length));
-	// Only this session's steps: not the walls a scan from the library came with.
-	let ownWalls = $derived(stage.walls.length - (stages.length === 1 ? session.carriedWalls : 0));
-	let undoable = $derived(ownWalls > 0 ? 'walls' : stages.length > 1 ? 'trim' : null);
 
-	function trimText(i: TrimInfoT) {
-		const share = i.removed / i.points;
-		const n = (x: number) => x.toLocaleString();
-		return (
-			`${trims > 1 ? `Trim ${trims}: removed` : 'Removed'} ${n(i.removed)} of ${n(i.points)} ` +
-			`points (${(100 * share).toFixed(share < 0.001 ? 3 : 2)}%): ${n(i.alone)} alone, ` +
-			`${n(i.off_surface)} just off surfaces, ${n(i.clump_points)} in ${i.clumps} floating ` +
-			`clump${i.clumps === 1 ? '' : 's'}.`
-		);
-	}
+	// Icons as SVG paths on a 24 px grid, drawn with a stroke.
+	const CLEANERS: {
+		kind: CleanupT;
+		label: string;
+		title: string;
+		icon: string;
+		run: () => void;
+	}[] = [
+		{
+			kind: 'strays',
+			label: 'Strays',
+			title: 'Find stray points: dust, mist, small floating clumps',
+			icon: 'M3 20c4-5 7-5 10-3s5 1 8-2M6 6h.01M11 9h.01M16 5h.01M19 9h.01M8 12h.01',
+			run: () => cleanup.find('strays')
+		},
+		{
+			kind: 'ghosts',
+			label: 'Ghosts',
+			title: tip('ghosts', 'Find ghosts: people walking by, walls drawn twice'),
+			icon: 'M5 20V10a7 7 0 0 1 14 0v10l-2.5-2-2.2 2-2.3-2-2.3 2-2.2-2zM9.5 10.5h.01M14.5 10.5h.01',
+			run: () => cleanup.find('ghosts')
+		},
+		{
+			kind: 'area',
+			label: 'Area',
+			title: tip('area'),
+			icon: 'M12 4c5 0 9 2.4 9 5.5S17 15 12 15 3 12.6 3 9.5 7 4 12 4zM7 14c-2.5 1.5.5 3-1 4.5S4 20 4 21',
+			run: () => cleanup.area()
+		}
+	];
+	const NAMES = { merge: '', strays: 'Strays', ghosts: 'Ghosts', area: 'Area', cut: 'Time' };
 </script>
 
 <section>
 	<div class="head">
 		<h2>Finish the map</h2>
-		{#if undoable}
-			<button class="undo" disabled={busy} onclick={() => session.undo()}>
-				↶ {undoable === 'walls' ? 'Undo walls' : 'Undo trim'}
+		{#if session.undoable}
+			<button class="undo" disabled={busy} title={tip('undo')} onclick={() => cleanup.undo()}>
+				↶ Undo {session.undoable}
 			</button>
 		{/if}
 	</div>
 	<div class="step">
-		<div class="step-row">
-			<button
-				disabled={busy}
-				title="Removes stray points: dust and mist, ghosts off edges, small floating clumps. They show in red until you save."
-				onclick={() => session.runStep('trim', { strength: session.trimStrength })}
-			>
-				Trim outliers
-			</button>
-			<select bind:value={session.trimStrength} disabled={busy} aria-label="How much to trim">
-				<option value="light">Light</option>
-				<option value="normal">Normal</option>
-				<option value="strong">Strong</option>
-			</select>
+		<div class="cleaners">
+			{#each CLEANERS as c (c.kind)}
+				{@const blind = c.kind === 'ghosts' && !view.route}
+				<button
+					class:on={cleanup.kind === c.kind}
+					aria-pressed={cleanup.kind === c.kind}
+					disabled={busy || blind}
+					title={blind ? 'This scan has no path saved, which ghosts are found by' : c.title}
+					onclick={c.run}
+				>
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d={c.icon} /></svg>
+					{c.label}
+				</button>
+			{/each}
 		</div>
-		{#if trim}
-			<p class="status removed">{trimText(trim)}</p>
-			{#if trim.removed > 0}
-				<label class="row">
-					<span>
-						<input
-							type="checkbox"
-							checked={view.showRemoved}
-							onchange={(e) => view.setShowRemoved(e.currentTarget.checked)}
-						/>
-						Show the removed points
-					</span>
-				</label>
-			{/if}
+		{#if stages.length > 1}
+			<ul class="done">
+				{#each stages.slice(1) as s, i (i)}
+					<li>{NAMES[s.kind]} <span>−{(s.info?.removed ?? 0).toLocaleString()}</span></li>
+				{/each}
+			</ul>
 		{/if}
 	</div>
 
@@ -96,7 +107,7 @@
 				Walls: {walls.triangles.toLocaleString()} triangles, {Math.round(walls.spacing_m * 100)} cm detail.
 			</p>
 		{:else if stale}
-			<p class="status stale">The walls were made before this trim; make them again to match.</p>
+			<p class="status stale">The walls were made before this; make them again to match.</p>
 		{/if}
 	</div>
 
@@ -222,6 +233,53 @@
 		font-size: 12.5px;
 	}
 
+	.cleaners {
+		display: grid;
+		grid-template-columns: repeat(3, 1fr);
+		gap: 8px;
+
+		button {
+			display: flex;
+			flex-direction: column;
+			align-items: center;
+			gap: 4px;
+			padding: 9px 4px 7px;
+
+			&.on {
+				border-color: $removed;
+				background: rgba($removed, 0.14);
+			}
+		}
+
+		svg {
+			width: 22px;
+			height: 22px;
+			fill: none;
+			stroke: currentColor;
+			stroke-width: 1.7;
+			stroke-linecap: round;
+			stroke-linejoin: round;
+		}
+	}
+
+	.done {
+		list-style: none;
+		margin: 8px 0 0;
+		padding: 0;
+		font-size: 12.5px;
+		line-height: 1.6;
+		color: $muted;
+
+		li {
+			display: flex;
+			justify-content: space-between;
+		}
+
+		span {
+			font-variant-numeric: tabular-nums;
+		}
+	}
+
 	.step-row {
 		display: flex;
 		gap: 8px;
@@ -242,16 +300,6 @@
 		font-size: 12.5px;
 		line-height: 1.45;
 		margin: 6px 0 0;
-
-		&.removed::before {
-			content: '';
-			display: inline-block;
-			width: 9px;
-			height: 9px;
-			border-radius: 50%;
-			background: $removed;
-			margin-right: 6px;
-		}
 
 		&.stale {
 			color: $warn;

@@ -1,10 +1,13 @@
 <script lang="ts">
 	// The 3D view and everything drawn over it. Its keys work on every page with a map.
-	import { onMount, type Snippet } from 'svelte';
+	import { onMount, untrack, type Snippet } from 'svelte';
+	import CleanupBar from '#lib/components/CleanupBar.svelte';
+	import Lasso from '#lib/components/Lasso.svelte';
 	import Overlay from '#lib/components/Overlay.svelte';
 	import PhotoViewer from '#lib/components/PhotoViewer.svelte';
 	import RangeBar from '#lib/components/RangeBar.svelte';
 	import Timeline from '#lib/components/Timeline.svelte';
+	import { cleanup } from '#lib/cleanup.svelte.ts';
 	import { BINDINGS, KEYS, typing, type KeyIdT } from '#lib/keys.ts';
 	import { EDITOR } from '#lib/mode.ts';
 	import { phone } from '#lib/phone.svelte.ts';
@@ -25,11 +28,12 @@
 		children?: Snippet; // shown until there's a map
 	} = $props();
 
-	let canvas: HTMLCanvasElement;
+	let canvas = $state.raw<HTMLCanvasElement>();
 	let help = $state(false);
+	const EDITING: string[] = ['level', 'ghosts', 'area', 'delete', 'undo']; // keys for an edit only
 
 	onMount(() => {
-		view.attach(canvas, onerror);
+		view.attach(canvas!, onerror);
 		return () => view.detach();
 	});
 
@@ -37,6 +41,11 @@
 	$effect(() => view.setLeftInset(inset));
 	// A phone has no room for the axes beside the side bar, and Plan and Elevation do their job.
 	$effect(() => view.setGizmo(!phone.on));
+
+	// Out of the Edit tab, nothing stays marked to delete.
+	$effect(() => {
+		if (!tools.canEdit) untrack(() => cleanup.clear());
+	});
 
 	// What a tool wants tapped, on a phone: the keys in HINTS aren't there.
 	const TAP: Partial<Record<keyof typeof HINTS, string>> = {
@@ -104,9 +113,8 @@
 
 	let bar = $derived(view.scale ? niceLength(view.scale, 120) : null);
 	let hint = $derived.by(() => {
-		if (tools.tool === 'none') return null;
 		const text = HINTS[tools.tool];
-		return tools.tool === 'level' ? `${tools.levelPoints.length} of 3 · ${text}` : text;
+		return text && tools.tool === 'level' ? `${tools.levelPoints.length} of 3 · ${text}` : text;
 	});
 
 	// A marker's photos, while open, take only ← → and Esc.
@@ -117,6 +125,13 @@
 				tools.stepPhoto(e.key === 'ArrowLeft' ? -1 : 1);
 			else return;
 			e.preventDefault();
+			return;
+		}
+		if (e.key === 'z' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !typing(e)) {
+			if (tools.canEdit) {
+				e.preventDefault();
+				cleanup.undo();
+			}
 			return;
 		}
 		if (view.flying || e.ctrlKey || e.metaKey || e.altKey || typing(e)) return;
@@ -139,7 +154,7 @@
 		const actions: Partial<Record<KeyIdT, () => void>> = {
 			help: () => (help = !help),
 			panel: ontogglepanel,
-			escape: () => (help ? (help = false) : tools.escape()),
+			escape: () => (help ? (help = false) : cleanup.escape() || tools.escape()),
 			...(map && {
 				reset: () => view.resetView(),
 				fly: () => view.startFlying(),
@@ -151,6 +166,9 @@
 				section: () => tools.use('section'),
 				marker: () => tools.use('marker'),
 				level: () => tools.use('level'),
+				ghosts: () => cleanup.find('ghosts'),
+				area: () => cleanup.area(),
+				delete: () => cleanup.delete(),
 				finish: () => tools.finish(),
 				back: () => tools.back()
 			})
@@ -164,7 +182,11 @@
 
 <svelte:window onkeydown={keydown} />
 
-<canvas bind:this={canvas} style:cursor={tools.tool === 'none' ? 'auto' : 'crosshair'}></canvas>
+<canvas
+	bind:this={canvas}
+	class:lasso={tools.tool === 'area'}
+	style:cursor={tools.tool === 'none' || tools.tool === 'area' ? null : 'crosshair'}
+></canvas>
 
 {#if !view.header}{@render children?.()}{/if}
 
@@ -173,6 +195,10 @@
 	<PhotoViewer />
 	<RangeBar />
 	<Timeline {inset} />
+	{#if tools.canEdit}
+		<CleanupBar {inset} />
+		{#if tools.tool === 'area' && canvas}<Lasso {canvas} />{/if}
+	{/if}
 	<div class="top" style:left="{phone.on ? 64 : inset}px">
 		{#each chips as chip (chip.text)}
 			<span class="chip">
@@ -240,7 +266,7 @@
 		<h2>Keys</h2>
 		<dl>
 			{#each Object.entries(KEYS) as [id, k] (id)}
-				{#if (id !== 'marker' || tools.canMark) && (id !== 'level' || tools.canLevel)}
+				{#if (id !== 'marker' || tools.canMark) && (!EDITING.includes(id) || tools.canEdit)}
 					<dt><kbd>{k.keys}</kbd></dt>
 					<dd>{k.what}</dd>
 				{/if}
@@ -255,7 +281,15 @@
 				by it
 			</dd>
 			<dt><kbd>Timeline</kbd></dt>
-			<dd>Click or drag to go to a moment of the scan</dd>
+			<dd>
+				Click or drag to go to a moment of the scan{tools.canEdit
+					? ' · drag an end in to cut it off'
+					: ''}
+			</dd>
+			{#if tools.canEdit}
+				<dt><kbd>Area</kbd></dt>
+				<dd>Drag to draw · Alt takes away · right-drag turns</dd>
+			{/if}
 		</dl>
 	</div>
 {/if}
@@ -271,6 +305,14 @@
 		height: 100%;
 		display: block;
 		outline: none;
+
+		// A loop with its tail at the spot it draws from.
+		&.lasso {
+			cursor:
+				url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' fill='none' stroke-linecap='round'%3E%3Cg stroke='%23000' stroke-width='4'%3E%3Cellipse cx='16' cy='9' rx='9' ry='5.5'/%3E%3Cpath d='M9 13c-3 2 1 4-1 6s-4 2-6 7'/%3E%3C/g%3E%3Cg stroke='%23fff' stroke-width='2'%3E%3Cellipse cx='16' cy='9' rx='9' ry='5.5'/%3E%3Cpath d='M9 13c-3 2 1 4-1 6s-4 2-6 7'/%3E%3C/g%3E%3C/svg%3E")
+					2 26,
+				crosshair;
+		}
 	}
 
 	.top {

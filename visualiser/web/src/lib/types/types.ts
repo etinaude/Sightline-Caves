@@ -1,7 +1,8 @@
 // What edit.sh's server sends (server.py's Job.status() and the files it serves).
 import type { CloudInfoT, InfoT } from '#lib/info.ts';
 
-export type TaskT = 'merge' | 'trim' | 'walls' | 'save';
+export type TaskT = 'merge' | 'find' | 'drop' | 'area' | 'cut' | 'walls' | 'save';
+export type CleanupT = 'strays' | 'ghosts' | 'area' | 'cut'; // what a step took out of the map
 export type JobStateT = 'idle' | 'running' | 'done' | 'failed' | 'cancelled';
 
 export type FitT = {
@@ -30,14 +31,10 @@ export type ResultT = {
 	warnings?: string[];
 };
 
-export type TrimInfoT = {
-	points: number;
+export type RemovedT = {
+	points: number; // before
 	kept: number;
 	removed: number;
-	alone: number;
-	off_surface: number;
-	clump_points: number;
-	clumps: number;
 };
 
 export type WallsInfoT = {
@@ -47,8 +44,8 @@ export type WallsInfoT = {
 
 // The merged map, then each trim of it.
 export type StageT = {
-	kind: 'merge' | 'trim';
-	info: TrimInfoT | null;
+	kind: 'merge' | CleanupT;
+	info: RemovedT | null;
 	walls: WallsInfoT[];
 };
 
@@ -195,7 +192,8 @@ export type CloudMarkerT = Omit<SavedMarkerT, 'photos'> & { photos?: CloudFileT[
 // A final scan's report.json: its merge's report, and what was done to it after.
 export type ScanReportT = ReportT & {
 	merge?: ReportT | null;
-	trims?: TrimInfoT[];
+	trims?: RemovedT[]; // strays
+	edits?: (RemovedT & { kind: CleanupT })[]; // and the rest
 	walls?: WallsInfoT | null;
 };
 

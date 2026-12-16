@@ -125,6 +125,13 @@ def fit_summary(pos, source, dist, n_scans, centre):
     return {'scans': scans, 'worst': worst, 'worst_cm': worst_cm}
 
 
+def shown(n, max_points=MAX_POINTS):
+    """Which of a map's n points its view shows, in order: an index into them."""
+    if n <= max_points:
+        return slice(None)
+    return np.sort(np.random.default_rng(0).choice(n, max_points, replace=False))
+
+
 def build(xyz, intensity, source, labels, max_points=MAX_POINTS, centre=None, log=progress.quiet,
           time=None, path=None):
     """centre: keep an earlier view's, so the camera stays put when the map is trimmed. time and
@@ -135,7 +142,7 @@ def build(xyz, intensity, source, labels, max_points=MAX_POINTS, centre=None, lo
     if source is None:
         source = np.zeros(n, np.uint8)
     if n > max_points:
-        idx = np.sort(np.random.default_rng(0).choice(n, max_points, replace=False))
+        idx = shown(n, max_points)
         xyz, intensity, source = xyz[idx], intensity[idx], source[idx]
         time = None if time is None else time[idx]
     lo, hi = xyz.min(0), xyz.max(0)

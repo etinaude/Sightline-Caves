@@ -1,7 +1,12 @@
-"""Finishing a merged map: trimming stray points, and making walls (a surface mesh).
+"""Finishing a merged map: cleaning it up, and making walls (a surface mesh).
 
-trim() finds the strays: isolated points (dust, mist, ghost points trailing off edges) and
-small clumps floating free of the main map (a person walking past, a reflection).
+Cleaning up takes points out in one of four ways, each shown in the interface before it's done:
+  - strays, trim(): isolated points (dust, mist, ghost points trailing off edges) and small clumps
+    floating free of the main map (a person walking past, a reflection);
+  - ghosts (ghosts.py): what moved away, and walls drawn twice where the tracking drifted;
+  - an area, inside(): what outlines drawn on the view take in, say the garden seen through a
+    window;
+  - a stretch of time, cut(): the end of a scan where the tracking went bad, or its start.
 
 walls() makes a triangle mesh of the surfaces with screened Poisson reconstruction. Poisson
 needs every point's normal to face the same way, here out of the rock into the open space, so
@@ -9,13 +14,23 @@ each normal is turned by a free-space test (orient()). The mesh is then cut back
 are points, so it doesn't invent walls across openings and unscanned gaps.
 
 The interface runs each step as a subprocess (so it can be cancelled):
-    finish.py trim  MAP OUT_DIR --strength normal --base-view VIEW_DIR --json
+    finish.py find  MAP OUT_DIR --what strays|ghosts --view VIEW_DIR --json
+    finish.py drop  MAP OUT_DIR --found FIND_DIR --level LEVEL --base-view VIEW_DIR --json
+    finish.py area  MAP OUT_DIR --outlines outlines.json --view VIEW_DIR --base-view VIEW_DIR --json
+    finish.py cut   MAP OUT_DIR [--from SHARE] [--to SHARE] --base-view VIEW_DIR --json
     finish.py walls MAP OUT_DIR --detail normal --base-view VIEW_DIR --json
     finish.py save  MAP DEST_DIR --name NAME [--walls walls.ply] [--report report.json]
                     [--markers markers.json [--photos PHOTO_DIR]] --json
 
+find only looks: found.bin has a byte for each point the view shows, for the page to colour them
+by, and found.npy one for every point, for drop. For ghosts it's how surely each is one (0-255);
+for strays, which strengths take it (STRENGTHS[i] is bit i).
+
+--view is the view the page shows now; --base-view the first one, whose centre they all keep.
+
 A map's path (where the scanner went) and its points' times (track.py) go along with the points:
-a trim keeps the times of the points it keeps, and a save levels the path with the map.
+the kept points keep their times, a cut keeps its part of the path, and a save levels the path
+with the map.
 """
 
 import argparse
@@ -27,6 +42,7 @@ import sys
 import numpy as np
 
 import cloudio
+import ghosts
 import info as scaninfo
 import progress
 import track
@@ -169,8 +185,23 @@ def clumps(points, weight, link, core, share):
     return out
 
 
-def trim(xyz, strength='normal', log=progress.quiet):
-    """Which points to keep (bool mask), and counts of what goes, for the given strength."""
+def _spread(xyz, log=progress.quiet):
+    """What trim() judges by, the same for every strength: one point per TEST_CELL cube, the cube
+    each point is in, and those points' nearest neighbours and how far they are (or None, None)."""
+    # The tests run on one point per TEST_CELL cube, and every point goes with its cube: raw
+    # lidar maps bunch points along scan lines, which would make neighbour distances meaningless.
+    first, cube = _cubes(xyz, TEST_CELL)
+    rep = xyz[first]
+    log('Measuring how far apart the points are', 0.1)
+    if len(rep) <= NEIGHBOURS:
+        return rep, cube, None, None
+    nbr, d2 = cloudio.knn(rep, rep, NEIGHBOURS + 1)   # the first is the point itself
+    return rep, cube, nbr, np.sqrt(np.maximum(d2[:, 1:], 0))
+
+
+def trim(xyz, strength='normal', log=progress.quiet, spread=None):
+    """Which points to keep (bool mask), and counts of what goes, for the given strength. spread:
+    _spread(xyz), when it's wanted at several strengths."""
     if strength not in TRIM:
         raise ValueError(f'strength must be one of {", ".join(STRENGTHS)}')
     p = TRIM[strength]
@@ -181,16 +212,10 @@ def trim(xyz, strength='normal', log=progress.quiet):
     if n <= NEIGHBOURS:
         info['kept'] = n
         return keep, info
-    # The tests run on one point per TEST_CELL cube, and every point goes with its cube: raw
-    # lidar maps bunch points along scan lines, which would make neighbour distances meaningless.
-    first, cube = _cubes(xyz, TEST_CELL)
-    rep = xyz[first]
+    rep, cube, nbr, dist = spread or _spread(xyz, log)
     far_r = max(p['far_r'], 3 * viewdata.spacing(rep))
-    log('Measuring how far apart the points are', 0.1)
     stray = np.zeros(len(rep), bool)
-    if len(rep) > NEIGHBOURS:
-        nbr, d2 = cloudio.knn(rep, rep, NEIGHBOURS + 1)   # the first is the point itself
-        dist = np.sqrt(np.maximum(d2[:, 1:], 0))
+    if nbr is not None:
         alone = dist[:, p['far_n'] - 1] > far_r
         stray |= alone
         if p['ratio']:
@@ -200,7 +225,6 @@ def trim(xyz, strength='normal', log=progress.quiet):
             stray |= off
             info['off_surface'] = int(np.count_nonzero(off[cube]))
         info['alone'] = int(np.count_nonzero(alone[cube]))
-        del nbr, d2, dist
 
     log(f'Looking for floating clumps (more than {p["link"] * 100:.0f} cm from the rest)', 0.6)
     idx = np.nonzero(~stray)[0]
@@ -341,7 +365,7 @@ def walls(xyz, detail='normal', log=progress.quiet):
                                  'oriented_by_test': round(float(decided), 3)}
 
 
-MAX_REMOVED_SHOWN = 1_000_000
+LEAST_LEFT = 100               # points a clean-up must leave
 
 
 class FinishError(Exception):
@@ -399,40 +423,196 @@ def _base_view(directory):
         return json.load(f)
 
 
-def run_trim(args, log):
-    xyz, intensity, source, times, route = _read(args.map, log)
-    log(f'Read {len(xyz):,} points', 0.05)
-    keep, info = trim(xyz, args.strength, log)
-    if info['kept'] < 100:
-        raise FinishError('Trimming would leave almost nothing; try a lighter setting.')
-    os.makedirs(args.out, exist_ok=True)
-    log('Writing the trimmed map', 0.85)
+def cut(n, times, route, start=None, end=None):
+    """Which of n points to keep when the map is cut to the part of its timeline from share start
+    to share end (0-1; None: from its beginning, to its end), the path kept with them, and info.
+    With a path, the shares are of the recording's time, so the scanner's path is cut too; without,
+    they're of the points in the order they were recorded. Either way as the viewer's timeline
+    shows it."""
+    if start is None and end is None:
+        raise FinishError('Say where to cut.')
+    lo, hi = 0.0 if start is None else start, 1.0 if end is None else end
+    if not 0 <= lo < hi <= 1:
+        raise FinishError('The cut must leave some of the timeline.')
+    info = {'by': 'order', 'from': start, 'to': end}
+    timed = route is not None and times is not None and np.isfinite(times).any()
+    if not timed:
+        i = np.arange(n)
+        keep = (i >= np.floor(lo * n)) & (i < np.ceil(hi * n))
+    else:
+        t = track.filled(times)
+        t0, t1 = float(route.time.min()), float(route.time.max())
+        a, b = t0 + lo * (t1 - t0), t0 + hi * (t1 - t0)
+        # As the timeline counts them: a point is in once the scan it came in is (track.for_view).
+        keep = np.ones(n, bool)
+        if start is not None:
+            keep &= t > a + track.TIME_SLACK
+        if end is not None:
+            keep &= t <= b + track.TIME_SLACK
+        rows = (route.time >= a - track.TIME_SLACK) & (route.time <= b + track.TIME_SLACK)
+        route = track.Path(route.time[rows], route.xyz[rows], route.segment[rows]) \
+            if rows.any() else None
+        info.update(by='time', from_s=round(a - t0, 1) if start is not None else None,
+                    to_s=round(b - t0, 1) if end is not None else None,
+                    length_s=round(t1 - t0, 1))
+    return keep, route, info
+
+
+def inside(xyz, shade, order, outlines):
+    """Which points the outlines drawn on the view take in, one after another (bool mask). xyz:
+    relative to the view's centre, as float32: what the page has, so it and this agree on every
+    point. shade: intensity 0-255, or None; order: how many points the view shows before each.
+
+    Each outline is as area.ts makes it: 'op' ('add', 'take', or 'invert', which has no polygon),
+    'matrix' (column-major, from xyz to clip space), 'polygon' ([x, y] corners in clip space), and
+    what was hidden as it was drawn, which it leaves alone: 'planes' ([x, y, z, w], hiding where
+    negative), 'shades' ([low, high] intensities shown, 0-1) and 'shown' (points shown, in order,
+    or null for all)."""
+    chosen = np.zeros(len(xyz), bool)
+    xyz = xyz.astype(np.float64)
+    for o in outlines:
+        seen = np.ones(len(xyz), bool)
+        for x, y, z, w in o['planes']:
+            seen &= xyz @ (x, y, z) + w >= 0
+        if shade is not None:
+            low, high = o['shades']
+            seen &= (shade / 255 >= low) & (shade / 255 <= high)
+        if o['shown'] is not None:
+            seen &= order < o['shown']
+        if o['op'] == 'invert':
+            chosen ^= seen
+            continue
+        m = np.asarray(o['matrix'], np.float64).reshape(4, 4).T
+        i = np.flatnonzero(seen)
+        clip = xyz[i] @ m[:3, :3].T + m[:3, 3]
+        w = xyz[i] @ m[3, :3] + m[3, 3]
+        ahead = w > 0
+        i, at = i[ahead], clip[ahead] / w[ahead, None]
+        i = i[(np.abs(at[:, 2]) <= 1) & _within(at[:, 0], at[:, 1], o['polygon'])]
+        chosen[i] = o['op'] == 'add'
+    return chosen
+
+
+def _within(x, y, polygon):
+    """Which of the points x, y are in the polygon: those with an odd number of its edges to
+    their right."""
+    corners = np.asarray(polygon, np.float64)
+    low, high = corners.min(0), corners.max(0)
+    near = np.flatnonzero((x >= low[0]) & (x <= high[0]) & (y >= low[1]) & (y <= high[1]))
+    px, py = x[near], y[near]
+    odd = np.zeros(len(near), bool)
+    for (ax, ay), (bx, by) in zip(corners, np.roll(corners, 1, axis=0)):
+        if ay == by:
+            continue
+        odd ^= ((ay > py) != (by > py)) & (px < (bx - ax) * (py - ay) / (by - ay) + ax)
+    out = np.zeros(len(x), bool)
+    out[near] = odd
+    return out
+
+
+def _write_stage(args, cloud, keep, info, log, route=None):
+    """A new stage of the map into args.out: the kept points of cloud (_read's; points.pcd, with
+    their path, or `route` for another), their view, and info with the counts added."""
+    xyz, intensity, source, times, path = cloud
     n = len(xyz)
+    info.update(points=n, kept=int(keep.sum()), removed=int(n - keep.sum()))
+    if info['kept'] < LEAST_LEFT:
+        raise FinishError('That would leave almost nothing of the map.')
+    log('Writing the map', 0.5)
+    os.makedirs(args.out, exist_ok=True)
     inten = intensity if intensity is not None else np.zeros(n, np.float32)
     src = source if source is not None else np.zeros(n, np.uint8)
-    kept_times = None if times is None else times[keep]
+    times = None if times is None else times[keep]
+    path = route or path
     points = os.path.join(args.out, 'points.pcd')
-    cloudio.write_pcd(points, xyz[keep], inten[keep], src[keep], kept_times)
-    if route:
-        track.write(points, route)
+    cloudio.write_pcd(points, xyz[keep], inten[keep], src[keep], times)
+    if path:
+        track.write(points, path)
     base = _base_view(args.base_view)
     viewdata.write(args.out, xyz[keep], inten[keep], src[keep], base['labels'],
-                   centre=base['centre'], log=lambda m, p=None: log(m, 0.9), time=kept_times,
-                   path=route)
-    gone = xyz[~keep]
-    if len(gone) > MAX_REMOVED_SHOWN:
-        gone = gone[np.random.default_rng(0).choice(len(gone), MAX_REMOVED_SHOWN, False)]
-    with open(os.path.join(args.out, 'removed.bin'), 'wb') as f:
-        f.write((gone - np.asarray(base['centre'])).astype('<f4').tobytes())
-    info['removed'] = int(n - info['kept'])
-    info['removed_shown'] = int(len(gone))
-    with open(os.path.join(args.out, 'stage.json'), 'w') as f:
-        json.dump(info, f)
-    gone_pct = info['removed'] / n
-    log(f'Removed {info["removed"]:,} points ({gone_pct:.2%}): {info["alone"]:,} alone, '
-        f'{info["off_surface"]:,} just off surfaces, {info["clump_points"]:,} in '
-        f'{info["clumps"]} floating clumps', 0.98)
+                   centre=base['centre'], log=lambda m, p=None: log(m, 0.9), time=times,
+                   path=path)
+    log(f'Removed {info["removed"]:,} of {n:,} points ({info["removed"] / n:.2%})', 0.98)
     return info
+
+
+def _shown_points(directory, xyz):
+    """The index in xyz of each point the view in directory shows."""
+    header = _base_view(directory)
+    if header['total'] == len(xyz):
+        return np.arange(len(xyz))[viewdata.shown(len(xyz))]
+    # One file opened on its own is shown thinned (merge.py): each point's nearest is itself.
+    pos = np.fromfile(os.path.join(directory, 'view.bin'), '<f4', 3 * header['shown'])
+    near = cloudio.knn(xyz - np.asarray(header['centre']), pos.reshape(-1, 3), 1)[0]
+    return near[:, 0]
+
+
+def run_find(args, log):
+    xyz, _, _, times, route = _read(args.map, log)
+    log(f'Read {len(xyz):,} points', 0.05)
+    if args.what == 'strays':
+        found = np.zeros(len(xyz), np.uint8)
+        infos = {}
+        spread = _spread(xyz, log) if len(xyz) > NEIGHBOURS else None
+        for i, strength in enumerate(STRENGTHS):
+            keep, infos[strength] = trim(xyz, strength, lambda m, p=None: log(m, 0.4 + 0.2 * i),
+                                         spread)
+            found |= (~keep).astype(np.uint8) << i
+    else:
+        if route is None:
+            raise FinishError("Ghosts are found from where the scanner went, and this scan's "
+                              "path wasn't saved.")
+        found = np.round(255 * ghosts.score(xyz, track.filled(times), route, log)).astype(np.uint8)
+        infos = {}
+    os.makedirs(args.out, exist_ok=True)
+    np.save(os.path.join(args.out, 'found.npy'), found)
+    with open(os.path.join(args.out, 'found.bin'), 'wb') as f:
+        f.write(found[_shown_points(args.view, xyz)].tobytes())
+    info = {'what': args.what, 'infos': infos}
+    with open(os.path.join(args.out, 'found.json'), 'w') as f:
+        json.dump(info, f)
+    return info
+
+
+def run_drop(args, log):
+    cloud = _read(args.map, log)
+    found = np.load(os.path.join(args.found, 'found.npy'))
+    with open(os.path.join(args.found, 'found.json')) as f:
+        kind = json.load(f)
+    if len(found) != len(cloud[0]):
+        raise FinishError('The map has changed since: look for them again.')
+    if kind['what'] == 'strays':
+        if args.level not in STRENGTHS:
+            raise FinishError(f'The level must be one of {", ".join(STRENGTHS)}.')
+        keep = (found >> STRENGTHS.index(args.level)) & 1 == 0
+        info = kind['infos'][args.level]
+    else:
+        least = int(args.level)
+        keep = found < least
+        info = {'least': least}
+    return _write_stage(args, cloud, keep, info, log)
+
+
+def run_area(args, log):
+    cloud = _read(args.map, log)
+    xyz, intensity = cloud[:2]
+    with open(args.outlines) as f:
+        outlines = json.load(f)
+    centre = _base_view(args.base_view)['centre']
+    shade = None if intensity is None else viewdata.scale_intensity(intensity, intensity)
+    # A point is as far along as the points the view shows before it.
+    order = np.searchsorted(np.sort(_shown_points(args.view, xyz)), np.arange(len(xyz)))
+    gone = inside((xyz - np.asarray(centre)).astype('<f4'), shade, order, outlines)
+    if not gone.any():
+        raise FinishError('There are no points there.')
+    return _write_stage(args, cloud, ~gone, {'outlines': len(outlines)}, log)
+
+
+def run_cut(args, log):
+    cloud = _read(args.map, log)
+    xyz, _, _, times, route = cloud
+    keep, route, info = cut(len(xyz), times, route, args.start, args.end)
+    return _write_stage(args, cloud, keep, info, log, route)
 
 
 def run_walls(args, log):
@@ -563,11 +743,25 @@ def write_obj(path, vertices, triangles):
 def _parser():
     p = argparse.ArgumentParser(prog='finish.py', description=__doc__.split('\n\n')[0])
     sub = p.add_subparsers(dest='step', required=True)
-    t = sub.add_parser('trim', help='remove stray points')
-    t.add_argument('map')
-    t.add_argument('out')
-    t.add_argument('--strength', choices=STRENGTHS, default='normal')
-    t.add_argument('--base-view', required=True)
+    f = sub.add_parser('find', help='look for strays or ghosts, for drop')
+    f.add_argument('map')
+    f.add_argument('out')
+    f.add_argument('--what', choices=('strays', 'ghosts'), required=True)
+    d = sub.add_parser('drop', help='remove what find found')
+    d.add_argument('--found', metavar='DIR', required=True, help="find's OUT_DIR")
+    d.add_argument('--level', required=True,
+                   help=f'strays: {", ".join(STRENGTHS)}; ghosts: how sure to be, 1-255')
+    a = sub.add_parser('area', help='remove what outlines drawn on the view take in')
+    a.add_argument('--outlines', metavar='JSON', required=True)
+    c = sub.add_parser('cut', help='keep a stretch of the recording')
+    c.add_argument('--from', dest='start', type=float, metavar='SHARE')
+    c.add_argument('--to', dest='end', type=float, metavar='SHARE')
+    for q in (f, a):
+        q.add_argument('--view', metavar='DIR', required=True, help='what the page shows of the map')
+    for q in (d, a, c):
+        q.add_argument('map')
+        q.add_argument('out')
+        q.add_argument('--base-view', required=True)
     w = sub.add_parser('walls', help='make a surface mesh')
     w.add_argument('map')
     w.add_argument('out')
@@ -584,14 +778,15 @@ def _parser():
     s.add_argument('--markers', metavar='JSON',
                    help='markers to save: [{name, note, p, photos: [file name]}]')
     s.add_argument('--photos', metavar='DIR', help="the folder the markers' photos are in")
-    for q in (t, w, s):
+    for q in (f, d, a, c, w, s):
         q.add_argument('--json', action='store_true', help='progress as JSON lines')
     return p
 
 
 def main(argv=None):
     args = _parser().parse_args(argv)
-    run = {'trim': run_trim, 'walls': run_walls, 'save': run_save}[args.step]
+    run = {'find': run_find, 'drop': run_drop, 'area': run_area, 'cut': run_cut,
+           'walls': run_walls, 'save': run_save}[args.step]
     return progress.run(run, args, FinishError, errors_to=sys.stderr)
 
 

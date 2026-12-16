@@ -25,7 +25,7 @@ Scan underground, turn the scans into one map, and share it in 3D on the web.
 | 📸 **Scan**                | A Livox Mid-360S lidar on a battery-powered rig records the passage as you walk it. A waterproof button starts and stops it.                    |
 | 🔘 **Feedback**            | A round screen on an ESP32 shows the rig's state: hold still, recording, time left on the SSD, warnings.                                        |
 | ⚙️ **Process**             | At home, [GLIM](https://koide3.github.io/glim/) turns each recording into a map and closes its loops; several sessions can be joined into one. |
-| ✏️ **Edit**                | A browser editor merges maps, trims stray points, makes walls, levels the floor, and adds the cave's info, markers and photos.                  |
+| ✏️ **Edit**                | A browser editor merges maps, cleans them up, makes walls, levels the floor, and adds the cave's info, markers and photos.                      |
 | 🌐 **Publish**             | From the editor, upload a scan to the online library, where anyone can view it in 3D and download it.                                           |
 
 ## 🚀 Install
@@ -91,8 +91,18 @@ joined into one map: start each session within about 1 m of where the last one e
 
 Choose **Edit** to open the editor at http://localhost:8790. Its Scans page lists the online
 library and everything in `~/cave_maps`. Open a scan to view, measure and cut it, or press **+** to
-merge several into one. Press `?` in the editor for its keys. Saving never overwrites: it makes a
-new scan in `~/cave_maps`.
+merge several into one. Press `?` in the editor for its keys.
+
+To clean a scan up, open its **Edit** tab. What's about to go turns red before you delete it, and
+every step can be undone:
+
+- **Strays**: dust, mist and small floating clumps.
+- **Ghosts**: people walking past, and walls drawn twice. Check the red before deleting: it can miss
+  some, or take thin things such as railings. It needs the scanner's path, saved with the map.
+- **Area**: draw round what to delete. What the height bar or a section hides is left alone.
+- **Time**: drag either end of the timeline in, to cut off where a scan went wrong.
+
+Saving never overwrites: it makes a new scan in `~/cave_maps`.
 
 To merge in the terminal instead: `./run.sh edit A/map.pcd B/map.pcd -o ~/cave_maps/survey_1`.
 

@@ -2,10 +2,11 @@
 	// The timeline along the bottom of the view, styled after the side bar (RangeBar): the map as it was
 	// made, by the recording's clock when the scanner's path was saved, else in the order its
 	// points were recorded. Click or drag to jump; the button plays from there.
+	// While the scan is edited, its ends drag in to be cut off (cleanup.svelte.ts).
+	import { cleanup } from '#lib/cleanup.svelte.ts';
 	import { tip } from '#lib/keys.ts';
 	import { phone } from '#lib/phone.svelte.ts';
 	import { tools } from '#lib/tools.svelte.ts';
-	import { clock } from '#lib/viewer/route.ts';
 	import { view } from '#lib/view.svelte.ts';
 
 	let { inset }: { inset: number } = $props();
@@ -14,10 +15,7 @@
 	let hover = $state<number | null>(null); // the share of the way under the pointer
 	let drag = $state<{ resume: boolean } | null>(null);
 
-	let duration = $derived(view.route ? view.route.end - view.route.start : null);
 	let at = $derived(view.reveal ?? 1);
-	const label = (share: number) =>
-		duration === null ? `${Math.round(share * 100)}%` : clock(share * duration);
 	const pct = (share: number) => `${share * 100}%`;
 
 	function shareAt(clientX: number) {
@@ -44,19 +42,57 @@
 		drag = null;
 	}
 
-	function key(e: KeyboardEvent) {
+	// Where a key moves a handle to from a share of the way, or null for another key.
+	function keyed(e: KeyboardEvent, from: number) {
 		const step = e.shiftKey ? 0.1 : 0.01;
 		const moves: Record<string, number> = {
-			ArrowRight: at + step,
-			ArrowUp: at + step,
-			ArrowLeft: at - step,
-			ArrowDown: at - step,
+			ArrowRight: from + step,
+			ArrowUp: from + step,
+			ArrowLeft: from - step,
+			ArrowDown: from - step,
 			Home: 0,
 			End: 1
 		};
-		if (!(e.key in moves)) return;
+		if (!(e.key in moves)) return null;
 		e.preventDefault();
-		view.scrub(Math.min(1, Math.max(0, moves[e.key])));
+		return Math.min(1, Math.max(0, moves[e.key]));
+	}
+
+	function key(e: KeyboardEvent) {
+		const to = keyed(e, at);
+		if (to !== null) view.scrub(to);
+	}
+
+	const ENDS = [
+		{ end: 0, side: 'start', label: 'Cut off the start' },
+		{ end: 1, side: 'end', label: 'Cut off the end' }
+	] as const;
+	const SNAP = 8; // px from the playhead, or the timeline's own end, that a grip goes to it
+	let gripped = $state<0 | 1 | null>(null);
+
+	function grip(e: PointerEvent, end: 0 | 1) {
+		if (e.button !== 0 || cleanup.busy) return;
+		e.preventDefault();
+		e.stopPropagation(); // not the timeline's own drag
+		(e.currentTarget as Element).setPointerCapture(e.pointerId);
+		view.pause();
+		gripped = end;
+	}
+
+	function pull(e: PointerEvent) {
+		if (gripped === null) return;
+		e.stopPropagation();
+		const share = shareAt(e.clientX);
+		const width = track!.getBoundingClientRect().width;
+		const snap = [gripped, at].find((s) => Math.abs(s - share) * width < SNAP);
+		cleanup.trim(gripped, snap ?? share);
+	}
+
+	function pulled(e: KeyboardEvent, end: 0 | 1) {
+		const to = keyed(e, cleanup.range[end]);
+		if (to === null) return;
+		e.stopPropagation();
+		cleanup.trim(end, to);
 	}
 </script>
 
@@ -86,10 +122,11 @@
 			{/if}
 		</svg>
 	</button>
-	<span class="end start">{label(0)}</span>
+	<span class="end start">{view.moment(0)}</span>
 	<div
 		class="track"
 		class:dragging={drag !== null}
+		class:edited={tools.canEdit}
 		bind:this={track}
 		role="presentation"
 		title="Click or drag to go to that moment of the scan"
@@ -100,8 +137,37 @@
 		onpointercancel={release}
 	>
 		{#if view.reveal !== null}<div class="done" style:width={pct(at)}></div>{/if}
-		{#if hover !== null && !drag}
-			<div class="tick" style:left={pct(hover)}><span>{label(hover)}</span></div>
+		{#if tools.canEdit}
+			{#each ENDS as { end, side, label } (side)}
+				{@const share = cleanup.range[end]}
+				{@const moved = share !== end}
+				{#if moved}
+					<div class="cut {side}" style:width={pct(Math.abs(end - share))}></div>
+				{/if}
+				<div
+					class="grip {side}"
+					class:moved
+					style:left={pct(share)}
+					role="slider"
+					tabindex="0"
+					title={label}
+					aria-label={label}
+					aria-valuemin={0}
+					aria-valuemax={1}
+					aria-valuenow={share}
+					aria-valuetext={view.moment(share)}
+					onpointerdown={(e) => grip(e, end)}
+					onpointermove={pull}
+					onpointerup={() => (gripped = null)}
+					onpointercancel={() => (gripped = null)}
+					onkeydown={(e) => pulled(e, end)}
+				>
+					{#if moved}<span class="value">{view.moment(share)}</span>{/if}
+				</div>
+			{/each}
+		{/if}
+		{#if hover !== null && !drag && gripped === null}
+			<div class="tick" style:left={pct(hover)}><span>{view.moment(hover)}</span></div>
 		{/if}
 		<div
 			class="handle"
@@ -109,19 +175,19 @@
 			style:left={pct(at)}
 			role="slider"
 			tabindex="0"
-			aria-label={duration === null
+			aria-label={view.route === null
 				? 'How much of the scan is shown, in the order it was recorded'
 				: 'How far into the recording'}
 			aria-valuemin={0}
 			aria-valuemax={1}
 			aria-valuenow={at}
-			aria-valuetext={view.reveal === null ? 'All of it' : label(at)}
+			aria-valuetext={view.reveal === null ? 'All of it' : view.moment(at)}
 			onkeydown={key}
 		>
-			{#if view.reveal !== null}<span class="value">{label(at)}</span>{/if}
+			{#if view.reveal !== null}<span class="value">{view.moment(at)}</span>{/if}
 		</div>
 	</div>
-	<span class="end" class:faded={view.reveal !== null}>{label(1)}</span>
+	<span class="end" class:faded={view.reveal !== null}>{view.moment(1)}</span>
 </div>
 
 <style lang="scss">
@@ -215,6 +281,94 @@
 
 		&.dragging {
 			cursor: ew-resize;
+		}
+
+		// Room for the grips beyond its ends.
+		&.edited {
+			margin: 0 14px;
+		}
+	}
+
+	// Outside the part kept, so the playhead can be at its very end.
+	.grip {
+		position: absolute;
+		top: 50%;
+		width: 11px;
+		height: 26px;
+		margin-top: -13px;
+		background: $muted;
+		cursor: ew-resize;
+		z-index: 2;
+
+		&.start {
+			margin-left: -17px;
+			border-radius: 6px 2px 2px 6px;
+		}
+
+		&.end {
+			margin-left: 6px;
+			border-radius: 2px 6px 6px 2px;
+		}
+
+		// The ridge to hold it by.
+		&::after {
+			content: '';
+			position: absolute;
+			inset: 8px 5px;
+			background: $bg;
+		}
+
+		// A wider target, away from the playhead's.
+		&::before {
+			content: '';
+			position: absolute;
+			inset: -6px 0;
+		}
+
+		&.start::before {
+			left: -10px;
+		}
+
+		&.end::before {
+			right: -10px;
+		}
+
+		&:hover {
+			background: $text;
+		}
+
+		&.moved {
+			background: $removed;
+		}
+
+		&:focus-visible {
+			outline: 2px solid $accent;
+			outline-offset: 2px;
+		}
+
+		.value {
+			position: absolute;
+			bottom: calc(100% + 4px);
+			left: 50%;
+			transform: translateX(-50%);
+			border-color: $removed;
+		}
+	}
+
+	.cut {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		border-radius: 4px;
+		background: $removed;
+		pointer-events: none;
+
+		&.start {
+			left: 0;
+		}
+
+		&.end {
+			right: 0;
 		}
 	}
 

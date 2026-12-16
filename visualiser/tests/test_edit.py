@@ -125,7 +125,7 @@ def test_edit_a_final_scan_and_save_it_twice(site, root):
     mesh = call(site, f'jobs/{job}/mesh.json')[1]
     assert mesh['triangles'] == 4 and mesh['centre'] == head['centre']
     assert len(call(site, f'jobs/{job}/mesh.bin')[1]) == 4 * 14 + 4 * 12
-    assert call(site, f'jobs/{job}/removed.bin')[0] == 404
+    assert call(site, f'jobs/{job}/found.bin')[0] == 404
 
     # Saved as it stands: a new folder, with its walls and its history.
     assert call(site, f'jobs/{job}/save', 'POST', {'name': 'big_room'})[0] == 409
@@ -147,7 +147,9 @@ def test_edit_a_final_scan_and_save_it_twice(site, root):
 
     # Trimmed, then saved again: the scan's trims, then this one; its walls stay behind with the
     # untrimmed points.
-    assert call(site, f'jobs/{job}/trim', 'POST', {'strength': 'normal'})[0] == 200
+    assert call(site, f'jobs/{job}/find', 'POST', {'what': 'strays'})[0] == 200
+    finished(site, job)
+    assert call(site, f'jobs/{job}/drop', 'POST', {'level': 'normal'})[0] == 200
     s = finished(site, job)
     assert len(s['stages']) == 2 and s['stages'][1]['walls'] == []
     trim = s['stages'][1]['info']

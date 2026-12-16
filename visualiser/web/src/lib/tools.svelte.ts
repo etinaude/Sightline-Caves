@@ -1,5 +1,5 @@
 // The tools that take clicks on the map: measuring, markers, levelling from three floor points,
-// and placing a cross-section. One at a time; Esc always leaves. Measurements and markers are in
+// placing a cross-section, and drawing round an area (cleanup.svelte.ts). One at a time; Esc always leaves. Measurements and markers are in
 // map coordinates. Measurements are remembered per map for this browser tab. Markers are the
 // scan's, kept wherever the map's MarkerStoreT says: they're changed only on the Publish page, as
 // they go online with what's shown there, not with the points. A marker can have photos, by name.
@@ -9,7 +9,7 @@ import { load, save, view } from '#lib/view.svelte.ts';
 import { split, upFromPoints, vec, type Vec3T } from '#lib/viewer/coords.ts';
 import type { PickT } from '#lib/viewer/viewer.ts';
 
-export type ToolT = 'none' | 'measure' | 'marker' | 'level' | 'section';
+export type ToolT = 'none' | 'measure' | 'marker' | 'level' | 'section' | 'area';
 export type MeasureT = { id: number; points: Vec3T[] };
 export type MarkerT = { id: number; name: string; note: string; p: Vec3T; photos: string[] };
 
@@ -44,7 +44,7 @@ export const asMarkers = (
 		photos: (m.photos ?? []).map((f) => (typeof f === 'string' ? f : f.name))
 	}));
 
-export const HINTS: Record<Exclude<ToolT, 'none'>, string> = {
+export const HINTS: Partial<Record<ToolT, string>> = {
 	measure: 'Click points to measure · Backspace takes back the last · Enter finishes · Esc stops',
 	marker: 'Click where the marker goes · Esc stops',
 	level: 'Click three points on floor you know is level · Backspace takes one back · Esc stops',
@@ -60,7 +60,7 @@ class Tools {
 	levelPoints = $state.raw<Vec3T[]>([]);
 	levelTilt = $state<number | null>(null); // degrees the last levelling turned the map by
 	note = $state(''); // a short message over the view
-	canLevel = $state(true); // a map being edited, outside its View tab
+	canEdit = $state(false); // a map being edited, outside its View tab
 	canMark = $state(false); // markers can be changed: the Publish page's, signed in
 	store = $state.raw<MarkerStoreT | null>(null); // where this map's markers are
 	adding = $state(0); // photos being made small and sent
@@ -70,7 +70,7 @@ class Tools {
 	showing = $state.raw<{ id: number; i: number } | null>(null); // the marker photo open
 
 	#scope = '';
-	#levels = true; // the map can be levelled: one being edited
+	#editable = false; // the map can be levelled and cleaned up: one being edited
 	#locked = false; // looking only (lock)
 	#nextId = 1;
 	#noteTimer: ReturnType<typeof setTimeout> | undefined;
@@ -82,16 +82,16 @@ class Tools {
 	}
 
 	// A new map: its own measurements, and the scan's markers (none for a new merge) with where
-	// they're kept. levels: it's being edited, so it can be levelled.
+	// they're kept. editable: it's being edited, so it can be levelled and cleaned up.
 	setScope(
 		scope: string,
-		levels: boolean,
+		editable: boolean,
 		markers: MarkerT[] = [],
 		store: MarkerStoreT | null = null
 	) {
 		this.use('none');
 		this.#scope = scope;
-		this.#levels = levels;
+		this.#editable = editable;
 		this.store = store;
 		this.#allow();
 		this.measures = load<{ measures: MeasureT[] }>(scope, 'notes')?.measures ?? [];
@@ -153,21 +153,26 @@ class Tools {
 	}
 
 	#allow() {
-		this.canLevel = this.#levels && !this.#locked;
+		this.canEdit = this.#editable && !this.#locked;
 		this.canMark = Boolean(this.store?.save) && !this.#locked;
-		if ((this.tool === 'marker' && !this.canMark) || (this.tool === 'level' && !this.canLevel))
-			this.use('none');
+		if (!this.#allowed(this.tool)) this.use('none');
+	}
+
+	#allowed(tool: ToolT) {
+		if (tool === 'marker') return this.canMark;
+		return this.canEdit || (tool !== 'level' && tool !== 'area');
 	}
 
 	// Switch to a tool, or (the same one again, or 'none') back to just looking.
 	use(tool: ToolT) {
 		if (tool !== 'none' && (!view.header || view.flying)) return;
-		if ((tool === 'marker' && !this.canMark) || (tool === 'level' && !this.canLevel)) return;
+		if (!this.#allowed(tool)) return;
 		this.#finishDrawing();
 		this.pending = null;
 		this.levelPoints = [];
 		this.tool = this.tool === tool ? 'none' : tool;
 		view.setToolActive(this.tool !== 'none');
+		view.setDrawing(this.tool === 'area');
 	}
 
 	escape() {
@@ -183,7 +188,7 @@ class Tools {
 	}
 
 	#click(hit: PickT | null) {
-		if (this.tool === 'none') return;
+		if (this.tool === 'none' || this.tool === 'area') return;
 		if (!hit) return this.say('No point here');
 		if (this.tool === 'measure') this.#measurePoint(hit.map);
 		else if (this.tool === 'marker') this.pending = hit.map;

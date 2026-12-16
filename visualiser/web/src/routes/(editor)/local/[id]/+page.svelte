@@ -51,7 +51,9 @@
 	let preparing = $derived(build?.state === 'queued' || build?.state === 'running');
 	let report = $derived(detail?.report ?? null);
 	let merge = $derived(detail?.kind === 'final' ? (report?.merge ?? null) : report);
-	let removed = $derived((report?.trims ?? []).reduce((n, t) => n + (t.removed ?? 0), 0));
+	const sum = (steps: { removed?: number }[] = []) =>
+		steps.reduce((n, t) => n + (t.removed ?? 0), 0);
+	let removed = $derived(sum(report?.trims));
 	let published = $derived(detail ? cloud.fromSource(detail.folder) : undefined);
 	let markers = $derived<MarkerT[]>(asMarkers(detail?.markers_list ?? []));
 	// Editing: signed in, with the scan showing and its edit started on the server.
@@ -140,7 +142,6 @@
 			const points = await apiBuffer(`library/${scanId}/view.bin`);
 			if (!current()) return;
 			view.show(header, points, false);
-			view.setRemoved(null);
 			if (d.walls) {
 				const mesh = await apiJson<MeshHeaderT>(`library/${scanId}/mesh.json`);
 				const buf = await apiBuffer(`library/${scanId}/mesh.bin`);
@@ -264,6 +265,7 @@
 				points={detail.points}
 				trims={report?.trims?.length ?? 0}
 				removed={report?.trims?.length ? removed : null}
+				deleted={sum(report?.edits)}
 				walls={report?.walls ?? null}
 				levelled={detail.levelled}
 				header={view.header}

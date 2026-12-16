@@ -10,6 +10,7 @@
 		points,
 		trims,
 		removed = null,
+		deleted = 0,
 		walls,
 		levelled,
 		header = null
@@ -18,6 +19,7 @@
 		points: number | null;
 		trims: number;
 		removed?: number | null; // stray points the trims removed, when known
+		deleted?: number; // points taken out as ghosts, by area or by time
 		walls: WallsInfoT | null;
 		levelled: boolean;
 		header?: ViewHeaderT | null; // its view, once loaded: how big it is
@@ -38,6 +40,7 @@
 					: ''}
 			</li>
 		{/if}
+		{#if deleted}<li>Cleaned up: {deleted.toLocaleString()} points deleted</li>{/if}
 		{#if walls}
 			<li>
 				Walls: {walls.triangles.toLocaleString()} triangles, {Math.round(walls.spacing_m * 100)} cm detail

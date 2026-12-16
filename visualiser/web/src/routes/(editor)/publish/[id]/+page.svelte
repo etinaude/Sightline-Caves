@@ -293,7 +293,6 @@
 			const again = view.header !== null;
 			view.pointSize = defaultSlider(manifest.view.spacing);
 			view.show({ ...manifest.view, labels: form.labels }, points, again);
-			view.setRemoved(null);
 			if (manifest.mesh) {
 				view.setMesh(manifest.mesh, await fetchFile(at('mesh.bin.gz'), true));
 				if (!again) view.setShow('walls'); // as the website opens it
