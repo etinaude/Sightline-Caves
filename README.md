@@ -99,6 +99,9 @@ scripts/livox/glim_join.sh <a> <b>   # join GLIM-mapped sessions, in the order s
 - **On long trips, record and map at home.** `record.sh` shows how long until the disk is full.
   `map_bag.sh` maps as fast as the computer can (about 25 times real time on a laptop), several
   can run at once, and it opens a bag cut off by a power cut.
+- **The scripts keep the computer from sleeping while they run**, but not a laptop with its lid
+  shut under KDE: set System Settings → Power Management → "When laptop lid closed" to "Do
+  nothing" while scanning.
 - **To close loops, map a bag with GLIM.** FAST-LIO2 never corrects the path behind it, so a
   place visited twice can come out twice. `glim_bag.sh` maps the bag with
   [GLIM](https://koide3.github.io/glim/) on the CPU, then fits every place the walk came back to

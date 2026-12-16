@@ -29,10 +29,10 @@ livox_source_ws() {
   return 0
 }
 
-# Keep the computer awake until this script ends, a laptop with its lid shut say: suspending,
-# on the lid or when idle, can't get past this lock without an admin's password. Started in the
-# background in a session of its own, Ctrl-C doesn't reach it, so it lasts until the script has
-# saved and exited.
+# Keep the computer from sleeping when idle until this script ends. It doesn't stop a laptop
+# suspending on its lid under KDE: tested 2026-12-11, powerdevil suspended past it. There, set
+# Power Management's "When laptop lid closed" to "Do nothing". Started in the background in a
+# session of its own, Ctrl-C doesn't reach it, so it lasts until the script has saved and exited.
 livox_stay_awake() {
   command -v systemd-inhibit >/dev/null || return 0
   setsid systemd-inhibit --what=sleep:idle --who="Cave mapping" --why="$1" --mode=block \
