@@ -13,6 +13,14 @@
 		%sveltekit.head%
 	</head>
 	<body>
+		<!-- The logo sweeping its beams round until the app's code has loaded (+layout.svelte then
+		     removes it). Styled here, as the app's stylesheet comes with its code. -->
+		<div
+			id="boot"
+			style="position: fixed; inset: 0; display: grid; place-items: center; background: #0d1014"
+		>
+			<img src="/loader.svg" alt="" width="96" height="96" />
+		</div>
 		<div style="display: contents">%sveltekit.body%</div>
 	</body>
 </html>

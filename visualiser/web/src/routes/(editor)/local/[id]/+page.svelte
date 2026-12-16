@@ -205,6 +205,7 @@
 >
 	<MapPlaceholder
 		full={panelHidden}
+		busy={!error && !(detail && !detail.viewable)}
 		text={error
 			? error.title
 			: preparing

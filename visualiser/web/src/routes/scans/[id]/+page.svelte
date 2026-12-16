@@ -131,6 +131,7 @@
 >
 	<MapPlaceholder
 		full={panelHidden}
+		busy={!error && !missing}
 		text={error
 			? error.title
 			: missing

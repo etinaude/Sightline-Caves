@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="visualiser/web/static/favicon.svg" alt="" width="96">
+
 # Cave Mapping
 
 **An open-source, ~£1,000 LiDAR rig and toolkit for surveying caves.**<br>

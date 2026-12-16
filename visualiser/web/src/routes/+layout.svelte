@@ -10,6 +10,11 @@
 	$effect.pre(() => {
 		document.documentElement.classList.toggle('mobile', phone.on);
 	});
+
+	// The app has started: app.html's loading logo gives way to it.
+	$effect(() => {
+		document.getElementById('boot')?.remove();
+	});
 </script>
 
 <svelte:head>

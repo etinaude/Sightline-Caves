@@ -429,6 +429,7 @@
 >
 	<MapPlaceholder
 		full={panelHidden}
+		busy={!error}
 		text={error ? error.title : preparing ? 'Making the copies…' : 'Opening…'}
 	/>
 </Viewport>

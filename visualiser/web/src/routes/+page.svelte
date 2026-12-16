@@ -6,6 +6,7 @@
 	import { tokenUrl } from '#lib/api.ts';
 	import { cardOf, cloud, pointsText } from '#lib/cloud.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
+	import Loader from '#lib/components/Loader.svelte';
 	import ScanCard from '#lib/components/ScanCard.svelte';
 	import { fmtSize } from '#lib/files.ts';
 	import { configured, NOT_SET_UP } from '#lib/firebase.ts';
@@ -96,7 +97,7 @@
 
 <main bind:this={main} onscroll={() => (library.scrollTop = main.scrollTop)}>
 	<header>
-		<h1>Cave scans</h1>
+		<h1><img src="/favicon.svg" alt="" width="32" height="32" />Cave scans</h1>
 		{#if EMULATORS}<span class="emulators">Emulators: test data</span>{/if}
 	</header>
 
@@ -128,7 +129,7 @@
 			{/if}
 			{#if changeError}<Alert title="Not changed" text={changeError} small />{/if}
 			{#if !cloud.loaded && !cloud.error}
-				<p class="loading">Loading the scans…</p>
+				<div class="loading"><Loader text="Loading the scans…" /></div>
 			{:else if cloud.loaded && !cloud.error && cloud.scans.length === 0}
 				<div class="empty">
 					<p class="big">Nothing published yet</p>
@@ -302,6 +303,9 @@
 
 		h1 {
 			font-size: 20px;
+			display: flex;
+			align-items: center;
+			gap: 8px;
 		}
 
 		// The title scrolls away; the search row under it stays.
@@ -442,8 +446,7 @@
 	}
 
 	.loading {
-		color: $muted;
-		margin: 24px 0;
+		margin: 48px 0;
 	}
 
 	.empty {

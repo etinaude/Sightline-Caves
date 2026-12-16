@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+	<!-- The logo (favicon.svg) while the site loads: each beam lights in turn, clockwise from the top,
+	     and fades until the sweep comes round again. Shown as an <img>, so the animation lives here. -->
+	<style>
+		line { animation: beam 2.4s linear infinite; }
+		@keyframes beam { from { opacity: 1; } to { opacity: 0.12; } }
+		@media (prefers-reduced-motion: reduce) { line { animation: none; } }
+	</style>
+	<g stroke="#3fb6a8" stroke-width="2.6" stroke-linecap="round">
+		<line x1="32.00" y1="9.00" x2="32.00" y2="4.00" style="animation-delay:-2.40s"/>
+		<line x1="37.95" y1="9.78" x2="39.25" y2="4.95" style="animation-delay:-2.30s"/>
+		<line x1="43.50" y1="12.08" x2="46.00" y2="7.75" style="animation-delay:-2.20s"/>
+		<line x1="48.26" y1="15.74" x2="51.80" y2="12.20" style="animation-delay:-2.10s"/>
+		<line x1="51.92" y1="20.50" x2="56.25" y2="18.00" style="animation-delay:-2.00s"/>
+		<line x1="54.22" y1="26.05" x2="59.05" y2="24.75" style="animation-delay:-1.90s"/>
+		<line x1="55.00" y1="32.00" x2="60.00" y2="32.00" style="animation-delay:-1.80s"/>
+		<line x1="54.22" y1="37.95" x2="59.05" y2="39.25" style="animation-delay:-1.70s"/>
+		<line x1="51.92" y1="43.50" x2="56.25" y2="46.00" style="animation-delay:-1.60s"/>
+		<line x1="48.26" y1="48.26" x2="51.80" y2="51.80" style="animation-delay:-1.50s"/>
+		<line x1="43.50" y1="51.92" x2="46.00" y2="56.25" style="animation-delay:-1.40s"/>
+		<line x1="37.95" y1="54.22" x2="39.25" y2="59.05" style="animation-delay:-1.30s"/>
+		<line x1="32.00" y1="55.00" x2="32.00" y2="60.00" style="animation-delay:-1.20s"/>
+		<line x1="26.05" y1="54.22" x2="24.75" y2="59.05" style="animation-delay:-1.10s"/>
+		<line x1="20.50" y1="51.92" x2="18.00" y2="56.25" style="animation-delay:-1.00s"/>
+		<line x1="15.74" y1="48.26" x2="12.20" y2="51.80" style="animation-delay:-0.90s"/>
+		<line x1="12.08" y1="43.50" x2="7.75" y2="46.00" style="animation-delay:-0.80s"/>
+		<line x1="9.78" y1="37.95" x2="4.95" y2="39.25" style="animation-delay:-0.70s"/>
+		<line x1="9.00" y1="32.00" x2="4.00" y2="32.00" style="animation-delay:-0.60s"/>
+		<line x1="9.78" y1="26.05" x2="4.95" y2="24.75" style="animation-delay:-0.50s"/>
+		<line x1="12.08" y1="20.50" x2="7.75" y2="18.00" style="animation-delay:-0.40s"/>
+		<line x1="15.74" y1="15.74" x2="12.20" y2="12.20" style="animation-delay:-0.30s"/>
+		<line x1="20.50" y1="12.08" x2="18.00" y2="7.75" style="animation-delay:-0.20s"/>
+		<line x1="26.05" y1="9.78" x2="24.75" y2="4.95" style="animation-delay:-0.10s"/>
+	</g>
+	<rect x="18" y="18" width="28" height="28" rx="6" fill="#e6e9ee"/>
+	<circle cx="32" cy="32" r="9" fill="#3fb6a8"/>
+</svg>
