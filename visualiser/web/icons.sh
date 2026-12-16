@@ -20,3 +20,12 @@ trap 'rm -f "$square"' EXIT
 sed 's/ rx="96"//' favicon.svg >"$square"
 draw "$square" 512 icon-maskable-512.png
 draw "$square" 180 apple-touch-icon.png
+
+# The picture a link to the site shows when shared (functions/_lib/preview.ts), and a scan's when
+# it has none of its own: 1200 × 630, a JPEG, as every site that shows them takes.
+"$im" -size 1200x630 xc:'#0d1014' \
+	\( -background none -density 400 favicon.svg -resize 300x300 \) -geometry +110+165 -composite -density 72 \
+	-font DejaVu-Sans-Bold -pointsize 92 -fill '#e6e9ee' -annotate +470+300 'Cave scans' \
+	-font DejaVu-Sans -pointsize 38 -fill '#98a2b0' -annotate +474+372 '3D lidar scans of caves,' \
+	-annotate +474+422 'to view and download.' \
+	-strip -quality 85 preview.jpg
