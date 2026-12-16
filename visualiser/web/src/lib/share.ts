@@ -1,4 +1,4 @@
-// A published scan's card.jpg: the picture its link shows when shared (Facebook, WhatsApp,
+// A published scan's share.jpg: the picture its link shows when shared (Facebook, WhatsApp,
 // Discord, Slack, X, iMessage), which the website's previews (functions/) point at. Its picture
 // (the cover photo, else the view from above) under its name, 1200 × 630 as they all show it,
 // and a JPEG under 300 kB, as some (WhatsApp) take nothing else or larger. Made again whenever
@@ -13,16 +13,16 @@ const PAD = 64;
 const MAX_BYTES = 300_000;
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
-type CardScanT = Pick<CloudScanT, 'id' | 'name' | 'cave' | 'files'>;
+type ShareScanT = Pick<CloudScanT, 'id' | 'name' | 'cave' | 'files'>;
 
-async function picture(scan: CardScanT): Promise<ImageBitmap | null> {
+async function picture(scan: ShareScanT): Promise<ImageBitmap | null> {
 	const url = (scan.files.cover ?? scan.files.thumb)?.url;
 	if (!url) return null;
 	try {
 		const res = await fetch(url);
 		return res.ok ? await createImageBitmap(await res.blob()) : null;
 	} catch {
-		return null; // the card is made without it
+		return null; // the picture is made without it
 	}
 }
 
@@ -45,7 +45,7 @@ function fitText(
 	return `${cut.trimEnd()}…`;
 }
 
-async function draw(scan: CardScanT): Promise<Blob> {
+async function draw(scan: ShareScanT): Promise<Blob> {
 	const canvas = document.createElement('canvas');
 	canvas.width = W;
 	canvas.height = H;
@@ -54,7 +54,7 @@ async function draw(scan: CardScanT): Promise<Blob> {
 	ctx.fillRect(0, 0, W, H);
 	const img = await picture(scan);
 	if (img) {
-		// Filling the card, cropped to its shape, as the scans' cards show it.
+		// Filling it, cropped to its shape, as the scans' cards show it.
 		const k = Math.max(W / img.width, H / img.height);
 		const [w, h] = [img.width * k, img.height * k];
 		ctx.imageSmoothingQuality = 'high';
@@ -85,21 +85,21 @@ async function draw(scan: CardScanT): Promise<Blob> {
 	throw new Error('Couldn’t make the link picture small enough.');
 }
 
-// Make the scan's card, put it online in an upload folder of its own (so a link never gives a
+// Make the scan's share.jpg, put it online in an upload folder of its own (so a link never gives a
 // different file), point the document at it and delete the old one. The scan with it, or as it
 // was if it couldn't be made: a scan without one is shown with its picture, which is enough for
 // most sites.
-export async function refreshCard<T extends CardScanT>(scan: T): Promise<T> {
+export async function refreshShare<T extends ShareScanT>(scan: T): Promise<T> {
 	try {
 		const blob = await draw(scan);
 		const [{ storage, st }, { db, fs }] = await Promise.all([fileStore(), firebase()]);
-		const ref = st.ref(storage, `${uploadFolder(scan.id)}/card.jpg`);
+		const ref = st.ref(storage, `${uploadFolder(scan.id)}/share.jpg`);
 		await st.uploadBytes(ref, blob, { contentType: 'image/jpeg', cacheControl: IMMUTABLE });
-		const card = await cloudFile(st, ref, 'card.jpg', blob.size, 'image/jpeg');
-		await fs.updateDoc(fs.doc(db, 'scans', scan.id), { 'files.card': card });
-		const old = scan.files.card?.path;
-		if (old && old !== card.path) await st.deleteObject(st.ref(storage, old)).catch(() => {});
-		return { ...scan, files: { ...scan.files, card } };
+		const share = await cloudFile(st, ref, 'share.jpg', blob.size, 'image/jpeg');
+		await fs.updateDoc(fs.doc(db, 'scans', scan.id), { 'files.share': share });
+		const old = scan.files.share?.path;
+		if (old && old !== share.path) await st.deleteObject(st.ref(storage, old)).catch(() => {});
+		return { ...scan, files: { ...scan.files, share } };
 	} catch {
 		return scan;
 	}

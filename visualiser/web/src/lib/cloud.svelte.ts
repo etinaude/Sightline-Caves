@@ -2,11 +2,11 @@
 // Everyone sees the public ones; the owner sees all of them and can change or delete them. Kept
 // here rather than in a page, so coming back to the list doesn't wait for it again.
 import { account } from '#lib/account.svelte.ts';
-import { refreshCard } from '#lib/card.ts';
 import { cardPicture } from '#lib/files.ts';
 import { fbCode, fbMessage, fileStore, firebase } from '#lib/firebase.ts';
 import { tagWords } from '#lib/info.ts';
 import { searcher, sorter, type SortT } from '#lib/scanlist.ts';
+import { refreshShare } from '#lib/share.ts';
 import { assignSlugs, chooseSlug, type SluggableT } from '#lib/slug.ts';
 import { counted, gunzip } from '#lib/streams.ts';
 import type { CloudFileT, CloudScanT } from '#lib/types/types.ts';
@@ -101,23 +101,26 @@ class Cloud {
 
 	// Scans published before slugs and link pictures get them, once a session each: the slug as
 	// worked out now, stored so it stays put however the others change (only the slug changes, not
-	// updatedAt), and the card (#lib/card.ts). One the rules refuse (older than them, or deployed
+	// updatedAt), and share.jpg (#lib/share.ts). One the rules refuse (older than them, or deployed
 	// before slugs) keeps a worked-out slug and shows its picture.
 	async #backfill() {
 		const { db, fs } = await firebase();
-		const put = (id: string, change: Partial<CloudScanT>) =>
-			(this.scans = this.scans.map((o) => (o.id === id ? { ...o, ...change } : o)));
+		const put = (id: string, change: (s: CloudScanT) => Partial<CloudScanT>) =>
+			(this.scans = this.scans.map((o) => (o.id === id ? { ...o, ...change(o) } : o)));
 		for (const s of this.scans) {
 			if (this.#backfilled.has(s.id)) continue;
 			this.#backfilled.add(s.id);
 			if (!s.slug) {
 				const slug = this.slugOf(s);
 				fs.updateDoc(fs.doc(db, 'scans', s.id), { slug }).then(
-					() => put(s.id, { slug }),
+					() => put(s.id, () => ({ slug })),
 					() => {}
 				);
 			}
-			if (!s.files.card) refreshCard(s).then((c) => c.files.card && put(s.id, { files: c.files }));
+			if (!s.files.share)
+				refreshShare(s).then(
+					({ files: { share } }) => share && put(s.id, (o) => ({ files: { ...o.files, share } }))
+				);
 		}
 	}
 

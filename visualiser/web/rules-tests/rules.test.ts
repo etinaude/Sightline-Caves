@@ -382,7 +382,7 @@ describe.skipIf(!haveEmulators)('rules', () => {
 			'entrance.jpg',
 			'cover.webp',
 			'cover.jpg',
-			'card.jpg'
+			'share.jpg'
 		];
 
 		test('the owner writes every allowed name, and reads and lists them', async () => {

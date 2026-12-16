@@ -38,7 +38,7 @@ const DESCRIPTION_MAX = 200;
 type ScanT = SluggableT & {
 	cave: string | null;
 	description: string;
-	image: { url: string; card: boolean } | null;
+	image: { url: string; sized: boolean } | null;
 };
 
 type MetaT = {
@@ -46,7 +46,7 @@ type MetaT = {
 	name: string; // og:title
 	description: string;
 	image: string;
-	card: boolean; // the image is a card.jpg, 1200 × 630
+	sized: boolean; // the image is 1200 × 630 (share.jpg, or the site's)
 	url: string;
 	type: 'website' | 'article';
 };
@@ -64,7 +64,7 @@ const FIELDS = [
 	'cave',
 	'createdAt',
 	'info.description',
-	'files.card.url',
+	'files.share.url',
 	'files.thumb.url'
 ];
 
@@ -74,7 +74,7 @@ function scanOf(doc: { name: string; fields?: Record<string, ValueT> }): ScanT {
 			mapValue: { fields: doc.fields }
 		});
 	const str = (path: string) => get(path)?.stringValue ?? null;
-	const card = str('files.card.url');
+	const share = str('files.share.url');
 	const thumb = str('files.thumb.url');
 	return {
 		id: doc.name.split('/').pop()!,
@@ -84,7 +84,7 @@ function scanOf(doc: { name: string; fields?: Record<string, ValueT> }): ScanT {
 		createdAt: Date.parse(get('createdAt')?.timestampValue ?? '') || 0,
 		cave: str('cave'),
 		description: str('info.description') ?? '',
-		image: card ? { url: card, card: true } : thumb ? { url: thumb, card: false } : null
+		image: share ? { url: share, sized: true } : thumb ? { url: thumb, sized: false } : null
 	};
 }
 
@@ -150,7 +150,7 @@ function tags(m: MetaT): string {
 		meta('property', 'og:url', m.url),
 		meta('property', 'og:image', m.image),
 		meta('property', 'og:image:alt', m.name),
-		...(m.card
+		...(m.sized
 			? [
 					meta('property', 'og:image:type', 'image/jpeg'),
 					meta('property', 'og:image:width', '1200'),
@@ -175,7 +175,7 @@ export async function preview(ctx: ContextT, key: string | null): Promise<Respon
 		name: SITE_NAME,
 		description: SITE_DESCRIPTION,
 		image: site,
-		card: true,
+		sized: true,
 		url: `${url.origin}/`,
 		type: 'website'
 	};
@@ -200,7 +200,7 @@ export async function preview(ctx: ContextT, key: string | null): Promise<Respon
 				cut(scan.description) ||
 				`A 3D lidar scan of ${scan.cave ?? scan.name}, to view in the browser and download.`,
 			image: scan.image?.url ?? site,
-			card: scan.image ? scan.image.card : true,
+			sized: scan.image ? scan.image.sized : true,
 			url: `${url.origin}/scans/${slug}`,
 			type: 'article'
 		};

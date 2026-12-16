@@ -2,7 +2,6 @@
 	// The owner's changes to a published scan, in its Edit tab (part 'edit') or its Publish tab
 	// ('publish'). Each change is saved to the online library at once.
 	import { goto } from '$app/navigation';
-	import { refreshCard } from '#lib/card.ts';
 	import { cloud } from '#lib/cloud.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
 	import Progress from '#lib/components/Progress.svelte';
@@ -11,6 +10,7 @@
 	import { fbMessage, fileStore, firebase } from '#lib/firebase.ts';
 	import { library } from '#lib/library.svelte.ts';
 	import { EDITOR, SITE } from '#lib/mode.ts';
+	import { refreshShare } from '#lib/share.ts';
 	import type { CloudFileT, CloudScanT } from '#lib/types/types.ts';
 	import { IMMUTABLE, uploaded, uploadFolder } from '#lib/upload.ts';
 	import { view } from '#lib/view.svelte.ts';
@@ -120,8 +120,8 @@
 	};
 
 	// The link picture is made from the scan's picture, unless it has a cover photo instead.
-	const withCard = (part: string, next: CloudScanT) =>
-		part === 'thumb' && !next.files.cover ? refreshCard(next) : next;
+	const withShare = (part: string, next: CloudScanT) =>
+		part === 'thumb' && !next.files.cover ? refreshShare(next) : next;
 
 	// Put a new file in place of one of the scan's (or where it had none). It goes in an upload
 	// folder of its own, so links to the old one never give the new; the document is changed
@@ -157,7 +157,7 @@
 			updatedAt: fs.serverTimestamp()
 		});
 		const old = scan.files[part]?.path;
-		onchange(await withCard(part, { ...scan, files: { ...scan.files, [part]: file } }));
+		onchange(await withShare(part, { ...scan, files: { ...scan.files, [part]: file } }));
 		if (old && old !== path) await st.deleteObject(st.ref(storage, old)).catch(() => {});
 	}
 
@@ -237,7 +237,7 @@
 				updatedAt: fs.serverTimestamp()
 			});
 			onchange(
-				await withCard(part, { ...scan, ...changes, files: { ...scan.files, [part]: null } })
+				await withShare(part, { ...scan, ...changes, files: { ...scan.files, [part]: null } })
 			);
 			if (part === 'mesh') {
 				view.clearMesh();

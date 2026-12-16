@@ -4,7 +4,6 @@
 // enough; and putting the info online for a scan published already, without uploading its points
 // again.
 import { apiJson, message } from '#lib/api.ts';
-import { refreshCard } from '#lib/card.ts';
 import { cloud } from '#lib/cloud.svelte.ts';
 import { smallPhoto } from '#lib/files.ts';
 import { fileStore, firebase } from '#lib/firebase.ts';
@@ -18,6 +17,7 @@ import {
 	type EntranceT,
 	type ShareT
 } from '#lib/info.ts';
+import { refreshShare } from '#lib/share.ts';
 import type { CloudFileT, CloudScanT, InfoAnswerT, InfoStateT, ScanT } from '#lib/types/types.ts';
 import { uploadAttachment, uploadFolder, uploadPhoto } from '#lib/upload.ts';
 
@@ -291,7 +291,7 @@ export async function updateOnline(
 		...Object.fromEntries(Object.entries(photos).map(([k, f]) => [`files.${k}`, f])),
 		updatedAt: fs.serverTimestamp()
 	});
-	const next = await refreshCard({ ...scan, ...changes, files: { ...scan.files, ...photos } });
+	const next = await refreshShare({ ...scan, ...changes, files: { ...scan.files, ...photos } });
 	cloud.scans = cloud.scans.map((s) => (s.id === scan.id ? next : s));
 	const kept = new Set([...Object.values(photos), ...attachments].map((f) => f?.path));
 	const gone = [...old, ...before].filter((f): f is CloudFileT => Boolean(f) && !kept.has(f!.path));

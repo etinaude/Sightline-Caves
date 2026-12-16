@@ -6,11 +6,11 @@
 // kept. The picture is turned into WebP on the way, which is several times smaller than the PNG
 // made.
 import { api, apiJson, message } from '#lib/api.ts';
-import { refreshCard } from '#lib/card.ts';
 import { disposition, toThumb } from '#lib/files.ts';
 import { cloud, removeUnused } from '#lib/cloud.svelte.ts';
 import { fbMessage, fileStore, firebase } from '#lib/firebase.ts';
 import { INFO_PHOTOS, toCloud } from '#lib/info.ts';
+import { refreshShare } from '#lib/share.ts';
 import { SPACING } from '#lib/spacing.ts';
 import type {
 	CloudFileT,
@@ -367,7 +367,7 @@ class Publisher {
 			];
 			// Published already: a file that can't be deleted only takes space.
 			await removeUnused(docId, new Set(used.flatMap((f) => (f ? [f.path] : [])))).catch(() => {});
-			await refreshCard({ id: docId, name: data.name, cave: data.cave, files });
+			await refreshShare({ id: docId, name: data.name, cave: data.cave, files });
 			this.#target = null;
 			this.#uploaded.clear();
 			cloud.refresh();
