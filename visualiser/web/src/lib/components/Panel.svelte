@@ -105,7 +105,12 @@
 			</div>
 		{:else}
 			<div class="top">
-				<a class="home" href="/" title="All the scans">‹ Sightline Caves</a>
+				<!-- The site's, not the scan's: set apart on a strip of its own. -->
+				<a class="home" href="/" title="All the scans">
+					<span class="chev" aria-hidden="true">‹</span>
+					<img src="/favicon.svg" alt="" width="24" height="24" />
+					Sightline Caves
+				</a>
 				<button
 					class="icon"
 					title={tip('panel', 'Hide this panel')}
@@ -234,16 +239,33 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		padding: 12px 0 10px;
-		margin: 0 -2px;
+		margin: 0 -16px 14px;
+		padding: 8px 12px 8px 10px;
+		background: $bg;
+		border-bottom: 1px solid $line;
 	}
 
 	.home {
+		display: flex;
+		align-items: center;
+		gap: 8px;
 		color: $text;
 		text-decoration: none;
-		font-size: 16px;
+		font-size: 15px;
 		font-weight: 600;
-		padding: 4px 2px;
+		padding: 4px 6px 4px 2px;
+		border-radius: $radius;
+
+		.chev {
+			color: $muted;
+			font-size: 22px;
+			line-height: 1;
+			padding: 0 2px 2px;
+		}
+
+		&:hover .chev {
+			color: $accent-l;
+		}
 
 		&:focus-visible {
 			outline: 2px solid $accent;

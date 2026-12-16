@@ -7,7 +7,7 @@
 **An open-source, ~£1,000 LiDAR rig and toolkit for surveying caves.**<br>
 Scan underground, turn the scans into one map, and share it in 3D on the web.
 
-[![CI](https://github.com/etinaude/cave-mapping/actions/workflows/ci.yml/badge.svg)](https://github.com/etinaude/cave-mapping/actions/workflows/ci.yml)
+[![CI](https://github.com/etinaude/Sightline-Caves/actions/workflows/ci.yml/badge.svg)](https://github.com/etinaude/Sightline-Caves/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-3fb6a8)](LICENSE)
 [![ROS 2 Jazzy](https://img.shields.io/badge/ROS_2-Jazzy-3fb6a8)](https://docs.ros.org/en/jazzy/)
 [![Scan library](https://img.shields.io/badge/scans-caves.etinaude.dev-3fb6a8)](https://caves.etinaude.dev)
@@ -34,7 +34,7 @@ On Ubuntu 24.04 or a derivative (KDE neon, …): a PC, or the rig's single-board
 M5, Raspberry Pi 4 or 5). Plug the lidar (powered), the button and the display in first, then:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/etinaude/cave-mapping/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/etinaude/Sightline-Caves/main/install.sh | bash
 ```
 
 It installs everything into `~/cave-mapping` and `~/livox`, asking for sudo for apt. On a

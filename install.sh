@@ -3,7 +3,7 @@
 # a PC, or the rig's single-board computer (Raspberry Pi, NanoPi, ...) with everything plugged in.
 # Safe to re-run; re-running updates it.
 #
-#   curl -fsSL https://raw.githubusercontent.com/etinaude/cave-mapping/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/etinaude/Sightline-Caves/main/install.sh | bash
 #   ./install.sh                          from a clone: installs around it, leaves git alone
 #   --rig, --no-rig                       set up the rig's button and display, or don't (default:
 #                                         on a single-board computer only), e.g. | bash -s -- --rig
@@ -24,7 +24,7 @@
 # in ~/.config/cave-mapping/config, which re-running keeps.
 set -euo pipefail
 
-REPO=${CAVE_MAPPING_REPO:-https://github.com/etinaude/cave-mapping.git}
+REPO=${CAVE_MAPPING_REPO:-https://github.com/etinaude/Sightline-Caves.git}
 BUN_VERSION=1.4.5  # as the website's build on Cloudflare Pages
 SELF=${BASH_SOURCE[0]:-}  # empty when piped from curl
 

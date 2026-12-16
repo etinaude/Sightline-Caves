@@ -48,9 +48,11 @@
 		{/if}
 		<li>{levelled ? 'Levelled' : 'Not levelled'}</li>
 	</ul>
+	<!-- The whole address shown, so it can be found from a screenshot or a printout too. -->
 	<p class="credit">
-		<a href="https://github.com/etinaude/cave-mapping" target="_blank" rel="noopener">
-			Etienne Naude (@etinaude)
+		Sightline Caves, by Etienne Naude (@etinaude). Open source:
+		<a href="https://github.com/etinaude/Sightline-Caves" target="_blank" rel="noopener">
+			https://github.com/etinaude/Sightline-Caves
 		</a>
 	</p>
 </section>
@@ -68,10 +70,13 @@
 	.credit {
 		margin: 16px 0 0;
 		font-size: 12px;
+		line-height: 1.6;
+		color: $muted;
 
 		a {
-			color: $muted;
+			color: $accent-l;
 			text-decoration: none;
+			overflow-wrap: anywhere;
 
 			&:hover {
 				color: $accent-l;
