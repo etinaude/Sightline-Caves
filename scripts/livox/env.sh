@@ -1,13 +1,15 @@
 # Sourced by scripts/livox/*.sh: where the Livox software lives and how the lidar is wired.
 # Set any LIVOX_* variable in ~/.config/cave-mapping/config (install.sh saves the lidar's port
 # there), or in the environment for one run, e.g. LIVOX_IFACE=enx00e04c680001 for a USB adapter.
+# Without LIVOX_IFACE, the lidar's port is the wired one with a link (machine_lidar_port).
 
 source "$(dirname "${BASH_SOURCE[0]}")/../ros_env.sh"  # system python + ROS 2 Jazzy
 source "$(dirname "${BASH_SOURCE[0]}")/../machine.sh"
 cave_config_load
 
 LIVOX_HOME="${LIVOX_HOME:-$HOME/livox}"         # SDK, driver workspace, Viewer 2, downloads
-LIVOX_IFACE="${LIVOX_IFACE:-eno2}"              # Ethernet port the lidar is plugged into
+LIVOX_IFACE="${LIVOX_IFACE:-$(machine_lidar_port)}"  # Ethernet port the lidar is plugged into
+LIVOX_IFACE="${LIVOX_IFACE:-eno2}"                   # (no link anywhere yet: the usual one)
 LIVOX_HOST_IP="${LIVOX_HOST_IP:-192.168.1.50}"  # this computer, as the Mid-360S manual asks
 LIVOX_NM_CON="${LIVOX_NM_CON:-livox-mid360s}"   # NetworkManager profile that sets that address
 LIVOX_SYNC_SECONDS="${LIVOX_SYNC_SECONDS:-10}"  # a recording is forced onto the disk this often
@@ -38,6 +40,12 @@ livox_net_up() {
     return 1
   fi
   echo "Switching $LIVOX_IFACE to the '$LIVOX_NM_CON' profile ($LIVOX_HOST_IP/24)" >&2
+  # The profile is tied to the port it was made on, and won't come up on another: follow the
+  # lidar when it moves, to a USB adapter say.
+  if [ "$(nmcli -g connection.interface-name connection show "$LIVOX_NM_CON")" != "$LIVOX_IFACE" ]
+  then
+    nmcli connection modify "$LIVOX_NM_CON" connection.interface-name "$LIVOX_IFACE"
+  fi
   nmcli connection up "$LIVOX_NM_CON" ifname "$LIVOX_IFACE" >/dev/null
 }
 

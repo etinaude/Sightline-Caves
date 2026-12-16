@@ -108,6 +108,24 @@ class RigTest(unittest.TestCase):
         self.assertEqual((r.state, r.msg), ('error', 'SSD full'))
         self.assertIsNone(r.recorder)
 
+    def test_follows_the_lidar_to_another_port(self):
+        looks = []
+        def lidar_port():  # off at first, then powered on the USB adapter
+            looks.append(1)
+            return 'eno2' if len(looks) == 1 else 'enx0'
+        self.enterContext(mock.patch.object(rig, 'lidar_port', lidar_port))
+        self.enterContext(mock.patch.object(rig, 'link_up', lambda port: int(port == 'enx0')))
+        r = rig.Rig(self.maps, command=lambda s: [str(self.fake), '-o', str(s)])
+        r.measure(rig.FIND_PORT)
+        self.assertEqual((r.iface, r.lidar), ('enx0', 1))
+        n = len(looks)
+        r.measure(rig.FIND_PORT * 3)
+        self.assertEqual(len(looks), n)  # with a link, it stops looking
+        configured = rig.Rig(self.maps, iface='eno2')
+        configured.measure(rig.FIND_PORT * 5)
+        self.assertEqual((configured.iface, configured.lidar), ('eno2', 0))
+        self.assertEqual(len(looks), n)
+
     def test_status_fields(self):
         r = self.make()
         doc = rig.__doc__

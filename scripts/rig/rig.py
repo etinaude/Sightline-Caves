@@ -43,6 +43,7 @@ from glob import glob
 from pathlib import Path
 
 LIVOX = Path(__file__).resolve().parent.parent / 'livox'
+MACHINE = LIVOX.parent / 'machine.sh'
 
 NOMINAL_RATE = 15e9 / 3600  # B/s: what the Mid-360S records (README), until we've measured it
 DATA_BYTES = 1 << 20      # a session with this much data is recording, not still starting
@@ -56,6 +57,7 @@ STOP_TIMEOUT = {'record': 30, 'slam': 150}  # s; slam.sh saves the map first (it
 DEBOUNCE = 0.03           # s the button must be steady
 REPEAT = 1.0              # s after a press during which another is ignored (a bounce or a slip)
 MEASURE_EVERY = 1.0       # s between looks at the disk, the lidar port and the temperature
+FIND_PORT = 5.0           # s between looks for the lidar on another port, while it has no link
 
 # What record.sh and slam.sh say when they fail, shortened to fit the display.
 REASONS = (
@@ -91,6 +93,13 @@ def dir_size(path):
             except OSError:
                 pass  # rotated away between listing and stat
     return total
+
+
+def lidar_port():
+    """The Ethernet port the lidar is on, found as the livox scripts find it."""
+    found = subprocess.run(['bash', '-c', 'source "$1"; machine_lidar_port', '-', str(MACHINE)],
+                           capture_output=True, text=True).stdout.strip()
+    return found or 'eno2'
 
 
 def link_up(iface):
@@ -311,12 +320,15 @@ def livox_command(mode, session, lidar_ip=''):
 class Rig:
     """The recording state machine and everything the display shows."""
 
-    def __init__(self, maps, mode='record', command=None, iface='eno2'):
+    def __init__(self, maps, mode='record', command=None, iface=None):
+        """iface: the lidar's Ethernet port; None: find it, and look again while it has no link."""
         self.maps = Path(maps)
         self.maps.mkdir(parents=True, exist_ok=True)
         self.mode = mode
         self.command = command or (lambda session: livox_command(mode, session))
-        self.iface = iface
+        self.find_port = iface is None
+        self.iface = iface or lidar_port()
+        self.port_found_at = -FIND_PORT
         self.state = 'idle'
         self.msg = ''
         self.recorder = None
@@ -449,6 +461,10 @@ class Rig:
         except OSError:
             self.free = self.total = 0
         self.lidar = link_up(self.iface)
+        if self.lidar != 1 and self.find_port and now - self.port_found_at >= FIND_PORT:
+            self.port_found_at = now  # plugged into another port, a USB adapter say
+            self.iface = lidar_port()
+            self.lidar = link_up(self.iface)
         self.temp = temperature()
         if self.session is not None and self.state in ('starting', 'rec', 'stopping'):
             size = dir_size(self.session)
@@ -538,13 +554,13 @@ def main(argv=None):
                    help='skip looking for the lidar: its IP, 192.168.1.1XX')
     args = p.parse_args(argv)
 
-    iface = env('LIVOX_IFACE', 'eno2')
+    iface = env('LIVOX_IFACE', '') or None
     rig = Rig(Path(args.maps).expanduser(), args.mode, iface=iface,
               command=lambda session: livox_command(args.mode, session, args.lidar_ip))
     button = make_button(args.button)
     link = Link(args.serial, args.baud)
     log(f'Rig: {args.mode} to {rig.maps}, button {args.button}, display {args.serial}, '
-        f'lidar on {iface}')
+        f'lidar on {rig.iface}')
 
     quit_ = threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
