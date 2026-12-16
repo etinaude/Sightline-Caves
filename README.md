@@ -97,8 +97,8 @@ scripts/livox/glim_join.sh <a> <b>   # join GLIM-mapped sessions, in the order s
   most the last 10 s. Ctrl-C saves the rest and stops; closing RViz doesn't. On long sessions
   RViz shows only the latest million points.
 - **On long trips, record and map at home.** `record.sh` shows how long until the disk is full.
-  `map_bag.sh --rate 3` plays the bag three times as fast, several can run at once, and it opens
-  a bag cut off by a power cut.
+  `map_bag.sh` maps as fast as the computer can (about 25 times real time on a laptop), several
+  can run at once, and it opens a bag cut off by a power cut.
 - **To close loops, map a bag with GLIM.** FAST-LIO2 never corrects the path behind it, so a
   place visited twice can come out twice. `glim_bag.sh` maps the bag with
   [GLIM](https://koide3.github.io/glim/) on the CPU, then fits every place the walk came back to

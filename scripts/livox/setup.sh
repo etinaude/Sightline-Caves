@@ -3,7 +3,8 @@
 #   - Livox-SDK2, installed to ~/livox/sdk rather than /usr/local
 #   - livox_ros_driver2, built for ROS 2 Jazzy in the colcon workspace ~/livox/ws
 #   - FAST-LIO2 (for slam.sh and map_bag.sh) in the same workspace, if its apt dependencies are
-#     installed, with fast_lio.patch: the map and its path are saved as they grow
+#     installed, with fast_lio.patch: the map and its path are saved as they grow, and it maps a
+#     bag itself, as fast as the computer can
 #   - Livox Viewer 2 (x86_64 only) in ~/livox/viewer2
 #   - a NetworkManager profile that gives the lidar port 192.168.1.50/24
 # Safe to re-run. Steps that need root (apt packages, the firewall rule) are printed instead.
@@ -62,14 +63,15 @@ echo "== FAST-LIO2 -> $LIVOX_WS"
 fastlio="$LIVOX_WS/src/FAST_LIO"
 if [ -d "$fastlio/.git" ]; then
   # Undo the last run's sed and patch, so the checkout and the patch below start clean.
-  git -C "$fastlio" checkout --quiet -- CMakeLists.txt src/laserMapping.cpp
+  git -C "$fastlio" checkout --quiet -- CMakeLists.txt package.xml src/laserMapping.cpp
 fi
 checkout "$FASTLIO_URL" "$fastlio" "$FASTLIO_REF"
 # Its CMakeLists forces C++14, but Jazzy's rclcpp headers need C++17.
 sed -i 's/c++14/c++17/g; s/CMAKE_CXX_STANDARD 14/CMAKE_CXX_STANDARD 17/' "$fastlio/CMakeLists.txt"
 # The map and map.path.csv (where the lidar was, scan by scan) reach the disk as they grow, and
 # each map point's curvature field holds its scan's time: the map viewer draws the path and plays
-# the map by it. Also fixes for long sessions; the patch says what each change is for.
+# the map by it. Given bag.path, it maps that bag as fast as it can (map_bag.sh). Also fixes for
+# long sessions; the patch says what each change is for.
 git -C "$fastlio" apply "$here/fast_lio.patch"
 missing_debs=()
 for deb in "${FASTLIO_DEBS[@]}"; do

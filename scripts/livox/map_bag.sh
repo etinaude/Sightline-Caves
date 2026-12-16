@@ -1,21 +1,20 @@
 #!/usr/bin/env bash
 # Map a recorded session: FAST-LIO2 maps its bag (record.sh, or slam.sh --record) as slam.sh would
 # have live, and saves map.pcd and map.path.csv beside it.
-#   scripts/livox/map_bag.sh SESSION [-o DIR] [--rate R] [--skip S]
+#   scripts/livox/map_bag.sh SESSION [-o DIR] [--skip S]
 #     SESSION    the session folder, or its bag folder
 #     -o DIR     where to save the map (default SESSION)
-#     --rate R   play the bag R times as fast (default 1); FAST-LIO catches up at the end if it lags
 #     --skip S   start S seconds in (default 8), past the driver's start-up burst, as slam.sh does
-# A bag cut off by a power cut is reindexed first, so that it opens. The map is saved as it grows,
-# so Ctrl-C keeps what's mapped so far. Each run has its own ROS domain: several can run at once,
-# and a live lidar doesn't mix in.
+# FAST-LIO reads the bag itself (fast_lio.patch) and maps it as fast as the computer can, without
+# dropping a scan; several can run at once. A bag cut off by a power cut is reindexed first, so
+# that it opens. The map is saved as it grows, so Ctrl-C keeps what's mapped so far.
 set -eo pipefail
 source "$(dirname "$0")/env.sh"  # not -u safe, so source before enabling it
 livox_stay_awake "Mapping a recording"
 livox_source_ws
 set -u
 
-session="" out="" rate=1 skip=8
+session="" out="" skip=8
 while [ $# -gt 0 ]; do
   case "$1" in
     -h | --help)
@@ -23,7 +22,6 @@ while [ $# -gt 0 ]; do
       exit 0
       ;;
     -o | --out) out=$(realpath -m "${2:?$1 needs a folder}") && shift ;;
-    --rate) rate=${2:?$1 needs a number} && shift ;;
     --skip) skip=${2:?$1 needs seconds} && shift ;;
     -*)
       echo "Unknown option $1 (see $0 --help)" >&2
@@ -33,6 +31,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+[[ $skip == *.* ]] || skip+=.0  # FAST-LIO's bag.skip is a double, and ROS reads 8 as an integer
 if [ -z "$session" ]; then
   echo "Which session? (see $0 --help)" >&2
   exit 1
@@ -63,19 +62,11 @@ fi
 duration=$(ros2 bag info "$bag" | awk '/^Duration:/ {print int($2)}')
 duration=${duration:-0}
 
-# The first free domain from 60 that no other map_bag.sh holds, on this computer only.
-export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
-for ROS_DOMAIN_ID in $(seq 60 101); do
-  exec {domain_lock}>"${XDG_RUNTIME_DIR:-/tmp}/cave-mapping-ros-domain-$ROS_DOMAIN_ID.lock"
-  if flock -n "$domain_lock"; then
-    break
-  fi
-  exec {domain_lock}>&-
-done
-export ROS_DOMAIN_ID
+# FAST-LIO still publishes what it maps; nobody should hear it, such as a live slam.sh's RViz.
+export ROS_AUTOMATIC_DISCOVERY_RANGE=OFF
 
 hms() { printf '%d:%02d:%02d' $(($1 / 3600)) $(($1 / 60 % 60)) $(($1 % 60)); }
-points() { head -c 400 "$out/map.pcd" 2>/dev/null | sed -n 's/^POINTS 0*\([0-9]\)/\1/p'; }
+points() { head -c 400 "$out/map.pcd" 2>/dev/null | sed -n 's/^POINTS 0*\([0-9]\)/\1/p' || true; }
 mapped() {  # seconds of the bag mapped so far: the path's last time, plus what was skipped
   local t
   t=$(tail -n 1 "$out/map.path.csv" 2>/dev/null | cut -d , -f 1)
@@ -84,66 +75,33 @@ mapped() {  # seconds of the bag mapped so far: the path's last time, plus what 
 }
 
 mkdir -p "$out"
-play_pid="" stopping=false
-stop_playing() {
-  stopping=true
-  if [ -n "$play_pid" ]; then
-    kill -INT "$play_pid" 2>/dev/null || true
-  fi
-}
-trap stop_playing INT TERM HUP
-# In its own session, so that Ctrl-C stops the bag first, then FAST-LIO, which saves the rest.
+echo "Mapping $bag ($(hms "$duration")) into $out/map.pcd. Ctrl-C stops, keeping what's mapped." >&2
+# In its own session, so that Ctrl-C reaches it once, from the trap, and it saves the rest.
 # stdout is its line per scan. The map reaches the disk every 2 s, which also shows its progress.
 setsid "$fastlio" --ros-args --params-file "$LIVOX_SCRIPTS/fast_lio_mid360s.yaml" \
-  -p map_file_path:="$out/map.pcd" -p pcd_save.sync_interval:=2.0 >/dev/null &
+  -p map_file_path:="$out/map.pcd" -p pcd_save.sync_interval:=2.0 \
+  -p bag.path:="$bag" -p bag.skip:="$skip" >/dev/null &
 fastlio_pid=$!
-trap 'kill -INT "$fastlio_pid" 2>/dev/null || true' EXIT
-for _ in $(seq 30); do
-  if $stopping || ! kill -0 "$fastlio_pid" 2>/dev/null ||
-    ros2 service list --no-daemon 2>/dev/null | grep -qx /map_save; then
-    break
-  fi
-  sleep 1
-done
-if ! kill -0 "$fastlio_pid" 2>/dev/null; then
-  echo "FAST-LIO stopped as it started: see its messages above." >&2
-  exit 1
-fi
-
-if ! $stopping; then
-  echo "Mapping $bag ($(hms "$duration")) into $out/map.pcd. Ctrl-C stops, keeping what's mapped." >&2
-  env --default-signal=INT setsid ros2 bag play "$bag" --rate "$rate" --start-offset "$skip" \
-    --topics /livox/lidar /livox/imu --disable-keyboard-controls >/dev/null &
-  play_pid=$!
-  (
-    while sleep 60; do
-      echo "Mapped $(hms "$(mapped)") of $(hms "$duration"), $(points) points" >&2
-    done
-  ) &
-  progress=$!
-  while kill -0 "$play_pid" 2>/dev/null; do
-    wait "$play_pid" || true
+trap 'kill -INT "$fastlio_pid" 2>/dev/null || true' INT TERM HUP EXIT
+(
+  while sleep 60; do
+    echo "Mapped $(hms "$(mapped)") of $(hms "$duration"), $(points) points" >&2
   done
-  # FAST-LIO may still be working through what it was sent: wait for the map to stop growing.
-  last=-1
-  while ! $stopping && size=$(stat -c %s "$out/map.path.csv" 2>/dev/null || echo 0) &&
-    [ "$size" != "$last" ]; do
-    last=$size
-    sleep 5
-  done
-  livox_stop_loop "$progress"
-fi
-kill -INT "$fastlio_pid" 2>/dev/null || true
-for _ in $(seq 30); do
-  kill -0 "$fastlio_pid" 2>/dev/null || break
-  sleep 1
+) &
+progress=$!
+fastlio_status=0
+while kill -0 "$fastlio_pid" 2>/dev/null; do  # wait returns early whenever the trap runs
+  wait "$fastlio_pid" && fastlio_status=0 || fastlio_status=$?
 done
-kill -KILL "$fastlio_pid" 2>/dev/null || true
+livox_stop_loop "$progress"
 trap - INT TERM HUP EXIT
 
 n=$(points)
 if [ "${n:-0}" -gt 0 ]; then
-  echo "Map: $out/map.pcd ($n points, $(hms "$(mapped)") of the bag)" >&2
+  echo "Map: $out/map.pcd ($n points, $(hms "$(mapped)") of the bag, in $(hms "$SECONDS"))" >&2
+elif [ "$fastlio_status" -ne 0 ]; then
+  echo "No map was made: see FAST-LIO's message above." >&2
+  exit 1
 else
   echo "No map was made. Was the rig still for the bag's first ${skip%.*} s? (--skip)" >&2
   exit 1
