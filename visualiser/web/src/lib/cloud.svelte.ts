@@ -2,6 +2,7 @@
 // Everyone sees the public ones; the owner sees all of them and can change or delete them. Kept
 // here rather than in a page, so coming back to the list doesn't wait for it again.
 import { account } from '#lib/account.svelte.ts';
+import { refreshCard } from '#lib/card.ts';
 import { cardPicture } from '#lib/files.ts';
 import { fbCode, fbMessage, fileStore, firebase } from '#lib/firebase.ts';
 import { tagWords } from '#lib/info.ts';
@@ -40,6 +41,7 @@ class Cloud {
 	error = $state<string | null>(null);
 	asOwner = false; // whether the list was read as the owner (with the hidden scans)
 	#slugs = $derived(assignSlugs(this.scans.map(sluggable)));
+	#backfilled = new Set<string>(); // the scans #backfill() has seen to
 
 	// Its address on the website: /scans/<this>. The doc's id for a scan published before slugs
 	// that isn't in the list (still loading), which the page still opens.
@@ -68,7 +70,7 @@ class Cloud {
 			this.error = null;
 			if (owner) {
 				this.#addCards();
-				void this.#storeSlugs();
+				void this.#backfill();
 			}
 		} catch (err) {
 			this.error = fbMessage(err);
@@ -97,19 +99,26 @@ class Cloud {
 		}
 	}
 
-	// Scans published before slugs get theirs stored, as worked out now, so they stay put however
-	// the others change. Only the slug changes (not updatedAt); a scan the rules refuse (older than
-	// them, or deployed before slugs) keeps a worked-out one.
-	async #storeSlugs() {
+	// Scans published before slugs and link pictures get them, once a session each: the slug as
+	// worked out now, stored so it stays put however the others change (only the slug changes, not
+	// updatedAt), and the card (#lib/card.ts). One the rules refuse (older than them, or deployed
+	// before slugs) keeps a worked-out slug and shows its picture.
+	async #backfill() {
 		const { db, fs } = await firebase();
-		for (const s of this.scans)
+		const put = (id: string, change: Partial<CloudScanT>) =>
+			(this.scans = this.scans.map((o) => (o.id === id ? { ...o, ...change } : o)));
+		for (const s of this.scans) {
+			if (this.#backfilled.has(s.id)) continue;
+			this.#backfilled.add(s.id);
 			if (!s.slug) {
 				const slug = this.slugOf(s);
 				fs.updateDoc(fs.doc(db, 'scans', s.id), { slug }).then(
-					() => (this.scans = this.scans.map((o) => (o.id === s.id ? { ...o, slug } : o))),
+					() => put(s.id, { slug }),
 					() => {}
 				);
 			}
+			if (!s.files.card) refreshCard(s).then((c) => c.files.card && put(s.id, { files: c.files }));
+		}
 	}
 
 	async get(id: string): Promise<CloudScanT | null> {

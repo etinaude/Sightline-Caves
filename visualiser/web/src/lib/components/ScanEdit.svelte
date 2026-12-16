@@ -2,6 +2,7 @@
 	// The owner's changes to a published scan, in its Edit tab (part 'edit') or its Publish tab
 	// ('publish'). Each change is saved to the online library at once.
 	import { goto } from '$app/navigation';
+	import { refreshCard } from '#lib/card.ts';
 	import { cloud } from '#lib/cloud.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
 	import Progress from '#lib/components/Progress.svelte';
@@ -118,6 +119,10 @@
 		});
 	};
 
+	// The link picture is made from the scan's picture, unless it has a cover photo instead.
+	const withCard = (part: string, next: CloudScanT) =>
+		part === 'thumb' && !next.files.cover ? refreshCard(next) : next;
+
 	// Put a new file in place of one of the scan's (or where it had none). It goes in an upload
 	// folder of its own, so links to the old one never give the new; the document is changed
 	// once it's up, and then the old file deleted.
@@ -152,7 +157,7 @@
 			updatedAt: fs.serverTimestamp()
 		});
 		const old = scan.files[part]?.path;
-		onchange({ ...scan, files: { ...scan.files, [part]: file } });
+		onchange(await withCard(part, { ...scan, files: { ...scan.files, [part]: file } }));
 		if (old && old !== path) await st.deleteObject(st.ref(storage, old)).catch(() => {});
 	}
 
@@ -231,7 +236,9 @@
 				...changes,
 				updatedAt: fs.serverTimestamp()
 			});
-			onchange({ ...scan, ...changes, files: { ...scan.files, [part]: null } });
+			onchange(
+				await withCard(part, { ...scan, ...changes, files: { ...scan.files, [part]: null } })
+			);
 			if (part === 'mesh') {
 				view.clearMesh();
 				view.setShow('points');

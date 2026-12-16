@@ -19,7 +19,7 @@ export const uploaded = (task: UploadTask, sent: (bytes: number) => void) =>
 		task.on('state_changed', (s) => sent(s.bytesTransferred), reject, resolve)
 	);
 
-const cloudFile = async (
+export const cloudFile = async (
 	st: StorageT['st'],
 	ref: StorageReference,
 	name: string,
