@@ -1,6 +1,7 @@
 <script lang="ts">
 	// A published scan in the 3D viewer. Its Info is read-only here, for the owner too: it's
 	// changed in the editor, where the scan came from.
+	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
 	import { account } from '#lib/account.svelte.ts';
@@ -35,6 +36,7 @@
 	let opening = 0; // which open() is current: another scan may be opened before one finishes
 	let tab = $state<TabIdT>(tabFromUrl('view'));
 
+	// The scan's slug (#lib/slug.ts), or the doc's id in the older addresses.
 	let id = $derived(page.params.id ?? '');
 	let editing = $derived(account.owner && !phone.on);
 	let tabs = $derived<TabT[]>(
@@ -67,16 +69,20 @@
 	async function open(scanId: string, owner: boolean) {
 		const mine = ++opening;
 		const current = () => mine === opening;
-		if (scan?.id !== scanId) scan = null;
+		if (scan && scan.id !== scanId && cloud.slugOf(scan) !== scanId) scan = null;
 		error = null;
 		missing = false;
 		try {
-			const s = await cloud.get(scanId);
+			const s = await cloud.find(scanId);
 			if (!current()) return;
 			if (!s) {
 				missing = true;
 				return;
 			}
+			// An older address, by the doc's id, shows as the scan's own (the same page: nothing
+			// reloads, and Back doesn't step through it).
+			const slug = cloud.slugOf(s);
+			if (slug !== scanId) replaceState(`/scans/${slug}${location.search}${location.hash}`, {});
 			const same = scan?.id === s.id && view.header;
 			scan = s;
 			if (same) return; // signed in or out while looking at it: nothing to load again

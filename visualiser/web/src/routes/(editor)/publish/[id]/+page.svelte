@@ -450,7 +450,7 @@
 			<button onclick={() => publisher.cancelUpload()}>Cancel</button>
 		</div>
 	{:else if done && publisher.published}
-		<a class="button go" href="/scans/{publisher.published}">
+		<a class="button go" href="/scans/{publisher.slug}">
 			<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
 				<path d="M5 12.5l4.5 4.5L19 7.5" />
 			</svg>
@@ -588,7 +588,7 @@
 
 		<section>
 			{#if before}
-				<p class="note">Published as <a href="/scans/{before.id}">{before.name}</a></p>
+				<p class="note">Published as <a href="/scans/{cloud.slugOf(before)}">{before.name}</a></p>
 				<label class="check">
 					<input type="checkbox" bind:checked={separate} disabled={uploading} />
 					Publish as a separate new scan

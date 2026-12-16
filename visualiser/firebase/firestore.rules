@@ -60,9 +60,10 @@ service cloud.firestore {
     // Optional fields are read with get(key, default), the default being a value that passes.
     // spacing is the small copy's point spacing in cm (0.5 to 100, to the mm); scans published
     // before it have percent instead, which stays allowed so they can still be changed.
-    // attachments are the files added to its Info (each a file as in `files`).
+    // attachments are the files added to its Info (each a file as in `files`). slug is its
+    // address, /scans/<slug> (web/src/lib/slug.ts); its being unique is the editor's to keep.
     function valid(d) {
-      return d.keys().hasOnly(['name', 'cave', 'notes', 'labels', 'public', 'savedAt',
+      return d.keys().hasOnly(['name', 'slug', 'cave', 'notes', 'labels', 'public', 'savedAt',
                                'createdAt', 'updatedAt', 'points', 'smallPoints', 'spacing',
                                'percent', 'levelled', 'walls', 'trims', 'markers', 'merge', 'view',
                                'mesh', 'source', 'files', 'info', 'attachments', 'format'])
@@ -72,6 +73,8 @@ service cloud.firestore {
         && d.files is map
         && d.view is map
         && d.format == 1
+        && (d.get('slug', null) == null
+          || (stringUpTo(d.slug, 60) && d.slug.matches('^[a-z0-9]+(-[a-z0-9]+)*$')))
         && nullOrStringUpTo(d.get('cave', null), 200)
         && nullOrStringUpTo(d.get('notes', null), 5000)
         && listUpTo(d.get('labels', []), 256)

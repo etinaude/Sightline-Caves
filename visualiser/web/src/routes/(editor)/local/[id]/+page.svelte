@@ -280,7 +280,7 @@
 
 		{#if configured && published}
 			<section class="online">
-				<a href="/scans/{published.id}">
+				<a href="/scans/{cloud.slugOf(published)}">
 					Published{published.public ? '' : ' (hidden)'} as {published.name} ›
 				</a>
 			</section>

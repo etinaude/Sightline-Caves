@@ -344,7 +344,7 @@
 		/>
 		{#if EDITOR && SITE && scan.public}
 			<p class="hint">
-				<a href="{SITE}/scans/{scan.id}" target="_blank" rel="noopener">
+				<a href="{SITE}/scans/{cloud.slugOf(scan)}" target="_blank" rel="noopener">
 					Its page on the website ↗
 				</a>
 			</p>

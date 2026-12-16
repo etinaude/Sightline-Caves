@@ -53,7 +53,7 @@
 	// here: there it can be edited, and published again.
 	function opens(s: CloudScanT) {
 		const local = EDITOR && s.source ? library.inFolder(s.source.folder) : undefined;
-		return local ? `/local/${local.id}` : `/scans/${s.id}`;
+		return local ? `/local/${local.id}` : `/scans/${cloud.slugOf(s)}`;
 	}
 
 	function cloudWhen(s: CloudScanT) {
@@ -244,7 +244,7 @@
 						>
 							{#snippet children()}
 								{#if published}
-									<a href="/scans/{published.id}">
+									<a href="/scans/{cloud.slugOf(published)}">
 										Published{published.public ? '' : ' (hidden)'} ›
 									</a>
 								{:else if configured && s.viewable}

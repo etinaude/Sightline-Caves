@@ -4,6 +4,7 @@
 	// a line under it.
 	import { beforeNavigate } from '$app/navigation';
 	import { onDestroy } from 'svelte';
+	import { cloud } from '#lib/cloud.svelte.ts';
 	import Progress from '#lib/components/Progress.svelte';
 	import { contents, saveZip, zipPlan, zipSize } from '#lib/download.ts';
 	import { fmtSize } from '#lib/files.ts';
@@ -36,8 +37,8 @@
 		!scan
 			? null
 			: EDITOR
-				? SITE && `${SITE}/scans/${scan.id}`
-				: `${location.origin}/scans/${scan.id}`
+				? SITE && `${SITE}/scans/${cloud.slugOf(scan)}`
+				: `${location.origin}/scans/${cloud.slugOf(scan)}`
 	);
 	let plan = $derived(scan ? zipPlan(scan, link) : null);
 	let size = $derived(plan ? zipSize(plan) : null);

@@ -266,6 +266,7 @@ export type CloudFileT = PublishFileT & { path: string; url: string };
 export type CloudScanT = {
 	id: string;
 	name: string;
+	slug?: string | null; // its address, /scans/<slug> (#lib/slug.ts); missing on older scans
 	cave: string | null;
 	notes: string | null;
 	labels: string[];

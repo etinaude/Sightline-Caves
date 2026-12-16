@@ -279,6 +279,7 @@ export async function updateOnline(
 	const online = toCloud(info);
 	const changes = {
 		name: local.name,
+		slug: await cloud.newSlug(scan.id, local.name),
 		cave: local.cave ?? null,
 		notes: local.notes ?? null,
 		info: online,

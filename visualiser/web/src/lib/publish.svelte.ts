@@ -123,6 +123,7 @@ class Publisher {
 	current = $state(''); // the file being uploaded
 	error = $state<string | null>(null);
 	published = $state<string | null>(null); // the online scan's id, once done
+	slug = $state(''); // and its slug, for its address
 
 	#run = 0; // which prepare() is current: the scan or spacing may change before it ends
 	#task: { cancel(): boolean } | null = null;
@@ -336,6 +337,7 @@ class Publisher {
 			const attachments = detail.info_files.map((a) => file(`file:${a.name}:${a.size}`)!);
 			const data = {
 				name: detail.name,
+				slug: await cloud.newSlug(existing?.id ?? null, detail.name),
 				cave: detail.cave ?? null,
 				notes: detail.notes ?? null,
 				labels: form.labels,
@@ -355,6 +357,7 @@ class Publisher {
 			};
 			await fs.setDoc(fs.doc(db, 'scans', docId), data);
 			this.published = docId;
+			this.slug = data.slug;
 			this.stage = 'done';
 			const used = [
 				...Object.values(files),

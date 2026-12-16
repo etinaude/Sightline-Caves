@@ -3,9 +3,10 @@
 // here rather than in a page, so coming back to the list doesn't wait for it again.
 import { account } from '#lib/account.svelte.ts';
 import { cardPicture } from '#lib/files.ts';
-import { fbMessage, fileStore, firebase } from '#lib/firebase.ts';
+import { fbCode, fbMessage, fileStore, firebase } from '#lib/firebase.ts';
 import { tagWords } from '#lib/info.ts';
 import { searcher, sorter, type SortT } from '#lib/scanlist.ts';
+import { assignSlugs, chooseSlug, type SluggableT } from '#lib/slug.ts';
 import { counted, gunzip } from '#lib/streams.ts';
 import type { CloudFileT, CloudScanT } from '#lib/types/types.ts';
 
@@ -25,11 +26,34 @@ function fromDoc(id: string, data: Record<string, unknown>): CloudScanT {
 	};
 }
 
+const sluggable = (s: CloudScanT): SluggableT => ({
+	id: s.id,
+	name: s.name,
+	slug: s.slug,
+	public: s.public,
+	createdAt: s.createdAt?.getTime() ?? 0
+});
+
 class Cloud {
 	scans = $state.raw<CloudScanT[]>([]);
 	loaded = $state(false);
 	error = $state<string | null>(null);
 	asOwner = false; // whether the list was read as the owner (with the hidden scans)
+	#slugs = $derived(assignSlugs(this.scans.map(sluggable)));
+
+	// Its address on the website: /scans/<this>. The doc's id for a scan published before slugs
+	// that isn't in the list (still loading), which the page still opens.
+	slugOf(s: CloudScanT): string {
+		return this.#slugs.get(s.id) ?? s.slug ?? s.id;
+	}
+
+	// The slug to store for a scan the owner publishes (id null: a new one) or updates under this
+	// name, unique among all the scans, hidden ones too.
+	async newSlug(id: string | null, name: string): Promise<string> {
+		if (!this.loaded || !this.asOwner || this.error) await this.refresh();
+		if (this.error) throw new Error(this.error);
+		return chooseSlug(id, name, this.scans.map(sluggable));
+	}
 
 	async refresh() {
 		try {
@@ -42,7 +66,10 @@ class Cloud {
 			this.scans = snap.docs.map((d) => fromDoc(d.id, d.data()));
 			this.asOwner = owner;
 			this.error = null;
-			if (owner) this.#addCards();
+			if (owner) {
+				this.#addCards();
+				void this.#storeSlugs();
+			}
 		} catch (err) {
 			this.error = fbMessage(err);
 		} finally {
@@ -70,10 +97,46 @@ class Cloud {
 		}
 	}
 
+	// Scans published before slugs get theirs stored, as worked out now, so they stay put however
+	// the others change. Only the slug changes (not updatedAt); a scan the rules refuse (older than
+	// them, or deployed before slugs) keeps a worked-out one.
+	async #storeSlugs() {
+		const { db, fs } = await firebase();
+		for (const s of this.scans)
+			if (!s.slug) {
+				const slug = this.slugOf(s);
+				fs.updateDoc(fs.doc(db, 'scans', s.id), { slug }).then(
+					() => (this.scans = this.scans.map((o) => (o.id === s.id ? { ...o, slug } : o))),
+					() => {}
+				);
+			}
+	}
+
 	async get(id: string): Promise<CloudScanT | null> {
 		const { db, fs } = await firebase();
 		const snap = await fs.getDoc(fs.doc(db, 'scans', id));
 		return snap.exists() ? fromDoc(snap.id, snap.data()) : null;
+	}
+
+	// The scan at /scans/<key>: by its slug, or by the doc's id (the older addresses). One with no
+	// stored slug is found in the whole list, which also tells its worked-out slug.
+	async find(key: string): Promise<CloudScanT | null> {
+		const known = this.scans.find((s) => this.slugOf(s) === key || s.id === key);
+		if (known) return (await this.get(known.id)) ?? null;
+		const { db, fs } = await firebase();
+		// Rules aren't filters: visitors must ask only for public scans, or be refused.
+		const filters = [fs.where('slug', '==', key), fs.limit(1)];
+		if (!account.owner) filters.unshift(fs.where('public', '==', true));
+		const snap = await fs.getDocs(fs.query(fs.collection(db, 'scans'), ...filters));
+		if (!snap.empty) return fromDoc(snap.docs[0].id, snap.docs[0].data());
+		// A doc that isn't there is refused to visitors (the rules can't see it's public).
+		const byId = await this.get(key).catch((err) => {
+			if (fbCode(err) === 'permission-denied') return null;
+			throw err;
+		});
+		if (byId?.slug) return byId;
+		if (!this.loaded || this.asOwner !== account.owner) await this.refresh();
+		return this.scans.find((s) => this.slugOf(s) === key || s.id === key) ?? byId;
 	}
 
 	// Searched and sorted as the Scans page asks.

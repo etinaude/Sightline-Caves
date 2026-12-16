@@ -188,6 +188,17 @@ describe.skipIf(!haveEmulators)('rules', () => {
 			);
 		});
 
+		test('a slug, given at publishing or stored alone on an older scan', async () => {
+			await assertSucceeds(
+				db(owner)
+					.doc('scans/s')
+					.set(scan({ slug: 'somerset-house-2' }))
+			);
+			await assertSucceeds(db(owner).doc('scans/pub').update({ slug: 'public-one' }));
+			await assertFails(db(stranger).doc('scans/pub').update({ slug: 'mine' }));
+			await assertFails(db(anon).doc('scans/pub').update({ slug: 'mine' }));
+		});
+
 		test('the owner creates a document with only the required fields', async () => {
 			await assertSucceeds(
 				db(owner).doc('scans/min').set({ name: 'x', public: true, files: {}, view: {}, format: 1 })
@@ -288,6 +299,11 @@ describe.skipIf(!haveEmulators)('rules', () => {
 			['files that is a string', scan({ files: 'raw.laz' })],
 			['points that is a float', scan({ points: 1.5 })],
 			['a spacing that is a string', scan({ spacing: '5' })],
+			['a slug with capitals', scan({ slug: 'Somerset-House' })],
+			['a slug with spaces', scan({ slug: 'somerset house' })],
+			['a slug ending in a dash', scan({ slug: 'somerset-' })],
+			['an empty slug', scan({ slug: '' })],
+			['a slug of 61 characters', scan({ slug: 'a'.repeat(61) })],
 			['a spacing of 0', scan({ spacing: 0 })],
 			['a spacing of 0.4 cm', scan({ spacing: 0.4 })],
 			['a spacing of 101 cm', scan({ spacing: 101 })],
@@ -365,7 +381,8 @@ describe.skipIf(!haveEmulators)('rules', () => {
 			'entrance.webp',
 			'entrance.jpg',
 			'cover.webp',
-			'cover.jpg'
+			'cover.jpg',
+			'card.jpg'
 		];
 
 		test('the owner writes every allowed name, and reads and lists them', async () => {

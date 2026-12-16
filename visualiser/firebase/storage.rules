@@ -17,10 +17,11 @@ service firebase.storage {
     }
 
     // scans/{scanId}/{upload}/{file}: a new upload folder per publish, files never rewritten.
+    // card.jpg is the picture link previews show (web/src/lib/card.ts).
     match /scans/{scanId}/{upload}/{file} {
       allow read, delete: if isOwner();
       allow create, update: if isOwner()
-        && file.matches('^(raw\\.(laz|las|pcd|ply)|small\\.(ply|pcd|laz)|view\\.bin\\.gz|mesh\\.bin\\.gz|thumb\\.(png|webp)|(entrance|cover)\\.(webp|jpg))$')
+        && file.matches('^(raw\\.(laz|las|pcd|ply)|small\\.(ply|pcd|laz)|view\\.bin\\.gz|mesh\\.bin\\.gz|thumb\\.(png|webp)|card\\.jpg|(entrance|cover)\\.(webp|jpg))$')
         && request.resource.size < 20 * 1024 * 1024 * 1024;
     }
 

@@ -42,7 +42,9 @@ export function freeSlug(name: string, taken: Set<string>): string {
 // Whether a slug is the name's, numbered or not: a renamed scan needs a new one.
 function fitsName(slug: string, name: string) {
 	const base = slugify(name);
-	return slug === base || (slug.startsWith(`${base}-`) && /^\d+$/.test(slug.slice(base.length + 1)));
+	return (
+		slug === base || (slug.startsWith(`${base}-`) && /^\d+$/.test(slug.slice(base.length + 1)))
+	);
 }
 
 // Every scan's slug, by its id. A stored slug stands (the first, in this order, should two scans
