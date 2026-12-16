@@ -1,4 +1,4 @@
-// What map_merge.sh's server sends (server.py's Job.status() and the files it serves).
+// What edit.sh's server sends (server.py's Job.status() and the files it serves).
 import type { CloudInfoT, InfoT } from '#lib/info.ts';
 
 export type TaskT = 'merge' | 'trim' | 'walls' | 'save';

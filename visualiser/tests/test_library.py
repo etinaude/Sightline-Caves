@@ -1,5 +1,5 @@
 """Tests for the Scans page's server side: listing out_root, and opening scans view-only.
-Run: scripts/test_map_merge.sh -k library"""
+Run: scripts/test.sh -k library"""
 
 import base64
 import json

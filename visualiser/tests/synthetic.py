@@ -144,7 +144,7 @@ def write_pcd(path, p, intensity=None):
 
 
 def walk(cave, start, end, speed=0.5, ahead=6.0, behind=1.5, per_scan=1500, noise=0.01, seed=0):
-    """Walking the passage from arc length start to end as slam.sh would map it, in the cave's
+    """Walking the passage from arc length start to end as a session's map would have it, in the cave's
     frame: (points, times, path times, path positions). Once a second FAST-LIO's map takes the
     latest scan, here the walls near the rig, stamped with its time (s since the first scan);
     the path has where the rig was ten times a second."""
@@ -166,8 +166,8 @@ def walk(cave, start, end, speed=0.5, ahead=6.0, behind=1.5, per_scan=1500, nois
 
 
 def write_session(folder, points, times, path_t, path_xyz):
-    """map.pcd and map.path.csv as slam.sh's patched FAST-LIO saves them
-    (scripts/livox/fast_lio.patch): its point type, the time in curvature."""
+    """map.pcd and map.path.csv as the FAST-LIO mapping that came before GLIM saved them, as older
+    sessions still are: its point type, the time in curvature."""
     n = len(points)
     rec = np.zeros(n, [(f, '<f4') for f in ('x', 'y', 'z', 'normal_x', 'normal_y', 'normal_z',
                                             'intensity', 'curvature')])

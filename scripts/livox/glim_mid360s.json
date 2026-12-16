@@ -1,7 +1,7 @@
 {
   "//": ["Our settings over GLIM's installed ones (glim.py config); GLIM's files explain each.",
-         "acc_scale: the Mid-360S's IMU reports g. T_lidar_imu is fast_lio_mid360s.yaml's extrinsic,",
-         "and the near cut and map spacing match its blind (0.3 m) and filter_size_map (0.2 m).",
+         "acc_scale: the Mid-360S's IMU reports g. T_lidar_imu is its IMU's offset in the lidar's frame",
+         "(-0.011, -0.02329, 0.04412 m, no rotation); the near cut is 0.3 m and the map spacing 0.2 m.",
          "The resolutions are GLIM's indoor values (its parameters page). With its outdoor CPU defaults",
          "(1 m scan grid, 1 m GICP voxels) the 2026-12-11 building loop sank 142 m in 13 min."],
   "config.json": {

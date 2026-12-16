@@ -1,13 +1,15 @@
-# Sourced by scripts/livox/*.sh: where the Livox software lives and how the lidar is wired.
-# Set any LIVOX_* variable in ~/.config/cave-mapping/config (install.sh saves the lidar's port
-# there), or in the environment for one run, e.g. LIVOX_IFACE=enx00e04c680001 for a USB adapter.
-# Without LIVOX_IFACE, the lidar's port is the wired one with a link (machine_lidar_port).
+# Sourced by scan.sh, process.sh and livox/setup.sh: where the Livox software lives and how the
+# lidar is wired. Set any LIVOX_* variable in ~/.config/cave-mapping/config (install.sh saves the
+# lidar's port there), or in the environment for one run, e.g. LIVOX_IFACE=enx00e04c680001 for a
+# USB adapter. Without LIVOX_IFACE, the lidar's port is the wired one with a link
+# (machine_lidar_port).
 
 source "$(dirname "${BASH_SOURCE[0]}")/../ros_env.sh"  # system python + ROS 2 Jazzy
 source "$(dirname "${BASH_SOURCE[0]}")/../machine.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/../log.sh"
 cave_config_load
 
-LIVOX_HOME="${LIVOX_HOME:-$HOME/livox}"         # SDK, driver workspace, Viewer 2, downloads
+LIVOX_HOME="${LIVOX_HOME:-$HOME/livox}"         # SDK, driver workspace, downloads, the venv
 LIVOX_IFACE="${LIVOX_IFACE:-$(machine_lidar_port)}"  # Ethernet port the lidar is plugged into
 LIVOX_IFACE="${LIVOX_IFACE:-eno2}"                   # (no link anywhere yet: the usual one)
 LIVOX_HOST_IP="${LIVOX_HOST_IP:-192.168.1.50}"  # this computer, as the Mid-360S manual asks
@@ -19,7 +21,7 @@ LIVOX_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 livox_source_ws() {
   if [ ! -f "$LIVOX_WS/install/setup.bash" ]; then
-    echo "The Livox driver isn't built yet: run scripts/livox/setup.sh first." >&2
+    log_error "The Livox driver isn't built yet: run ./install.sh first."
     return 1
   fi
   local flags=$-
@@ -45,11 +47,11 @@ livox_net_up() {
     return 0
   fi
   if [ "$(cat "/sys/class/net/$LIVOX_IFACE/carrier" 2>/dev/null)" != 1 ]; then
-    echo "No Ethernet link on $LIVOX_IFACE. Check the lidar is powered (9-27 V) and its" >&2
-    echo "Ethernet cable is plugged into this port (or set LIVOX_IFACE)." >&2
+    log_error "No Ethernet link on $LIVOX_IFACE. Check the lidar is powered (9-27 V) and its"
+    log_error "Ethernet cable is plugged into this port (or set LIVOX_IFACE)."
     return 1
   fi
-  echo "Switching $LIVOX_IFACE to the '$LIVOX_NM_CON' profile ($LIVOX_HOST_IP/24)" >&2
+  log_info "Switching $(hl "$LIVOX_IFACE") to the '$LIVOX_NM_CON' profile ($LIVOX_HOST_IP/24)"
   # The profile is tied to the port it was made on, and won't come up on another: follow the
   # lidar when it moves, to a USB adapter say.
   if [ "$(nmcli -g connection.interface-name connection show "$LIVOX_NM_CON")" != "$LIVOX_IFACE" ]
@@ -76,7 +78,7 @@ livox_find_lidar() {
       echo "$found"
       return 0
     fi
-    echo "No lidar answering on 192.168.1.100-199 yet (attempt $attempt/10)..." >&2
+    log_info "No lidar answering on 192.168.1.100-199 yet (attempt $attempt/10)..."
     sleep 1
   done
   return 1
@@ -94,77 +96,26 @@ livox_stop_loop() {
   kill "$1" 2>/dev/null || true
 }
 
-# Parse the arguments visualise.sh, record.sh and slam.sh share into LIDAR_IP, OUT_DIR (and
-# LIVOX_OUT_GIVEN), LIVOX_RECORD and LIVOX_LAUNCH_ARGS (name:=value launch arguments, passed on).
-livox_parse_args() {
-  LIDAR_IP=""
-  OUT_DIR=""
-  LIVOX_OUT_GIVEN=false
-  LIVOX_RECORD=false
-  LIVOX_LAUNCH_ARGS=()
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      -h | --help)
-        livox_usage
-        exit 0
-        ;;
-      -o | --out)
-        if [ $# -lt 2 ]; then
-          echo "$1 needs a folder" >&2
-          exit 1
-        fi
-        OUT_DIR=$(realpath -m "$2")
-        LIVOX_OUT_GIVEN=true
-        shift
-        ;;
-      --record) LIVOX_RECORD=true ;;
-      -*)
-        echo "Unknown option $1 (see $0 --help)" >&2
-        exit 1
-        ;;
-      *)
-        if [[ $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-          LIDAR_IP="$1"
-        else
-          LIVOX_LAUNCH_ARGS+=("$1")
-        fi
-        ;;
-    esac
-    shift
-  done
-  if [ -z "$OUT_DIR" ]; then
-    OUT_DIR="$HOME/cave_maps/livox_$(date +%Y%m%d_%H%M%S)"
-  fi
-}
-
 # Put the lidar port on the lidar's subnet and, unless LIDAR_IP is set, find the lidar.
 livox_connect() {
   local found
-  livox_net_up
+  livox_net_up || exit 1
   if [ -z "$LIDAR_IP" ]; then
     if ! found=$(livox_find_lidar); then
-      echo "No lidar found. Pass its IP: 192.168.1.1XX, XX = last two digits of its serial." >&2
-      exit 1
+      die "No lidar found. Pass its IP: 192.168.1.1XX, XX = last two digits of its serial."
     fi
     LIDAR_IP=$(head -n 1 <<<"$found")
     if [ "$(wc -l <<<"$found")" -gt 1 ]; then
-      echo "Several lidars answered ($(tr '\n' ' ' <<<"$found")); using $LIDAR_IP." >&2
+      log_warn "Several lidars answered ($(tr '\n' ' ' <<<"$found")); using $LIDAR_IP."
     fi
   fi
-  echo "Lidar: $LIDAR_IP, this computer: $LIVOX_HOST_IP on $LIVOX_IFACE" >&2
-}
-
-# The launch command, with the mode's own arguments before the user's so the user's win.
-livox_launch_cmd() {
-  LIVOX_LAUNCH=(ros2 launch "$LIVOX_SCRIPTS/mid360s.launch.py" lidar_ip:="$LIDAR_IP"
-    host_ip:="$LIVOX_HOST_IP" out_dir:="$OUT_DIR" "$@" "${LIVOX_LAUNCH_ARGS[@]}")
+  log_ok "Lidar $(hl "$LIDAR_IP"), this computer $LIVOX_HOST_IP on $(hl "$LIVOX_IFACE")"
 }
 
 # Run LIVOX_LAUNCH in its own session, so that Ctrl-C (or closing the terminal) reaches only the
-# calling script. That then runs the function named in $1, if any (slam.sh saves the map), and
-# stops the launch. `env --default-signal` undoes bash ignoring SIGINT in background jobs.
+# calling script, which then stops the launch. `env --default-signal` undoes bash ignoring SIGINT
+# in background jobs.
 livox_supervise() {
-  LIVOX_STOP_HOOK="$1"
   LIVOX_STOPPING=false
   env --default-signal=INT setsid "${LIVOX_LAUNCH[@]}" &
   LIVOX_LAUNCH_PID=$!
@@ -180,8 +131,8 @@ livox_supervise() {
 }
 
 # Force the bag onto the disk every LIVOX_SYNC_SECONDS: Linux can otherwise keep 30 s or more of
-# what was written in memory, lost in a power cut. (FAST-LIO syncs map.pcd itself.) A bag cut off
-# that way loses at most that much and opens again after `ros2 bag reindex` (map_bag.sh does it).
+# what was written in memory, lost in a power cut. A bag cut off that way loses at most that much
+# and opens again after `ros2 bag reindex` (process.sh does it).
 livox_sync_loop() {
   while sleep "$LIVOX_SYNC_SECONDS"; do
     livox_sync_bag
@@ -200,8 +151,6 @@ livox_stop() {
   fi
   LIVOX_STOPPING=true
   echo >&2
-  if [ -n "$LIVOX_STOP_HOOK" ]; then
-    "$LIVOX_STOP_HOOK" || true
-  fi
+  log_info "Stopping: closing the bag..."
   kill -INT "$LIVOX_LAUNCH_PID" 2>/dev/null || true
 }

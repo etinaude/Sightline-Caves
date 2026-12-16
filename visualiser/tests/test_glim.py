@@ -1,5 +1,5 @@
 """Tests for closing loops and joining sessions in GLIM's results (scripts/livox/glim.py export).
-Run: scripts/test_map_merge.sh -k glim"""
+Run: scripts/test.sh -k glim"""
 
 import sys
 from pathlib import Path

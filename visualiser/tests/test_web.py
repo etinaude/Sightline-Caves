@@ -1,5 +1,5 @@
 """Tests for how the server hands out the built interface (web/build-editor).
-Run: scripts/test_map_merge.sh -k web"""
+Run: scripts/test.sh -k web"""
 
 import json
 import os
@@ -90,7 +90,7 @@ def test_unbuilt_interface_says_how_to_build_it(site):
     app, build = site
     (build / 'index.html').unlink()
     status, _, body = get(app, '/')
-    assert status == 503 and 'map_merge.sh' in body
+    assert status == 503 and 'run.sh edit' in body
 
 
 def test_save_levelling_is_checked():

@@ -37,7 +37,7 @@ jobs:
         run: pip install -r visualiser/requirements.txt pytest pytest-github-actions-annotate-failures
 
       # The merges and wall meshes (marked slow) take ~10 s each; run them locally with
-      # scripts/test_map_merge.sh.
+      # scripts/test.sh.
       - name: Test
         run: python -m pytest visualiser/tests -m "not slow" -p no:cacheprovider
 

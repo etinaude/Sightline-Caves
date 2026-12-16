@@ -1,6 +1,6 @@
 """Merge point-cloud maps of the same place into one cloud.
 
-Each map (say the map.pcd from a slam.sh session) has its own origin: wherever that session
+Each map (say the map.pcd of a processed session) has its own origin: wherever that session
 started, facing whichever way the rig faced. So the maps are lined up from their shapes alone:
 
 1. Each map is thinned to `resolution`, and a coarser copy (one point per `voxel`) gets surface

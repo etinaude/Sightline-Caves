@@ -76,8 +76,6 @@ LIVOX_IFACE=${port:-eno2}
 RIG_BUTTON=${RIG_BUTTON:-$button}
 # The serial port wired to the display, or none.
 RIG_SERIAL=${RIG_SERIAL:-$serial}
-# record: the raw data (record.sh); slam: build the map as well (slam.sh --record).
-RIG_MODE=${RIG_MODE:-record}
 # Where recordings go: on the SSD.
 RIG_MAPS=${RIG_MAPS:-$HOME/cave_maps}
 # The lidar's IP (192.168.1.1XX), to skip looking for it.

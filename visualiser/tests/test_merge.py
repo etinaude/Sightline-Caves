@@ -1,4 +1,4 @@
-"""Tests for the scan merge. Run: scripts/test_map_merge.sh -k merge"""
+"""Tests for the scan merge. Run: scripts/test.sh -k merge"""
 
 import json
 import os

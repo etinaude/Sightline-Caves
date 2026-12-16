@@ -1,4 +1,4 @@
-"""Tests for rig.py, with a fake record.sh:  python3 -m unittest discover scripts/rig"""
+"""Tests for rig.py, with a fake scan.sh:  python3 -m unittest discover scripts/rig"""
 
 import io
 import json
@@ -15,7 +15,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rig  # noqa: E402
 
-# Like record.sh: writes the bag until Ctrl-C, then closes it. FAIL=msg prints that and exits 1
+# Like scan.sh: writes the bag until Ctrl-C, then closes it. FAIL=msg prints that and exits 1
 # before recording; DIE=n stops by itself after n writes.
 FAKE = textwrap.dedent('''\
     #!/usr/bin/env bash
@@ -34,7 +34,7 @@ FAKE = textwrap.dedent('''\
 class RigTest(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.fake = root / 'record.sh'
+        self.fake = root / 'scan.sh'
         self.fake.write_text(FAKE)
         self.fake.chmod(0o755)
         self.maps = root / 'maps'
@@ -160,9 +160,9 @@ class LinkTest(unittest.TestCase):
                                  {'RIG_SERIAL': '/dev/ttyAMA0', 'RIG_LIDAR_IP': ''})
 
     def test_command(self):
-        self.assertEqual(rig.livox_command('record', '/m/s')[1:], ['-o', '/m/s'])
-        self.assertEqual(rig.livox_command('slam', '/m/s', '192.168.1.123')[1:],
-                         ['192.168.1.123', '-o', '/m/s', '--record', 'rviz:=false'])
+        self.assertEqual(rig.scan_command('/m/s')[1:], ['-o', '/m/s'])
+        self.assertEqual(rig.scan_command('/m/s', '192.168.1.123')[1:],
+                         ['192.168.1.123', '-o', '/m/s'])
 
 
 if __name__ == '__main__':

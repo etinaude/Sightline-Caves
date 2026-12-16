@@ -1,5 +1,5 @@
 """Tests for the Finish tools: trimming, walls, saving, and their part of the web interface.
-Run: scripts/test_map_merge.sh"""
+Run: scripts/test.sh"""
 
 import json
 import os

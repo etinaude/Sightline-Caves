@@ -1,6 +1,6 @@
 """Tests for opening a library scan to edit: POST /api/library/{id}/edit makes a job whose one
 stage is the scan as saved, finished with the merge page's tools and saved as a new scan.
-Run: scripts/test_map_merge.sh -k edit"""
+Run: scripts/test.sh -k edit"""
 
 import json
 import os

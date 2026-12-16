@@ -105,7 +105,7 @@ export function fbMessage(err: unknown): string {
 		'auth/cancelled-popup-request': 'Sign-in was closed before it finished.',
 		'auth/network-request-failed': "Can't reach Google to sign in: are you online?",
 		'auth/unauthorized-domain': EDITOR
-			? 'Sign-in only works from http://localhost (not 127.0.0.1): open the editor as map_merge.sh does.'
+			? 'Sign-in only works from http://localhost (not 127.0.0.1): open the editor as ./run.sh edit does.'
 			: "Sign-in isn't allowed from this address yet: add it to Firebase Authentication's authorized domains."
 	};
 	const short = code.replace(/^firestore\//, '');

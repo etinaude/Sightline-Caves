@@ -265,7 +265,7 @@
 			{:else if library.loaded && library.scans.length === 0}
 				<div class="empty">
 					<p class="big">No scans here yet</p>
-					<p>Sessions recorded with slam.sh, and scans you save, show up here.</p>
+					<p>Processed sessions (./run.sh process) and scans you save show up here.</p>
 				</div>
 			{:else if library.loaded && library.shown.length === 0}
 				<div class="empty"><p class="big">Nothing matches</p></div>

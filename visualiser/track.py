@@ -1,6 +1,6 @@
 """Where the scanner went: a cloud's path file, and when its points were scanned.
 
-slam.sh's FAST-LIO (with scripts/livox/fast_lio.patch) saves map.path.csv beside map.pcd:
+process.sh (GLIM, through scripts/livox/glim.py) saves map.path.csv beside map.pcd:
 where the lidar was at each scan (10 a second), with columns time,x,y,z,qx,qy,qz,qw (seconds since
 the first scan, metres, the body's orientation), and keeps each map point's scan time in
 map.pcd's curvature field.

@@ -1,7 +1,7 @@
 """Tests for a scan's Info (the Info tab) and markers (the Publish tab): info.json, the entrance
 and cover photos, markers.json and the markers' photos in the scan's own folder, the one thing the editor
 writes there, through /api/library/{id}/info, /markers and /photos.
-Run: scripts/test_map_merge.sh -k info"""
+Run: scripts/test.sh -k info"""
 
 import json
 import os

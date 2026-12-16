@@ -1,5 +1,5 @@
-"""Where the scanner went (track.py): from slam.sh's map.path.csv, through the merge, a trim and a
-save, to the view. Run: scripts/test_map_merge.sh -k track"""
+"""Where the scanner went (track.py): from a processed session's map.path.csv, through the merge, a trim and a
+save, to the view. Run: scripts/test.sh -k track"""
 
 import json
 import os
@@ -21,7 +21,7 @@ CAVE = Cave(1)
 
 @pytest.fixture(scope='module')
 def sessions(tmp_path_factory):
-    """Two slam.sh sessions of one passage, overlapping 10 m: a in the cave's frame, b moved."""
+    """Two sessions of one passage, overlapping 10 m: a in the cave's frame, b moved."""
     d = tmp_path_factory.mktemp('sessions')
     out = {}
     T = random_transform(np.random.default_rng(5))

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """The rig's button and status display.
 
-A press of the waterproof button on the SBC's GPIO starts a recording (scripts/livox/record.sh,
-or slam.sh with --mode slam); another press stops it. Every second, and on every change, the
+A press of the waterproof button on the SBC's GPIO starts a recording (scripts/scan.sh);
+another press stops it. Every second, and on every change, the
 rig's state goes to the ESP32's round display (display/ in this repo) as one JSON line over the
 SBC's UART.
 
-    scripts/rig/rig.py [--button GPIO4_A5] [--serial /dev/ttyS8] [--mode record|slam]
+    scripts/rig/rig.py [--button GPIO4_A5] [--serial /dev/ttyS8]
 
 scripts/rig/setup.sh runs it as the cave-rig systemd service. On a laptop, `--button key` makes
 Enter the button and `--serial /dev/ttyACM0` feeds a display plugged in by USB (`-` prints the
@@ -42,24 +42,24 @@ from datetime import datetime
 from glob import glob
 from pathlib import Path
 
-LIVOX = Path(__file__).resolve().parent.parent / 'livox'
-MACHINE = LIVOX.parent / 'machine.sh'
+SCRIPTS = Path(__file__).resolve().parent.parent
+MACHINE = SCRIPTS / 'machine.sh'
 
 NOMINAL_RATE = 15e9 / 3600  # B/s: what the Mid-360S records (README), until we've measured it
 DATA_BYTES = 1 << 20      # a session with this much data is recording, not still starting
-START_TIMEOUT = 90        # s without data before giving up on a start (record.sh retries ~20 s)
+START_TIMEOUT = 90        # s without data before giving up on a start (scan.sh retries ~20 s)
 STALL = 10                # s without the session growing before warning of no data
 HOLD = 10                 # s to hold the rig still at the start (README: "~10 s")
 MIN_FREE = 2e9            # B: below this, stop recording (and don't start) so the bag closes cleanly
 LOW_FREE = 10e9           # B: below this, warn
 HOT = 80                  # deg C: warn (the RK3576 throttles at 85)
-STOP_TIMEOUT = {'record': 30, 'slam': 150}  # s; slam.sh saves the map first (it allows 120 s)
+STOP_TIMEOUT = 30          # s for scan.sh to close the bag
 DEBOUNCE = 0.03           # s the button must be steady
 REPEAT = 1.0              # s after a press during which another is ignored (a bounce or a slip)
 MEASURE_EVERY = 1.0       # s between looks at the disk, the lidar port and the temperature
 FIND_PORT = 5.0           # s between looks for the lidar on another port, while it has no link
 
-# What record.sh and slam.sh say when they fail, shortened to fit the display.
+# What scan.sh says when it fails, shortened to fit the display.
 REASONS = (
     ('No Ethernet link', 'LiDAR not connected'),
     ('No lidar found', 'LiDAR not found'),
@@ -76,7 +76,7 @@ def log(*parts):
 
 
 def reason(lines, fallback):
-    """The display's wording for the newest failure record.sh or slam.sh printed."""
+    """The display's wording for the newest failure scan.sh printed."""
     for line in reversed(lines):
         for needle, short in REASONS:
             if needle in line:
@@ -290,7 +290,7 @@ class Link:
 
 
 class Recorder:
-    """One run of record.sh or slam.sh, in its own process group, its output kept for errors."""
+    """One run of scan.sh, in its own process group, its output kept for errors."""
 
     def __init__(self, cmd, session):
         self.session = session
@@ -322,23 +322,18 @@ class Recorder:
         return self.proc.poll()
 
 
-def livox_command(mode, session, lidar_ip=''):
-    if mode == 'slam':
-        cmd = [str(LIVOX / 'slam.sh'), '-o', str(session), '--record', 'rviz:=false']
-    else:
-        cmd = [str(LIVOX / 'record.sh'), '-o', str(session)]
-    return cmd[:1] + ([lidar_ip] if lidar_ip else []) + cmd[1:]
+def scan_command(session, lidar_ip=''):
+    return [str(SCRIPTS / 'scan.sh')] + ([lidar_ip] if lidar_ip else []) + ['-o', str(session)]
 
 
 class Rig:
     """The recording state machine and everything the display shows."""
 
-    def __init__(self, maps, mode='record', command=None, iface=None):
+    def __init__(self, maps, command=None, iface=None):
         """iface: the lidar's Ethernet port; None: find it, and look again while it has no link."""
         self.maps = Path(maps)
         self.maps.mkdir(parents=True, exist_ok=True)
-        self.mode = mode
-        self.command = command or (lambda session: livox_command(mode, session))
+        self.command = command or scan_command
         self.find_port = iface is None
         self.iface = iface or lidar_port()
         self.port_found_at = -FIND_PORT
@@ -408,7 +403,7 @@ class Rig:
         self.state, self.stop_at, self.escalated = 'stopping', now, 0
         if self.rec_at:
             self.end_at = now
-        self.recorder.signal(signal.SIGINT)  # what Ctrl-C does: record.sh closes the bag
+        self.recorder.signal(signal.SIGINT)  # what Ctrl-C does: scan.sh closes the bag
 
     def update(self, now):
         """Advance the state machine; True if the display should hear about it now."""
@@ -419,7 +414,7 @@ class Rig:
                 self._ended(now, code)
             elif self.state == 'stopping':
                 waited = now - self.stop_at
-                limit = STOP_TIMEOUT.get(self.mode, 30)
+                limit = STOP_TIMEOUT
                 if waited >= limit + 10 and self.escalated < 2:
                     log('It still hasn\'t stopped: killing it')
                     self.recorder.kill()
@@ -516,7 +511,7 @@ class Rig:
         return {
             'v': 1,
             'state': self.state,
-            'mode': self.mode,
+            'mode': 'record',  # the display's protocol has room for others; recording is the one
             't': int(t),
             'hold': max(0, int(HOLD - (now - self.rec_at) + 0.999)) if self.state == 'rec' else 0,
             'size': int(size / 1e6),
@@ -559,8 +554,6 @@ def main(argv=None):
     p.add_argument('--serial', default=env('RIG_SERIAL', '/dev/ttyS8'),
                    help='the display\'s serial port; - prints the lines (default %(default)s)')
     p.add_argument('--baud', type=int, default=int(env('RIG_BAUD', '115200')))
-    p.add_argument('--mode', choices=('record', 'slam'), default=env('RIG_MODE', 'record'),
-                   help='record raw data (record.sh), or build the map too (slam.sh --record)')
     p.add_argument('--maps', default=env('RIG_MAPS', str(Path.home() / 'cave_maps')),
                    help='where sessions go (default %(default)s)')
     p.add_argument('--lidar-ip', default=env('RIG_LIDAR_IP', ''),
@@ -568,12 +561,12 @@ def main(argv=None):
     args = p.parse_args(argv)
 
     iface = env('LIVOX_IFACE', '') or None
-    rig = Rig(Path(args.maps).expanduser(), args.mode, iface=iface,
-              command=lambda session: livox_command(args.mode, session, args.lidar_ip))
+    rig = Rig(Path(args.maps).expanduser(), iface=iface,
+              command=lambda session: scan_command(session, args.lidar_ip))
     button = make_button(args.button)
     stay_awake()
     link = Link(args.serial, args.baud)
-    log(f'Rig: {args.mode} to {rig.maps}, button {args.button}, display {args.serial}, '
+    log(f'Rig: recording to {rig.maps}, button {args.button}, display {args.serial}, '
         f'lidar on {rig.iface}')
 
     quit_ = threading.Event()

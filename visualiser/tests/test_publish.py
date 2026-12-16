@@ -1,6 +1,6 @@
 """Tests for publishing: publish.py's two copies of a scan, and the server routes that make and
 serve them without writing in out_root.
-Run: scripts/test_map_merge.sh -k publish"""
+Run: scripts/test.sh -k publish"""
 
 import argparse
 import base64
@@ -467,15 +467,11 @@ def test_server_refuses_bad_requests(site):
 
 
 def test_serve_opens_localhost(monkeypatch, tmp_path, capsys):
-    """Firebase sign-in allows localhost, not 127.0.0.1; the merge tool is at /merge."""
+    """Firebase sign-in allows localhost, not 127.0.0.1."""
     def stop(self):
         raise KeyboardInterrupt  # as Ctrl-C would
     monkeypatch.setattr(server.ThreadingHTTPServer, 'serve_forever', stop)
     monkeypatch.setattr(server.signal, 'signal', lambda *args: None)  # leave pytest's alone
-    view = tmp_path / 'view'
-    view.mkdir()
-    server.serve(str(tmp_path / 'maps'), 0, False, preload={
-        'view': str(view), 'points': 'x.pcd', 'out_dir': None, 'report': None, 'labels': [],
-        'warnings': []})
+    server.serve(str(tmp_path / 'maps'), 0, False)
     out = capsys.readouterr().out
-    assert 'http://localhost:' in out and '/merge#job=' in out and '127.0.0.1' not in out
+    assert 'http://localhost:' in out and '127.0.0.1' not in out

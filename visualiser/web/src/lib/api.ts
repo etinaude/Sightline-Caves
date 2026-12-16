@@ -1,4 +1,4 @@
-// The editor's calls to map_merge.sh's local server. Every call carries the token the server put
+// The editor's calls to edit.sh's local server. Every call carries the token the server put
 // in the page. The website has no local server, so it never makes them.
 import type { MarkerDetailsT, SavedMarkerT } from '#lib/types/types.ts';
 
@@ -30,7 +30,7 @@ export async function api(
 	try {
 		res = await fetch(`/api/${path}`, { method, headers, body });
 	} catch {
-		throw new Error("Can't reach map_merge.sh. Is it still running in its terminal?");
+		throw new Error("Can't reach the editor. Is ./run.sh edit still running in its terminal?");
 	}
 	if (!res.ok) {
 		const body = await res.text().catch(() => '');
@@ -96,7 +96,7 @@ export function upload(path: string, file: File, label: string, onProgress: (f: 
 			if (xhr.status === 200) return resolve();
 			reject(new Error(serverError(xhr.responseText, xhr.statusText)));
 		};
-		xhr.onerror = () => reject(new Error('Upload failed: is map_merge.sh still running?'));
+		xhr.onerror = () => reject(new Error('Upload failed: is ./run.sh edit still running?'));
 		xhr.onabort = () => reject(new Error('Removed'));
 		xhr.send(file);
 	});

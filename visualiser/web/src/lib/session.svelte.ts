@@ -354,7 +354,7 @@ class Session {
 		}
 	}
 
-	// A merge to show straight away (map_merge.sh --view), this page's earlier one on reload, or
+	// This page's earlier merge on reload, or
 	// the one in hand when coming back from the Scans page.
 	async restore() {
 		if (this.jobId) {

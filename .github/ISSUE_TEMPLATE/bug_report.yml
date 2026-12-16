@@ -14,7 +14,7 @@ body:
     attributes:
       label: Steps to reproduce
       placeholder: |
-        1. Run `scripts/map_merge.sh ...`
+        1. Run `./run.sh ...`
         2. ...
   - type: dropdown
     id: part

@@ -2,11 +2,11 @@
 // - the website (`bun run build`, into build/): the public scan library on Cloudflare Pages. Anyone
 //   browses, views and downloads the published scans; the owner can sign in there to edit the
 //   online library's details.
-// - the editor (`bun run build:editor`, into build-editor/, built by scripts/map_merge.sh and served
+// - the editor (`bun run build:editor`, into build-editor/, built by scripts/edit.sh and served
 //   by its local server): merging, finishing, the scans on this computer, and the owner's sign-in
 //   to publish scans and manage the online library.
 // Either can use the local Firebase emulators instead of the real project (the modes ending in
-// "emulators"; see scripts/map_merge_firebase.sh).
+// "emulators"; see scripts/firebase.sh).
 //
 // vite.config.ts puts true or false in place of these names, so each build leaves out the other
 // app's code (Firebase Auth, the local server's calls) altogether.

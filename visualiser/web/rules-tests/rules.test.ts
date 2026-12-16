@@ -1,6 +1,6 @@
 // The Firestore and Storage rules (visualiser/firebase/*.rules), tested on the emulators.
 //
-// Run them with scripts/map_merge_firebase.sh test (or bun run test:rules): it renders the rules
+// Run them with scripts/firebase.sh test (or bun run test:rules): it renders the rules
 // for owner@example.test and starts the emulators around this file. Without the emulators these
 // tests are skipped.
 import {
@@ -49,7 +49,7 @@ setLogLevel('error'); // not a warning for every write the rules refuse, as they
 function rules(name: string): string {
 	const text = readFileSync(new URL(`../../firebase/.generated/${name}`, import.meta.url), 'utf8');
 	if (!text.includes(`'${OWNER}'`)) {
-		throw new Error(`${name} isn't rendered for ${OWNER}: run scripts/map_merge_firebase.sh test`);
+		throw new Error(`${name} isn't rendered for ${OWNER}: run scripts/firebase.sh test`);
 	}
 	return text;
 }

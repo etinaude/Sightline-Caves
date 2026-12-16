@@ -153,7 +153,7 @@ def write_laz(path, xyz, intensity, source, name, labels, scale=SCALE, exact_int
     try:
         import laspy
     except ImportError as e:
-        raise PublishError("laspy isn't installed: scripts/map_merge.sh installs it on its next "
+        raise PublishError("laspy isn't installed: scripts/edit.sh installs it on its next "
                            "run") from e
     n = len(xyz)
     what = os.path.basename(path)

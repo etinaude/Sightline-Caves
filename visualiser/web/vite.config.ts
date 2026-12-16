@@ -5,7 +5,7 @@ import { defineConfig } from 'vite';
 
 // A single-page app, built as one of two apps (src/lib/mode.ts):
 // - the website (the default mode, or "emulators") into build/, for Cloudflare Pages;
-// - the editor (mode "editor" or "editor-emulators") into build-editor/, which map_merge.sh's
+// - the editor (mode "editor" or "editor-emulators") into build-editor/, which edit.sh's
 //   Python server serves, putting the run's token into its index.html (see server.py).
 export default defineConfig(({ mode }) => {
 	const editor = mode === 'editor' || mode === 'editor-emulators';

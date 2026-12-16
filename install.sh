@@ -13,10 +13,11 @@
 #
 # Asks for sudo only for apt and rosdep. Installs:
 #   - ROS 2 Jazzy (desktop, dev tools, pcl_ros) and build tools, from apt
+#   - GLIM, for Process, from its author's apt source (not on the rig, which only scans)
 #   - Bun into ~/.bun, for the editor's and website's interface
-#   - the rig's ROS packages in src/ (scripts/install_deps.sh, scripts/build.sh)
-#   - the Livox SDK, ROS driver, FAST-LIO2 and Viewer 2 under ~/livox (scripts/livox/setup.sh)
-#   - the editor's Python env (~/livox/venv) and interface (scripts/map_merge.sh --setup)
+#   - the rig's ROS packages in src/ (rosdep, colcon)
+#   - the Livox SDK and ROS driver under ~/livox (scripts/livox/setup.sh)
+#   - the editor's Python env (~/livox/venv) and interface (scripts/edit.sh --setup)
 #   - on the rig, the record button and status display, and the display's firmware
 #     (scripts/rig/setup.sh)
 # It works out the lidar's Ethernet port and the board's pins (scripts/machine.sh) and saves them
@@ -29,6 +30,20 @@ SELF=${BASH_SOURCE[0]:-}  # empty when piped from curl
 
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
+
+# GLIM and GTSAM from koide3's apt source, as GLIM's install guide gives it.
+install_glim() {
+  local key=/etc/apt/trusted.gpg.d/koide3_ppa.gpg
+  if [ ! -f /etc/apt/sources.list.d/koide3_ppa.list ]; then
+    curl -fsSL --compressed https://koide3.github.io/ppa/ubuntu2404/KEY.gpg | gpg --dearmor |
+      sudo tee "$key" >/dev/null
+    echo "deb [signed-by=$key] https://koide3.github.io/ppa/ubuntu2404 ./" |
+      sudo tee /etc/apt/sources.list.d/koide3_ppa.list >/dev/null
+    sudo apt-get update
+  fi
+  sudo apt-get install -y ros-jazzy-glim-ros
+  sudo ldconfig  # GTSAM lands in /usr/local/lib without the linker being told
+}
 
 # Everything runs from here, so a piped bash has read the whole script before it starts.
 main() {
@@ -56,7 +71,7 @@ main() {
 
   step "Build tools (sudo)"
   sudo apt-get update
-  sudo apt-get install -y ca-certificates curl git unzip build-essential cmake python3-venv
+  sudo apt-get install -y ca-certificates curl git gnupg unzip build-essential cmake python3-venv
 
   if ! grep -rqs "packages.ros.org/ros2" /etc/apt/sources.list /etc/apt/sources.list.d/; then
     step "ROS 2 apt source"
@@ -111,15 +126,27 @@ main() {
   [ -e "/sys/class/net/$LIVOX_IFACE" ] ||
     echo "There's no port $LIVOX_IFACE: set LIVOX_IFACE in $CAVE_CONFIG to the lidar's (ip -br link)."
 
-  step "The rig's ROS packages (sudo, for rosdep)"
-  scripts/install_deps.sh
-  scripts/build.sh
+  if ! $rig; then
+    step "GLIM, for Process (sudo)"
+    install_glim
+  fi
 
-  step "Livox SDK, driver, FAST-LIO2 and Viewer 2 -> ${LIVOX_HOME:-$HOME/livox}"
+  step "The rig's ROS packages (sudo, for rosdep)"
+  (
+    set +u  # ROS's setup files aren't -u safe
+    . scripts/ros_env.sh
+    [ -d /etc/ros/rosdep/sources.list.d ] || sudo rosdep init
+    rosdep update
+    # KDE neon reports its own OS name, which rosdep doesn't know; it is Ubuntu 24.04 underneath.
+    rosdep install --from-paths src --ignore-src --rosdistro jazzy --os=ubuntu:noble -y
+    colcon build --symlink-install
+  )
+
+  step "Livox SDK and driver -> ${LIVOX_HOME:-$HOME/livox}"
   scripts/livox/setup.sh
 
   step "The editor"
-  scripts/map_merge.sh --setup
+  scripts/edit.sh --setup
 
   if $rig; then
     step "The record button and status display (sudo)"
@@ -137,9 +164,7 @@ main() {
 Cave Mapping is in $dir. Open a new terminal (so bun is on PATH), then:
 
   cd $dir
-  scripts/livox/viewer.sh    # with the lidar plugged in: check it in Livox Viewer 2
-  scripts/livox/slam.sh      # scan: the map is saved as it grows
-  scripts/map_merge.sh       # the editor: merge, clean up and publish scans
+  ./run.sh
 EOF
   if systemctl is-active --quiet ufw 2>/dev/null; then
     cat <<EOF

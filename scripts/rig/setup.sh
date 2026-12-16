@@ -122,10 +122,10 @@ EnvironmentFile=$CAVE_CONFIG
 ExecStart=/usr/bin/python3 -u $here/rig.py
 Restart=always
 RestartSec=3
-# On stop it stops the recording as Ctrl-C would and waits for the bag to close (slam saves the
-# map first: up to ~150 s). Only then does whatever is left get SIGKILL.
+# On stop it stops the recording as Ctrl-C would and waits for the bag to close (up to ~40 s).
+# Only then does whatever is left get SIGKILL.
 KillMode=mixed
-TimeoutStopSec=180
+TimeoutStopSec=60
 
 [Install]
 WantedBy=multi-user.target

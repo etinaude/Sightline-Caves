@@ -18,7 +18,7 @@
 		"lint": "prettier --check .",
 		"format": "prettier --write .",
 		"test": "bun test src",
-		"test:rules": "../../scripts/map_merge_firebase.sh test"
+		"test:rules": "../../scripts/firebase.sh test"
 	},
 	"devDependencies": {
 		"@firebase/rules-unit-testing": "^6.0.0",

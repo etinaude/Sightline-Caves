@@ -1,9 +1,7 @@
-"""Merge scan files (point-cloud maps of the same place) into one map, and explore it in 3D.
+"""The editor: merge, edit and publish scans. With files, merge them here instead.
 
-    map_merge.sh                         drop-files interface in the browser
-    map_merge.sh A.pcd B.pcd [-o DIR]    merge here; writes DIR/merged.pcd, merged.ply, report.json
-    map_merge.sh A.pcd B.pcd --view      ...then explore the result in the browser
-    map_merge.sh --view MAP.pcd          explore one map
+    edit.sh                         the editor in the browser
+    edit.sh A.pcd B.pcd [-o DIR]    merge here; writes DIR/merged.pcd, merged.ply, report.json
 
 Files that don't fit together (different places, or too little overlap) are an error, and
 nothing is written. See merge.py for how the fit is found and checked.
@@ -18,27 +16,22 @@ import time
 import progress
 
 DEFAULT_OUT = '~/cave_maps/merged_%Y%m%d_%H%M%S'
+PORT = 8790  # the editor's, at http://localhost:8790
 
 
 def _parser():
     p = argparse.ArgumentParser(
-        prog='map_merge.sh', description=__doc__.split('\n\n')[0],
-        epilog='With no files, opens the drop-files interface in the browser.',
+        prog='edit.sh', description=__doc__.split('\n\n')[0],
+        epilog='With no files, opens the editor in the browser.',
         formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('files', nargs='*', help='scan files: PCD, PLY, XYZ or PTS')
     p.add_argument('-o', '--out', metavar='DIR',
                    help=f"output folder (default {DEFAULT_OUT.replace('%', '%%')}; for the "
                    "interface, where each merge goes, named by time)")
-    p.add_argument('--view', action='store_true', help='explore the result in the browser')
-    p.add_argument('--voxel', type=float, default=0.0, metavar='M',
-                   help='registration voxel size in metres (default: chosen from the maps)')
-    p.add_argument('--min-overlap', type=float, default=5.0, metavar='PERCENT',
-                   help='how much of each map must overlap the others (default 5)')
-    p.add_argument('--resolution', type=float, default=0.02, metavar='M',
-                   help='output point spacing in metres, 0 keeps every point (default 0.02)')
-    p.add_argument('--port', type=int, default=8790, help='web interface port (default 8790)')
-    p.add_argument('--no-browser', action='store_true', help="don't open the browser")
-    # Used by the web interface, which runs each merge as `main.py --json ...`.
+    # Used by the web interface, which runs each merge as `main.py --json ...` with its settings.
+    p.add_argument('--voxel', type=float, default=0.0, help=argparse.SUPPRESS)  # 0: from the maps
+    p.add_argument('--min-overlap', type=float, default=5.0, help=argparse.SUPPRESS)  # %
+    p.add_argument('--resolution', type=float, default=0.02, help=argparse.SUPPRESS)  # m
     p.add_argument('--json', action='store_true', help=argparse.SUPPRESS)
     p.add_argument('--label', action='append', default=[], help=argparse.SUPPRESS)
     p.add_argument('--view-cache', help=argparse.SUPPRESS)
@@ -46,7 +39,7 @@ def _parser():
 
 
 def labels_for(paths):
-    """File names, or parent/name where names repeat (every slam.sh session saves map.pcd)."""
+    """File names, or parent/name where names repeat (every session saves map.pcd)."""
     names = [os.path.basename(p) for p in paths]
     labels = []
     for p, n in zip(paths, names):
@@ -145,15 +138,12 @@ def main(argv=None):
 
     if not args.files:
         import server
-        return server.serve(args.out, args.port, not args.no_browser)
+        return server.serve(args.out, PORT, True)
 
-    if len(args.files) == 1 and not args.view:
-        print('Only one file: nothing to merge. Add --view to explore it.', file=sys.stderr)
+    if len(args.files) == 1:
+        print('Only one file: nothing to merge. Open it in the editor instead.', file=sys.stderr)
         return 2
     try:
-        if args.view:
-            import tempfile
-            args.view_cache = tempfile.mkdtemp(prefix='map_merge_view_')
         result, out_dir, rep = run_merge(args)
     except merge.MergeError as e:
         print(f'\nCan\'t merge: {e}', file=sys.stderr)
@@ -164,14 +154,6 @@ def main(argv=None):
         for w in result.warnings:
             print(f'Warning: {w}')
         print(f'\n{out_dir}/merged.pcd\n{out_dir}/merged.ply\n{out_dir}/report.json')
-    if args.view:
-        import server
-        return server.serve(args.out, args.port, not args.no_browser,
-                            preload={'view': args.view_cache, 'out_dir': out_dir, 'report': rep,
-                                     'points': (os.path.join(out_dir, 'merged.pcd') if out_dir
-                                                else os.path.abspath(args.files[0])),
-                                     'labels': [s.label for s in result.scans],
-                                     'warnings': result.warnings})
     return 0
 
 

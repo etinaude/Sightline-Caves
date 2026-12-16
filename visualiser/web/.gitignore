@@ -1,6 +1,6 @@
 node_modules
 .svelte-kit
-# The website (bun run build) and the editor (bun run build:editor, which map_merge.sh runs)
+# The website (bun run build) and the editor (bun run build:editor, which edit.sh runs)
 build
 build-editor
 # The repo root ignores lib/ (a Python habit); SvelteKit keeps its code there.

@@ -3,13 +3,13 @@
 # the owner's sign-in), or all of it on the local emulators. The website itself is on Cloudflare
 # Pages, which builds it from GitHub (see the README); nothing here deploys it.
 #
-#   scripts/map_merge_firebase.sh rules [EMAIL]     render the rules for EMAIL (default: the owner)
-#   scripts/map_merge_firebase.sh test              run the rules tests on the emulators
-#   scripts/map_merge_firebase.sh emulators         a blank local Firebase, with the website on it
+#   scripts/firebase.sh rules [EMAIL]     render the rules for EMAIL (default: the owner)
+#   scripts/firebase.sh test              run the rules tests on the emulators
+#   scripts/firebase.sh emulators         a blank local Firebase, with the website on it
 #                                                   at http://localhost:5050 (Ctrl-C stops)
-#   scripts/map_merge_firebase.sh deploy [--dry-run]
+#   scripts/firebase.sh deploy [--dry-run]
 #                                                   deploy the security rules to cave-mapping
-#   scripts/map_merge_firebase.sh cors              let browsers fetch scan files from Storage (once)
+#   scripts/firebase.sh cors              let browsers fetch scan files from Storage (once)
 #
 # Keys and the owner's email stay out of git. The Firebase web config is visualiser/web/.env
 # (copy web/.env.example), and the owner's email is OWNER_EMAIL=... in visualiser/.env; both are
@@ -18,7 +18,7 @@
 #
 # The emulators run as project demo-cave-mapping, which can't reach the real project, with the
 # owner owner@example.test. They need Java 21 and the Firebase CLI (npm install -g firebase-tools).
-# To use the editor on them, start it with MAP_MERGE_EMULATORS=1 scripts/map_merge.sh.
+# To use the editor on them, start it with MAP_MERGE_EMULATORS=1 scripts/edit.sh.
 # DRY_RUN=1 works like --dry-run.
 set -eo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -73,7 +73,7 @@ find_bun() {
   printf '%s' "$bun"
 }
 
-# Install web/'s packages if bun.lock or package.json changed (the same stamp as map_merge.sh's).
+# Install web/'s packages if bun.lock or package.json changed (the same stamp as edit.sh's).
 web_deps() {
   local bun="$1" lock
   lock=$(cat "$web/bun.lock" "$web/package.json" | sha1sum | cut -d' ' -f1)
@@ -113,7 +113,7 @@ cmd_emulators() {
   cat <<EOF
 
   The website on the emulators:  http://localhost:5050    (Emulator UI: http://localhost:4000)
-  The editor on them:            MAP_MERGE_EMULATORS=1 scripts/map_merge.sh   (in another terminal)
+  The editor on them:            MAP_MERGE_EMULATORS=1 scripts/edit.sh   (in another terminal)
   Project $demo: nothing here can reach the real $prod.
   To sign in as the owner, run __testSignIn('$test_email') in the browser's console (on the
   website, press the avatar first). Ctrl-C stops it all; the emulators' data isn't kept.

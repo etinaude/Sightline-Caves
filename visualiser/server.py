@@ -2,7 +2,7 @@
 Firebase sign-in allows) that takes the dropped scan files, runs each merge as a `main.py --json`
 subprocess (so it can be cancelled, and a crash can't take the server down), and serves the result
 to the 3D explorer: the editor build of the Svelte app in web/, built into web/build-editor by
-map_merge.sh (with Bun). (The same app's website build is the public library, on Cloudflare
+edit.sh (with Bun). (The same app's website build is the public library, on Cloudflare
 Pages; it has no server of ours.)
 
 After a merge, the Finish tools work on it in steps, each a `finish.py --json` subprocess: trim
@@ -53,12 +53,12 @@ import library
 import publish
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-WEB = os.path.join(HERE, 'web', 'build-editor')  # the editor's build (web/, by map_merge.sh)
+WEB = os.path.join(HERE, 'web', 'build-editor')  # the editor's build (web/, by edit.sh)
 MIME = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
         '.css': 'text/css; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
         '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png',
         '.woff2': 'font/woff2', '.laz': 'application/vnd.laszip', '.gz': 'application/gzip'}
-NOT_BUILT = ("The interface isn't built. Start it with scripts/map_merge.sh, which builds it (with "
+NOT_BUILT = ("The interface isn't built. Start it with ./run.sh edit, which builds it (with "
              "Bun) the first time.")
 DOWNLOADS = {'merged.pcd': 'application/octet-stream', 'merged.ply': 'application/octet-stream',
              'report.json': 'application/json'}
@@ -161,7 +161,6 @@ class App:
         self.out_root = os.path.expanduser(out_root or '~/cave_maps')
         self.token = secrets.token_urlsafe(24)
         self.tmp = tempfile.mkdtemp(prefix='map_merge_')
-        self.extra_dirs = []
         self.jobs = {}
         self.lock = threading.Lock()
         self.port = None
@@ -642,8 +641,6 @@ class App:
             if job.proc and job.proc.poll() is None:
                 _kill(job.proc)
         shutil.rmtree(self.tmp, ignore_errors=True)
-        for d in self.extra_dirs:
-            shutil.rmtree(d, ignore_errors=True)
 
 
 def _place(tmp, folder, made='view.json'):
@@ -1201,21 +1198,13 @@ def make_server(out_root, port, cache=None):
     return httpd, app
 
 
-def serve(out_root, port, open_browser, preload=None):
-    """Run the interface until Ctrl-C. preload: a finished merge to show (main.py --view)."""
+def serve(out_root, port, open_browser):
+    """Run the interface until Ctrl-C."""
     httpd, app = make_server(out_root, port)
     # localhost, not 127.0.0.1: Firebase's Google sign-in allows only localhost by default. The
     # server still listens on 127.0.0.1 only, and accepts either name.
     url = f'http://localhost:{app.port}/'
-    if preload:
-        job = app.new_job()
-        job.state, job.task, job.progress, job.view = 'done', 'merge', 1.0, preload['view']
-        job.result = {k: preload[k] for k in ('out_dir', 'report', 'labels', 'warnings')}
-        job.stages = [{'kind': 'merge', 'points': preload['points'], 'view': preload['view'],
-                       'dir': None, 'info': None, 'walls': []}]
-        app.extra_dirs.append(preload['view'])
-        url += f'merge#job={job.id}'
-    print(f'\nScan merge interface: {url}\nPress Ctrl-C here to stop it.', flush=True)
+    print(f'\nThe editor: {url}\nPress Ctrl-C here to stop it.', flush=True)
     if open_browser:
         threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
 

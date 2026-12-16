@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""GLIM's side of glim_bag.sh: feed it a recorded session and turn its result into our files.
+"""GLIM's side of process.sh: feed it a recorded session and turn its result into our files.
 
     glim.py convert BAG OUT   copy BAG into OUT with the lidar as PointCloud2, the one form GLIM reads
     glim.py config OUT        GLIM's installed settings with ours (glim_mid360s.json) over them
     glim.py export DUMP... OUT
                               GLIM's result, loops closed, as OUT/map.pcd and OUT/map.path.csv
-                              (as map_bag.sh writes them); several sessions' joined into one
+                              ; several sessions' joined into one, in the order scanned
 
 convert only reads BAG. Run convert and config with ROS's python (scripts/ros_env.sh), and export
 with the editor's (~/livox/venv, which has Open3D).
