@@ -5,7 +5,7 @@ import { account } from '#lib/account.svelte.ts';
 import { cardPicture } from '#lib/files.ts';
 import { fbCode, fbMessage, fileStore, firebase } from '#lib/firebase.ts';
 import { tagWords } from '#lib/info.ts';
-import { searcher, sorter, type SortT } from '#lib/scanlist.ts';
+import { matcher, sorter, type LookT, type ScanTextT, type SortT } from '#lib/scanlist.ts';
 import { refreshShare } from '#lib/share.ts';
 import { assignSlugs, chooseSlug, type SluggableT } from '#lib/slug.ts';
 import { counted, gunzip } from '#lib/streams.ts';
@@ -33,6 +33,12 @@ const sluggable = (s: CloudScanT): SluggableT => ({
 	slug: s.slug,
 	public: s.public,
 	createdAt: s.createdAt?.getTime() ?? 0
+});
+
+// What the Scans page searches and filters a published scan by.
+export const cloudText = (s: CloudScanT): ScanTextT => ({
+	texts: [s.name, s.cave, s.notes, s.info?.description, ...s.labels, ...tagWords(s.info?.tags)],
+	tags: s.info?.tags ?? []
 });
 
 class Cloud {
@@ -151,11 +157,11 @@ class Cloud {
 		return this.scans.find((s) => this.slugOf(s) === key || s.id === key) ?? byId;
 	}
 
-	// Searched and sorted as the Scans page asks.
-	shown(search: string, sort: SortT): CloudScanT[] {
-		const matches = searcher(search);
+	// Searched, filtered and sorted as the Scans page asks.
+	shown(look: LookT, sort: SortT): CloudScanT[] {
+		const matches = matcher(look);
 		return this.scans
-			.filter((s) => matches([s.name, s.cave, s.notes, ...s.labels, ...tagWords(s.info?.tags)]))
+			.filter((s) => matches(cloudText(s)))
 			.sort(
 				sorter(sort, {
 					time: (s) => (s.savedAt ? Date.parse(s.savedAt) : s.createdAt?.getTime()) || 0,

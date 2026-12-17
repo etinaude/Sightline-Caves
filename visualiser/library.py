@@ -118,11 +118,11 @@ class Scan:
         return str(r.get('name') or name)
 
     def name(self):
-        """It's named by its cave (the Info tab's, or the save's), else as it was saved."""
+        """It's named by its place (`cave`: the Info tab's, or the save's), else as it was saved."""
         return self.detail('cave') or self.saved_name()
 
     def detail(self, key):
-        """Its cave or notes: the Info tab's once set there (if only to nothing), else the
+        """Its cave (the place) or notes: the Info tab's once set there (if only to nothing), else the
         save's (report.json)."""
         mine = (self.info or {}).get(key)
         if mine is not None:
@@ -182,7 +182,7 @@ class Scan:
                     'rms_m': max(f.get('rms_m', 0) for f in fits)} if fits else None,
             'problem': self.problem, 'viewable': bool(self.cloud) and self.kind != 'saving',
             'ready': ready, 'key': key if ready else None, 'extent': extent,
-            'tags': self.tags,
+            'tags': self.tags, 'description': (self.info or {}).get('description', ''),
         }
 
     def marker_details(self):

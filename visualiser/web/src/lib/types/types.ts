@@ -144,7 +144,7 @@ export type ScanT = {
 	kind: ScanKindT;
 	folder: string; // relative to the library's folder
 	name: string;
-	cave: string | null;
+	cave: string | null; // the place it's of, and its name (#lib/info.ts)
 	notes: string | null;
 	saved: string | null; // local time as written, no time zone
 	modified: number | null; // seconds since 1970
@@ -163,6 +163,7 @@ export type ScanT = {
 	extent: [number, number, number] | null; // metres, once ready
 	building?: BuildStateT | null;
 	tags: string[]; // the Info tab's (info.json)
+	description: string; // likewise
 };
 
 export type BuildT = {

@@ -62,6 +62,7 @@ def test_info_round_trip(site, root):
 
     scans = {s['folder']: s for s in send(site, 'library')[1]['scans']}
     assert scans['big_room']['tags'] == ['wet', 'squeeze']
+    assert scans['big_room']['description'] == 'Shakehole by the wall, then a crawl.'  # searched
     assert scans['big_room']['kind'] == 'final'
     assert send(site, f'library/{sid("big_room")}')[1]['info'] == body['info']
 

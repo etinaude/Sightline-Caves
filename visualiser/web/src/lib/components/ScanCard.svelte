@@ -2,7 +2,7 @@
 	// One scan in the Scans page's lists. Its children (the owner's actions) go below it.
 	import type { Snippet } from 'svelte';
 	import Tag from '#lib/components/Tag.svelte';
-	import { knownTags } from '#lib/info.ts';
+	import { isType, knownTags, TAG_BY_ID } from '#lib/info.ts';
 
 	let {
 		href,
@@ -14,9 +14,11 @@
 		name,
 		title,
 		when,
-		facts,
-		badges,
+		whenTitle,
+		facts = [],
+		badges = [],
 		tags = [],
+		ontag,
 		flag,
 		problem,
 		foot = true,
@@ -32,9 +34,11 @@
 		name: string;
 		title?: string;
 		when: string;
-		facts: string;
-		badges: string[];
+		whenTitle?: string; // the time too, when `when` is only the day
+		facts?: string[];
+		badges?: string[];
 		tags?: string[]; // the Info tab's
+		ontag?: (id: string) => void; // a tag pressed (else they're only shown)
 		flag?: string | null; // a badge that stands out (Hidden)
 		problem?: string | null;
 		foot?: boolean; // whether to show children, below the card
@@ -42,13 +46,20 @@
 		children?: Snippet;
 	} = $props();
 
-	let known = $derived(knownTags(tags));
+	const MOST_TAGS = 3; // named on the card; the rest are counted
+
+	let type = $derived(TAG_BY_ID.get(tags.find(isType) ?? ''));
+	let known = $derived(knownTags(tags).filter((t) => !isType(t.id)));
+	// One more is named rather than counted: "+1" takes as much room.
+	let named = $derived(known.length <= MOST_TAGS + 1 ? known : known.slice(0, MOST_TAGS));
+	let rest = $derived(known.slice(named.length));
 	let sharpLoaded = $state(false);
 	let alt = $derived(photo ? name : `${name} from above`);
 </script>
 
 <li class:plus>
-	<svelte:element this={href ? 'a' : 'div'} class="card" {href}>
+	<!-- The link is the name, stretched over the card, so the tags on it can be buttons of their own. -->
+	<div class="card">
 		<div class="thumb">
 			{#if plus}
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
@@ -77,11 +88,22 @@
 			{:else}
 				<span>{placeholder}</span>
 			{/if}
+			{#if type}
+				<p class="type">
+					<svg viewBox="0 0 24 24" aria-hidden="true"><path d={type.icon} /></svg>{type.label}
+				</p>
+			{/if}
 		</div>
 		<div class="text">
-			<h3 {title}>{name}</h3>
-			<p class="when">{when}</p>
-			{#if facts}<p class="facts">{facts}</p>{/if}
+			<h3 {title}>
+				{#if href}<a class="open" {href}>{name}</a>{:else}{name}{/if}
+			</h3>
+			<p class="when" title={whenTitle}>{when}</p>
+			{#if facts.length}
+				<p class="facts">
+					{#each facts as f (f)}<span>{f}</span>{/each}
+				</p>
+			{/if}
 			{#if badges.length || flag}
 				<p class="badges">
 					{#if flag}<span class="badge flag">{flag}</span>{/if}
@@ -90,12 +112,22 @@
 			{/if}
 			{#if known.length}
 				<p class="tags">
-					{#each known as t (t.id)}<Tag id={t.id} compact />{/each}
+					{#each named as t (t.id)}
+						<Tag
+							id={t.id}
+							small
+							title={ontag ? `${t.tip}. Show only these` : undefined}
+							onclick={ontag && (() => ontag(t.id))}
+						/>
+					{/each}
+					{#if rest.length}
+						<span class="more" title={rest.map((t) => t.label).join(', ')}>+{rest.length}</span>
+					{/if}
 				</p>
 			{/if}
 			{#if problem}<p class="problem">{problem}</p>{/if}
 		</div>
-	</svelte:element>
+	</div>
 	{#if children && foot}<div class="foot">{@render children()}</div>{/if}
 </li>
 
@@ -111,7 +143,7 @@
 		border-radius: 10px;
 		overflow: hidden;
 
-		&:has(a.card:hover) {
+		&:has(.open:hover) {
 			border-color: $button-line;
 		}
 
@@ -123,7 +155,7 @@
 				background: transparent;
 			}
 
-			svg {
+			.thumb svg {
 				width: 44px;
 				height: 44px;
 				fill: none;
@@ -133,10 +165,10 @@
 				transition: stroke 0.15s;
 			}
 
-			&:has(a.card:hover) {
+			&:has(.open:hover) {
 				border-color: $accent;
 
-				svg {
+				.thumb svg {
 					stroke: $accent;
 				}
 			}
@@ -144,20 +176,59 @@
 	}
 
 	.card {
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		flex: 1;
-		color: $text;
-		text-decoration: none;
+
+		&:has(.open:hover) {
+			background: $button;
+		}
 	}
 
-	a.card {
-		&:hover {
-			background: $button;
+	.open {
+		color: inherit;
+		text-decoration: none;
+
+		&::after {
+			content: '';
+			position: absolute;
+			inset: 0;
 		}
 
 		&:focus-visible {
-			@include focus-ring;
+			outline: none;
+
+			&::after {
+				border-radius: 10px;
+				@include focus-ring(-2px);
+			}
+		}
+	}
+
+	// Over the picture, so the list can be read by it.
+	.type {
+		position: absolute;
+		top: 8px;
+		left: 8px;
+		display: flex;
+		align-items: center;
+		gap: 5px;
+		margin: 0;
+		padding: 3px 9px 3px 7px;
+		border-radius: 13px;
+		background: rgba(13, 16, 20, 0.82);
+		color: $text;
+		font-size: 12px;
+
+		svg {
+			width: 15px;
+			height: 15px;
+			fill: none;
+			stroke: $accent;
+			stroke-width: 1.8;
+			stroke-linecap: round;
+			stroke-linejoin: round;
 		}
 	}
 
@@ -217,6 +288,17 @@
 		color: $muted;
 	}
 
+	// Each whole on its line.
+	.facts {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 2px 12px;
+
+		span {
+			white-space: nowrap;
+		}
+	}
+
 	.badges {
 		display: flex;
 		flex-wrap: wrap;
@@ -245,8 +327,20 @@
 	.tags {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 7px;
+		align-items: center;
+		gap: 5px;
 		margin-top: 8px !important;
+
+		// Above the card's link, but only they: between them, it's still the link.
+		:global(button) {
+			position: relative;
+			z-index: 1;
+		}
+	}
+
+	.more {
+		color: $muted;
+		font-size: 11.5px;
 	}
 
 	.problem {

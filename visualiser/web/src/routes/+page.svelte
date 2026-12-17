@@ -1,29 +1,39 @@
 <script lang="ts">
 	// The home page: the online library's scans (the hidden ones too for the owner) and, in the
-	// editor, the scans on this computer.
+	// editor, the scans on this computer; searched, filtered by tag and sorted together.
 	import { onMount, tick } from 'svelte';
+	import { replaceState } from '$app/navigation';
+	import { page } from '$app/state';
 	import { account } from '#lib/account.svelte.ts';
 	import { tokenUrl } from '#lib/api.ts';
-	import { cardOf, cloud, pointsText } from '#lib/cloud.svelte.ts';
+	import { browse } from '#lib/browse.svelte.ts';
+	import { cardOf, cloud, cloudText, pointsText } from '#lib/cloud.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
+	import Filters from '#lib/components/Filters.svelte';
 	import Loader from '#lib/components/Loader.svelte';
 	import ScanCard from '#lib/components/ScanCard.svelte';
+	import SearchBox from '#lib/components/SearchBox.svelte';
+	import Tag from '#lib/components/Tag.svelte';
 	import { fmtSize } from '#lib/files.ts';
 	import { configured, NOT_SET_UP } from '#lib/firebase.ts';
-	import { KINDS, KIND_LABEL, library, when, type SortT } from '#lib/library.svelte.ts';
+	import { SCAN_TYPES } from '#lib/info.ts';
+	import { KINDS, KIND_LABEL, library, localText, when } from '#lib/library.svelte.ts';
 	import { EDITOR, EMULATORS } from '#lib/mode.ts';
 	import { phone } from '#lib/phone.svelte.ts';
+	import { SORTS, tagCounts } from '#lib/scanlist.ts';
 	import type { CloudScanT, ScanT } from '#lib/types/types.ts';
 
 	let main: HTMLElement;
 	let changing = $state<string | null>(null); // a scan whose visibility is being changed
 	let changeError = $state<string | null>(null);
 
+	browse.read(page.url.searchParams);
+
 	onMount(() => {
 		account.start();
 		const stop = EDITOR ? library.watch() : () => {};
 		// Back from a scan: where the list was left.
-		tick().then(() => (main.scrollTop = library.scrollTop));
+		tick().then(() => (main.scrollTop = browse.scrollTop));
 		return stop;
 	});
 
@@ -33,15 +43,34 @@
 		if (!cloud.loaded || cloud.asOwner !== account.owner) cloud.refresh();
 	});
 
-	const SORTS: { value: SortT; label: string }[] = [
-		{ value: 'newest', label: 'Newest first' },
-		{ value: 'oldest', label: 'Oldest first' },
-		{ value: 'name', label: 'Name' },
-		{ value: 'size', label: 'Largest first' },
-		{ value: 'points', label: 'Most points' }
-	];
+	// The address says what's shown, so a link to it shows the same. Once the typing stops for a
+	// moment: browsers refuse a page that changes its address too often.
+	$effect(() => {
+		const query = browse.query;
+		const timer = setTimeout(() => {
+			if (location.search !== query) replaceState(location.pathname + query + location.hash, {});
+		}, 200);
+		return () => clearTimeout(timer);
+	});
 
-	let online = $derived(cloud.shown(library.search, library.sort));
+	let online = $derived(cloud.shown(browse, browse.sort));
+	let here = $derived(EDITOR ? library.shown(browse, browse.sort) : []);
+	let all = $derived([
+		...cloud.scans.map(cloudText),
+		...(EDITOR ? library.ofKinds.map(localText) : [])
+	]);
+	let counts = $derived(tagCounts(all, browse));
+	let present = $derived([...new Set(all.flatMap((s) => s.tags))]);
+	let types = $derived(
+		SCAN_TYPES.filter((t) => present.includes(t.id) || browse.tags.includes(t.id))
+	);
+
+	// From a card: its scan may now be far up the page.
+	function filterBy(id: string) {
+		if (!browse.tags.includes(id)) browse.toggle(id);
+		main.scrollTop = 0;
+	}
+
 	// About how many cards show before scrolling (a few rows of a wide window's).
 	const FIRST = 8;
 
@@ -57,16 +86,18 @@
 		return local ? `/local/${local.id}` : `/scans/${cloud.slugOf(s)}`;
 	}
 
-	function cloudWhen(s: CloudScanT) {
-		if (s.savedAt) return s.savedAt.replace('T', ' ').slice(0, 16);
-		return s.createdAt ? s.createdAt.toLocaleString(undefined, { dateStyle: 'medium' }) : '';
+	// The day it was scanned, or the time too.
+	function cloudWhen(s: CloudScanT, timeStyle?: 'short') {
+		const saved = s.savedAt ? new Date(s.savedAt.replace(' ', 'T')) : null;
+		const date = saved && !isNaN(saved.getTime()) ? saved : s.createdAt;
+		return date?.toLocaleString(undefined, { dateStyle: 'medium', timeStyle }) ?? '';
 	}
 
-	function cloudBadges(s: CloudScanT) {
+	// What it has beyond its points.
+	function extras(s: CloudScanT) {
 		const b: string[] = [];
 		if (s.labels.length > 1) b.push(`${s.labels.length} scans`);
 		if (s.mesh) b.push('Walls');
-		if (s.levelled) b.push('Level');
 		if (s.markers.length) b.push(`${s.markers.length} marker${s.markers.length > 1 ? 's' : ''}`);
 		return b;
 	}
@@ -93,37 +124,93 @@
 	}
 </script>
 
-<svelte:head><title>Sightline Caves</title></svelte:head>
+<svelte:head><title>Sightline Scans</title></svelte:head>
 
-<main bind:this={main} onscroll={() => (library.scrollTop = main.scrollTop)}>
+{#snippet nothing(what: string)}
+	<div class="empty">
+		<p class="big">{what}</p>
+		<p>Try fewer words or tags.</p>
+		<button onclick={() => browse.clear()}>Clear the search and filters</button>
+	</div>
+{/snippet}
+
+<main bind:this={main} onscroll={() => (browse.scrollTop = main.scrollTop)}>
 	<header>
-		<h1><img src="/favicon.svg" alt="" width="32" height="32" />Sightline Caves</h1>
-		{#if EMULATORS}<span class="emulators">Emulators: test data</span>{/if}
-	</header>
-
-	<div class="controls">
-		<input
-			type="search"
-			placeholder={phone.on ? 'Search' : 'Search names, caves, notes and tags'}
-			aria-label="Search"
-			bind:value={library.search}
-		/>
+		<h1>
+			<img src="/favicon.svg" alt="" width="32" height="32" />Sightline Scans
+			{#if EMULATORS}<span class="emulators">Emulators: test data</span>{/if}
+		</h1>
+		<div class="find"><SearchBox bind:value={browse.search} /></div>
+		<div class="narrow">
+			<Filters {present} {counts} found={online.length + here.length} />
+			{#if types.length}
+				<div class="types" role="group" aria-label="What was scanned">
+					<button
+						class:on={!browse.tags.some((t) => types.some((y) => y.id === t))}
+						aria-pressed={!browse.tags.some((t) => types.some((y) => y.id === t))}
+						onclick={() => browse.everyType()}
+					>
+						All
+					</button>
+					{#each types as t (t.id)}
+						{@const on = browse.tags.includes(t.id)}
+						<button
+							class:on
+							aria-pressed={on}
+							title={t.tip}
+							disabled={!on && !counts.get(t.id)}
+							onclick={() => browse.toggle(t.id)}
+						>
+							<svg viewBox="0 0 24 24" aria-hidden="true"><path d={t.icon} /></svg>
+							{t.label} <span class="n">{counts.get(t.id) ?? 0}</span>
+						</button>
+					{/each}
+				</div>
+			{/if}
+		</div>
 		<!-- On a phone, an icon button that opens the phone's own picker. -->
 		<label class="sort">
 			<svg viewBox="0 0 24 24" aria-hidden="true">
 				<path d="M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4" />
 			</svg>
-			<select aria-label="Sort" bind:value={library.sort}>
+			<select aria-label="Sort" bind:value={browse.sort}>
 				{#each SORTS as s (s.value)}
 					<option value={s.value}>{s.label}</option>
 				{/each}
 			</select>
 		</label>
-	</div>
+	</header>
+
+	{#if !EDITOR && !browse.active}
+		<p class="intro">
+			3D lidar scans of caves, buildings and outdoor places. Open one to look around it in your
+			browser, or download it.
+		</p>
+	{/if}
+	{#if browse.active || (!EDITOR && cloud.scans.length)}
+		<div class="summary">
+			{#if !EDITOR}
+				<p role="status">
+					{browse.active ? `${online.length} of ` : ''}{cloud.scans.length} scan{cloud.scans
+						.length === 1
+						? ''
+						: 's'}
+				</p>
+			{/if}
+			{#each browse.filters as id (id)}
+				<Tag {id} remove onclick={() => browse.toggle(id)} />
+			{/each}
+			{#if browse.active}
+				<button class="clear" onclick={() => browse.clear()}>Clear all</button>
+			{/if}
+		</div>
+	{/if}
 
 	{#if configured}
 		<section class="part">
-			{#if EDITOR}<h2 class="part-title">Online</h2>{/if}
+			{#if EDITOR}
+				<h2 class="part-title">Online <span class="n">{online.length}</span></h2>
+			{/if}
 			{#if cloud.error}
 				<Alert title="Can't list the online scans" text={cloud.error} />
 			{/if}
@@ -138,7 +225,11 @@
 					{/if}
 				</div>
 			{:else if cloud.loaded && online.length === 0 && cloud.scans.length}
-				<p class="hint">Nothing online matches the search.</p>
+				{#if EDITOR}
+					<p class="hint">Nothing online matches.</p>
+				{:else}
+					{@render nothing('No scans match')}
+				{/if}
 			{/if}
 
 			{#if online.length}
@@ -152,16 +243,15 @@
 							photo={Boolean(s.files.cover)}
 							first={i < FIRST}
 							name={s.name}
-							when={cloudWhen(s)}
+							when={[cloudWhen(s), ...extras(s)].filter(Boolean).join(' · ')}
+							whenTitle={cloudWhen(s, 'short')}
 							facts={[
+								extent(s.view.min, s.view.max),
 								pointsText(s.points),
-								s.files.raw && !phone.on ? `${fmtSize(s.files.raw.size)} raw` : null,
-								extent(s.view.min, s.view.max)
-							]
-								.filter(Boolean)
-								.join(' · ')}
-							badges={cloudBadges(s)}
+								...(s.files.raw ? [fmtSize(s.files.raw.size)] : [])
+							]}
 							tags={s.info?.tags}
+							ontag={phone.on ? undefined : filterBy}
 							flag={s.public ? null : 'Hidden'}
 							foot={account.owner && !phone.on}
 						>
@@ -206,19 +296,12 @@
 				{/each}
 			</div>
 
-			{#if account.editing || library.shown.length}
+			{#if account.editing || here.length}
 				<ul>
 					{#if account.editing}
-						<ScanCard
-							href="/merge"
-							plus
-							name="New scan"
-							when="Merge sessions or drop scan files"
-							facts=""
-							badges={[]}
-						/>
+						<ScanCard href="/merge" plus name="New scan" when="Merge sessions or drop scan files" />
 					{/if}
-					{#each library.shown as s (s.id)}
+					{#each here as s (s.id)}
 						{@const published = cloud.fromSource(s.folder)}
 						<ScanCard
 							href={s.viewable ? `/local/${s.id}` : undefined}
@@ -232,14 +315,13 @@
 							title={s.folder}
 							when={when(s)}
 							facts={[
-								s.points !== null ? pointsText(s.points) : null,
-								fmtSize(s.size),
-								s.extent ? localExtent(s.extent) : null
-							]
-								.filter(Boolean)
-								.join(' · ')}
+								...(s.extent ? [localExtent(s.extent)] : []),
+								...(s.points !== null ? [pointsText(s.points)] : []),
+								fmtSize(s.size)
+							]}
 							badges={localBadges(s)}
 							tags={s.tags}
+							ontag={filterBy}
 							problem={s.problem}
 							foot={Boolean(published) || (configured && s.viewable)}
 						>
@@ -268,8 +350,12 @@
 					<p class="big">No scans here yet</p>
 					<p>Processed sessions (./run.sh process) and scans you save show up here.</p>
 				</div>
-			{:else if library.loaded && library.shown.length === 0}
-				<div class="empty"><p class="big">Nothing matches</p></div>
+			{:else if library.loaded && here.length === 0}
+				{#if browse.active}
+					{@render nothing('Nothing on this computer matches')}
+				{:else}
+					<div class="empty"><p class="big">No scans of these kinds</p></div>
+				{/if}
 			{/if}
 		</section>
 	{/if}
@@ -289,33 +375,154 @@
 		}
 	}
 
+	// The title, the search and the filters stay in reach as the list scrolls.
 	header {
-		display: flex;
-		align-items: center;
-		gap: 16px;
 		position: sticky;
 		top: 0;
+		z-index: 2; // over the cards' tags, which are over their links
+		display: grid;
+		grid-template:
+			'title find' auto
+			'narrow sort' auto / auto 1fr;
+		align-items: center;
+		gap: 10px 20px;
+		margin: 0 -24px;
+		padding: 8px 24px 10px;
 		background: $bg;
-		// Room on the right for the avatar, fixed in the corner over it.
-		padding: 14px 200px 12px 0;
-		min-height: 60px;
-		z-index: 1;
 
 		h1 {
+			grid-area: title;
 			font-size: 20px;
 			display: flex;
 			align-items: center;
 			gap: 8px;
+			white-space: nowrap;
 		}
 
-		// The title scrolls away; the search row under it stays.
+		// The title scrolls away (the top is a title's height above the screen).
 		@include phone {
-			position: static;
-			padding: calc(12px + env(safe-area-inset-top)) 0 8px;
-			min-height: 0;
+			--title: calc(52px + env(safe-area-inset-top));
+			top: calc(-1 * var(--title));
+			grid-template:
+				'title title' var(--title)
+				'find sort' 44px
+				'narrow narrow' auto / 1fr auto;
+			gap: 0 8px;
+			margin: 0 -16px;
+			padding: 0 16px 4px;
 
 			h1 {
 				font-size: 24px;
+				padding-top: env(safe-area-inset-top);
+			}
+		}
+	}
+
+	.find {
+		grid-area: find;
+		max-width: 620px;
+		// Room for the avatar, fixed in the corner over it, with "Editing" beside it.
+		margin-right: 116px;
+
+		@include phone {
+			max-width: none;
+			margin-right: 0;
+		}
+	}
+
+	.narrow {
+		grid-area: narrow;
+		grid-column: 1 / -1;
+		margin-right: 150px; // the sort's
+		display: flex;
+		align-items: flex-start;
+		gap: 8px;
+
+		// One row, scrolled sideways, from edge to edge.
+		@include phone {
+			margin: 0 -16px;
+			padding: 10px 16px 6px;
+			overflow-x: auto;
+			scrollbar-width: none;
+		}
+	}
+
+	.types {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+
+		@include phone {
+			flex-wrap: nowrap;
+		}
+
+		button {
+			display: flex;
+			align-items: center;
+			gap: 6px;
+			height: 34px;
+			padding: 0 13px;
+			border-radius: 17px;
+			white-space: nowrap;
+
+			@include phone {
+				height: 42px;
+				border-radius: 21px;
+			}
+		}
+
+		svg {
+			width: 18px;
+			height: 18px;
+			fill: none;
+			stroke: $accent;
+			stroke-width: 1.8;
+			stroke-linecap: round;
+			stroke-linejoin: round;
+		}
+	}
+
+	// Fewer rows of them in a narrow window.
+	@media (max-width: 1100px) {
+		:global(html:not(.mobile)) .types {
+			button {
+				padding: 0 10px;
+			}
+
+			svg {
+				display: none;
+			}
+		}
+	}
+
+	.intro {
+		margin: 12px 0 0;
+		max-width: 100ch;
+		color: $muted;
+		line-height: 1.5;
+	}
+
+	.summary {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		min-height: 28px;
+		margin-top: 10px;
+
+		p {
+			margin: 0 6px 0 0;
+			color: $muted;
+		}
+
+		.clear {
+			border: 0;
+			background: none;
+			padding: 4px 8px;
+			color: $accent;
+
+			&:hover {
+				text-decoration: underline;
 			}
 		}
 	}
@@ -340,45 +547,19 @@
 		font-family: $mono;
 	}
 
-	.controls {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 10px;
-		margin-bottom: 4px;
-
-		input[type='search'] {
-			width: 280px;
-		}
-
-		// Search and sort stay in reach under the title as the list scrolls.
-		@include phone {
-			position: sticky;
-			top: 0;
-			z-index: 1;
-			flex-wrap: nowrap;
-			gap: 8px;
-			margin: 0 -16px;
-			padding: 4px 16px 10px;
-			background: $bg;
-
-			// 16 px, or the phone zooms in on the field.
-			input[type='search'] {
-				flex: 1;
-				min-width: 0;
-				height: 44px;
-				font-size: 16px;
-				padding: 0 14px;
-				border-radius: 22px;
-			}
-		}
-	}
-
 	.sort svg {
 		display: none;
 	}
 
 	.sort {
+		grid-area: sort;
+		justify-self: end;
+		align-self: start;
+
+		select {
+			height: 34px;
+		}
+
 		@include phone {
 			position: relative;
 			flex: none;
@@ -408,6 +589,7 @@
 			select {
 				position: absolute;
 				inset: 0;
+				height: 100%;
 				opacity: 0;
 				font-size: 16px;
 			}
@@ -416,7 +598,7 @@
 
 	section.part {
 		border-top: 0;
-		padding: 8px 0 16px;
+		padding: 2px 0 16px;
 	}
 
 	.part-title {
@@ -443,6 +625,8 @@
 
 	.n {
 		margin-left: 2px;
+		font-weight: 400;
+		font-variant-numeric: tabular-nums;
 	}
 
 	.loading {

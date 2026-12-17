@@ -1,12 +1,10 @@
-// The Scans page's list: what's saved in the library folder, and how it's searched, filtered and
-// sorted. Kept here rather than in the page, so coming back from a scan finds the list as it was
-// left (search, filters, scroll), without waiting for the server.
+// The scans on this computer: what's saved in the library folder, and which kinds of it the Scans
+// page shows. Kept here rather than in the page, so coming back from a scan finds the list without
+// waiting for the server.
 import { apiJson, message } from '#lib/api.ts';
 import { tagWords } from '#lib/info.ts';
-import { searcher, sorter, type SortT } from '#lib/scanlist.ts';
+import { matcher, sorter, type LookT, type ScanTextT, type SortT } from '#lib/scanlist.ts';
 import type { ScanKindT, ScanT } from '#lib/types/types.ts';
-
-export type { SortT };
 
 // The kinds the filter offers; a scan still saving is shown with the final scans.
 export const KINDS: { kind: ScanKindT; label: string }[] = [
@@ -17,15 +15,18 @@ export const KINDS: { kind: ScanKindT; label: string }[] = [
 ];
 const filterKind = (s: ScanT) => (s.kind === 'saving' ? 'final' : s.kind);
 
+// What the Scans page searches and filters a scan here by.
+export const localText = (s: ScanT): ScanTextT => ({
+	texts: [s.name, s.cave, s.notes, s.description, s.folder, ...tagWords(s.tags)],
+	tags: s.tags
+});
+
 class Library {
 	root = $state('');
 	scans = $state.raw<ScanT[]>([]);
 	loaded = $state(false);
 	error = $state<string | null>(null);
-	search = $state('');
 	chosen = $state<ScanKindT[] | null>(null); // null: final scans if there are any, else all
-	sort = $state<SortT>('newest');
-	scrollTop = 0;
 
 	#timer: ReturnType<typeof setTimeout> | undefined;
 	#watching = false;
@@ -49,14 +50,19 @@ class Library {
 		this.chosen = now.includes(kind) ? now.filter((k) => k !== kind) : [...now, kind];
 	}
 
-	get shown(): ScanT[] {
-		const matches = searcher(this.search);
+	// The scans of the kinds chosen.
+	get ofKinds(): ScanT[] {
 		const kinds = this.kinds;
-		return this.scans
-			.filter((s) => kinds.includes(filterKind(s)))
-			.filter((s) => matches([s.name, s.cave, s.notes, s.folder, ...tagWords(s.tags)]))
+		return this.scans.filter((s) => kinds.includes(filterKind(s)));
+	}
+
+	// Those, searched, filtered and sorted as the Scans page asks.
+	shown(look: LookT, sort: SortT): ScanT[] {
+		const matches = matcher(look);
+		return this.ofKinds
+			.filter((s) => matches(localText(s)))
 			.sort(
-				sorter(this.sort, {
+				sorter(sort, {
 					time: (s) => s.modified ?? 0,
 					size: (s) => s.size,
 					points: (s) => s.points ?? 0
