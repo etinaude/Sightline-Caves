@@ -3,7 +3,7 @@
 <package format="3">
   <name>cave_mapping_bringup</name>
   <version>0.1.0</version>
-  <description>Top-level launch files for the cave-mapping rig (laptop and Pi).</description>
+  <description>Top-level launch files for the scanning rig (laptop and Pi).</description>
   <maintainer email="etienne@visitnook.com">Etienne Naude</maintainer>
   <license>GPL-3.0</license>
 

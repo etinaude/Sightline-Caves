@@ -3,7 +3,7 @@
   "configVersion": 0,
   "workspaces": {
     "": {
-      "name": "cave-scans-web",
+      "name": "sightline-scans-web",
       "dependencies": {
         "client-zip": "^2.6.0",
         "firebase": "^13.4.0",

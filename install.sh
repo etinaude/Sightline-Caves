@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Install Sightline Caves and everything it needs on Ubuntu 24.04 or a derivative (KDE neon, ...):
+# Install Sightline Scans and everything it needs on Ubuntu 24.04 or a derivative (KDE neon, ...):
 # a PC, or the rig's single-board computer (Raspberry Pi, NanoPi, ...) with everything plugged in.
 # Safe to re-run; re-running updates it.
 #
-#   curl -fsSL https://raw.githubusercontent.com/etinaude/Sightline-Caves/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/etinaude/Sightline-Scans/main/install.sh | bash
 #   ./install.sh                          from a clone: installs around it, leaves git alone
 #   --rig, --no-rig                       set up the rig's button and display, or don't (default:
 #                                         on a single-board computer only), e.g. | bash -s -- --rig
@@ -24,7 +24,7 @@
 # in ~/.config/cave-mapping/config, which re-running keeps.
 set -euo pipefail
 
-REPO=${CAVE_MAPPING_REPO:-https://github.com/etinaude/Sightline-Caves.git}
+REPO=${CAVE_MAPPING_REPO:-https://github.com/etinaude/Sightline-Scans.git}
 BUN_VERSION=1.4.5  # as the website's build on Cloudflare Pages
 SELF=${BASH_SOURCE[0]:-}  # empty when piped from curl
 
@@ -102,7 +102,7 @@ main() {
   fi
 
   if $clone; then
-    step "Sightline Caves -> $dir"
+    step "Sightline Scans -> $dir"
     if [ -d "$dir/.git" ]; then
       git -C "$dir" pull --ff-only || echo "Not updated (local changes?): carrying on with it as it is."
     else
@@ -161,7 +161,7 @@ main() {
     echo
   fi
   cat <<EOF
-Sightline Caves is in $dir. Open a new terminal (so bun is on PATH), then:
+Sightline Scans is in $dir. Open a new terminal (so bun is on PATH), then:
 
   cd $dir
   ./run.sh

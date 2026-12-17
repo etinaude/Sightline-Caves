@@ -177,8 +177,8 @@
 		</div>
 		<p class="hint">
 			{session.source
-				? 'It keeps this scan’s Info (cave, description, photo, files…).'
-				: 'Its cave, notes and the rest go in its Info tab, once saved.'}
+				? 'It keeps this scan’s Info (place, description, photo, files…).'
+				: 'Its place, notes and the rest go in its Info tab, once saved.'}
 		</p>
 		{#if job.saved}
 			<p class="ok">Saved <span class="path">{job.saved.dir}</span></p>

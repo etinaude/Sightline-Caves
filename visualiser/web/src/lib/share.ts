@@ -68,7 +68,7 @@ async function draw(scan: ShareScanT): Promise<Blob> {
 	ctx.fillStyle = shade;
 	ctx.fillRect(0, 0, W, H);
 
-	const sub = [scan.cave && scan.cave !== scan.name ? scan.cave : null, '3D cave scan']
+	const sub = [scan.cave && scan.cave !== scan.name ? scan.cave : null, '3D lidar scan']
 		.filter(Boolean)
 		.join(' · ');
 	ctx.textBaseline = 'alphabetic';

@@ -1,8 +1,8 @@
-"""A scan's Info (the Info tab): which cave (its name too), notes, and about the cave: where
-the entrance is, a photo of it, a description, tags and files added to it; its cover photo (the
-Publish tab), shown on its card in the online library; and its markers (the Publish tab): named
-spots, with photos taken there. They're kept in the scan's own folder (a loose
-cloud, which shares its folder with others, keeps them beside it under its file name instead:
+"""A scan's Info (the Info tab): the place it's of (its name too; `cave` in the data), notes, and
+about the place: where it or its entrance is, a photo of it, a description, tags and files added
+to it; its cover photo (the Publish tab), shown on its card in the online library; and its markers
+(the Publish tab): named spots, with photos taken there. They're kept in the scan's own folder (a
+loose cloud, which shares its folder with others, keeps them beside it under its file name instead:
 cave.pcd.info.json, cave.pcd.markers.json, cave.pcd.photos/…; see Place):
 
     info.json       {"cave": str, "notes": str, "description": str, "tags": [id],
@@ -19,7 +19,7 @@ cave.pcd.info.json, cave.pcd.markers.json, cave.pcd.photos/…; see Place):
     photos/         the markers' photos, named by add_marker_photo
 
 cave and notes, when info.json has them, are the scan's own (library.py), in place of
-report.json's from its save: a cave of '' is no cave. A scan is named by its cave (library.py
+report.json's from its save: a cave of '' is no place. A scan is named by its place (library.py
 Scan.name), so a new scan saved from this one (Save as a new scan) takes its name with the rest.
 
 Markers are placed on the Publish tab, as they go online with what's shown there rather than with
@@ -27,7 +27,7 @@ the points. A new scan saved from this one takes them as they are then (finish.p
 them with it when it's levelled).
 
 These files are the one exception to the editor never writing in a scan's folder: they're about
-the cave, not the scan's points, so they're changed in place rather than saved as a new scan.
+the place, not the scan's points, so they're changed in place rather than saved as a new scan.
 Each is written to a temporary file and renamed, and the folder's modified time is put back,
 because it dates sessions and a fresh final folder without report.json reads as still saving.
 Keys this version doesn't know are kept. Tag ids are checked for shape only: the list is the web
@@ -100,7 +100,7 @@ def _entrance(value, strict):
         ok = False
     if not ok:
         if strict:
-            raise InfoError(400, 'The entrance needs a latitude (-90 to 90), a longitude (-180 to '
+            raise InfoError(400, 'The location needs a latitude (-90 to 90), a longitude (-180 to '
                                  '180) and, if given, an altitude in metres')
         return None
     return {'lat': round(lat, 7), 'lon': round(lon, 7),

@@ -246,7 +246,7 @@ export function readme(
 
 	out.push(scan.name);
 	const saved = scan.savedAt ? `saved ${scan.savedAt.replace('T', ' ').slice(0, 16)}` : null;
-	// The cave, unless it's the name already (scans are named by their cave).
+	// The place, unless it's the name already (scans are named by their place).
 	const sub = [scan.cave !== scan.name && scan.cave, saved].filter(Boolean).join(' · ');
 	if (sub) out.push(sub);
 	if (link) out.push(link);
@@ -273,27 +273,27 @@ export function readme(
 		);
 	row(
 		'scan.json',
-		'The details: cave, notes, point counts, how the merge',
+		'The details: place, notes, point counts, how the merge',
 		'fitted, trims, walls, levelling, dates, link.'
 	);
 	if (names.info)
 		row(
 			names.info,
-			'About the cave: ' +
-				[info?.description && 'description', info?.tags && 'tags', info?.entrance && 'entrance']
+			'About the place: ' +
+				[info?.description && 'description', info?.tags && 'tags', info?.entrance && 'location']
 					.filter(Boolean)
 					.join(', ') +
 				'.',
 			...(info?.entrance
 				? [
-						'Entrance: WGS84 latitude and longitude (degrees), and',
+						'Location: WGS84 latitude and longitude (degrees), and',
 						info.entranceApprox
 							? 'altitude (metres), rounded to about 1 km by the owner.'
 							: 'altitude (metres).'
 					]
 				: [])
 		);
-	if (names.entrance) row(names.entrance, 'A photo of the entrance.');
+	if (names.entrance) row(names.entrance, 'A photo of the place, such as its entrance.');
 	if (names.picture) row(names.picture, 'The picture from above.');
 	const added = attachmentsOf(scan);
 	if (names.attachments && added.length)
@@ -317,7 +317,7 @@ export function readme(
 			? '  Levelled: z is straight up.'
 			: "  Not levelled: z is the lidar's up when it started, so only roughly vertical."
 	);
-	if (info?.entrance) out.push("  info.json's entrance places the cave on the Earth.");
+	if (info?.entrance) out.push("  info.json's entrance places the scan on the Earth.");
 
 	const laz = [names.raw, names.small].filter((n): n is string => !!n && extOf(n) === '.laz');
 	if (laz.length) {
@@ -397,7 +397,7 @@ export function zipPlan(scan: CloudScanT, link: string | null, now = new Date())
 	text(names.markersCsv, 'the markers', markersCsv(scan));
 	text(names.info, 'the Info', json(info));
 	fetched(names.picture, 'the picture', thumb);
-	fetched(names.entrance, 'the entrance photo', entrance);
+	fetched(names.entrance, 'the photo of the place', entrance);
 	for (const f of added) fetched(`files/${f.name}`, 'the files', f);
 	for (const f of photos) fetched(`photos/${f.name}`, 'the photos', f);
 	if (walls)
@@ -420,7 +420,7 @@ export function contents(plan: ZipPlanT): string {
 		has('the walls') && 'the walls',
 		has('the markers') && (has('the photos') ? 'the markers and their photos' : 'the markers'),
 		has('the Info') && 'the Info',
-		has('the entrance photo') && 'the entrance photo',
+		has('the photo of the place') && 'the photo of the place',
 		has('the files') && 'the files added to its Info',
 		has('the picture') && 'the picture'
 	].filter(Boolean);

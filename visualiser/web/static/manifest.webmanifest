@@ -1,7 +1,7 @@
 {
-	"name": "Sightline Caves",
+	"name": "Sightline Scans",
 	"short_name": "Sightline",
-	"description": "3D lidar scans of caves, to view and download.",
+	"description": "3D lidar scans of caves, buildings and outdoor places, to view and download.",
 	"start_url": "/",
 	"scope": "/",
 	"display": "standalone",

@@ -121,7 +121,7 @@
 	}
 </script>
 
-<svelte:head><title>{scan?.name ?? 'Scan'} · Sightline Caves</title></svelte:head>
+<svelte:head><title>{scan?.name ?? 'Scan'} · Sightline Scans</title></svelte:head>
 
 <Viewport
 	inset={panelWidth}
@@ -155,7 +155,7 @@
 		{/if}
 	</div>
 	{#if scan}
-		<!-- The cave, unless it's the name already (scans are named by their cave). -->
+		<!-- The place, unless it's the name already (scans are named by their place). -->
 		<p class="hint">
 			{[scan.cave !== scan.name && scan.cave, scan.savedAt?.replace('T', ' ').slice(0, 16)]
 				.filter(Boolean)

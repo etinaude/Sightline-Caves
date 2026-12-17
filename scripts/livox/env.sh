@@ -37,7 +37,7 @@ livox_source_ws() {
 # session of its own, Ctrl-C doesn't reach it, so it lasts until the script has saved and exited.
 livox_stay_awake() {
   command -v systemd-inhibit >/dev/null || return 0
-  setsid systemd-inhibit --what=sleep:idle --who="Sightline Caves" --why="$1" --mode=block \
+  setsid systemd-inhibit --what=sleep:idle --who="Sightline Scans" --why="$1" --mode=block \
     tail --pid=$$ -f /dev/null >/dev/null 2>&1 &
 }
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-	// A scan's Info, read-only. Its cave is the panel's title (the scan's name), so isn't repeated
+	// A scan's Info, read-only. Its place is the panel's title (the scan's name), so isn't repeated
 	// here.
 	import EntranceMap from '#lib/components/EntranceMap.svelte';
 	import Tag from '#lib/components/Tag.svelte';
@@ -55,7 +55,7 @@
 {/if}
 
 <section>
-	<h2>Entrance</h2>
+	<h2>Location</h2>
 	{#if entrance}
 		<EntranceMap pin={approx ? null : entrance} area={approx ? entrance : null} />
 		<p class="where">
@@ -77,7 +77,7 @@
 	{/if}
 	{#if photo}
 		<a class="photo" href={photo} target="_blank" rel="noopener" title="The photo at full size">
-			<img src={photo} alt="The cave's entrance" />
+			<img src={photo} alt="The place" />
 		</a>
 	{/if}
 </section>

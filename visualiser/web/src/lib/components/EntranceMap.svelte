@@ -1,6 +1,6 @@
 <script lang="ts">
-	// The Info tab's small map of the entrance: a pin where it is exactly, or a 1 km circle where it
-	// is roughly. Leaflet loads only once a map is shown.
+	// The Info tab's small map of where the scan is (its entrance, for a cave): a pin where it is
+	// exactly, or a 1 km circle where it is roughly. Leaflet loads only once a map is shown.
 	import { onMount, untrack } from 'svelte';
 	import type * as Leaflet from 'leaflet';
 
@@ -143,7 +143,7 @@
 						}),
 						draggable: editable,
 						keyboard: false,
-						alt: 'The entrance'
+						alt: 'The location'
 					})
 					.addTo(map);
 				marker.on('dragend', () => {
@@ -192,7 +192,7 @@
 		{#if editable && pin}
 			<button type="button" class="clear" onclick={() => onclear?.()}>Remove pin</button>
 		{:else if editable && !offline}
-			<p class="prompt">Click to place the entrance</p>
+			<p class="prompt">Click to place it on the map</p>
 		{/if}
 	{/if}
 	{#if status === 'failed'}

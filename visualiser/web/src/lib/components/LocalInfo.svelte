@@ -17,9 +17,9 @@
 		hasLocalInfo,
 		MAX_FILES,
 		roughly,
-		sortTags,
+		offeredTags,
 		TAG_GROUPS,
-		TAGS,
+		toggleTag,
 		type ShareT
 	} from '#lib/info.ts';
 	import { drafts, makePhoto } from '#lib/info.svelte.ts';
@@ -76,7 +76,7 @@
 
 	function toggle(id: string) {
 		if (!d) return;
-		d.tags = d.tags.includes(id) ? d.tags.filter((t) => t !== id) : sortTags([...d.tags, id]);
+		d.tags = toggleTag(d.tags, id);
 		changed();
 	}
 
@@ -198,7 +198,7 @@
 
 	<section>
 		<label class="field">
-			Cave
+			Place
 			<input
 				type="text"
 				maxlength="200"
@@ -213,7 +213,7 @@
 			<textarea
 				rows="6"
 				maxlength="5000"
-				placeholder="How to find the entrance, what's inside, the trip…"
+				placeholder="What it is, how to find it, what's inside…"
 				{disabled}
 				bind:value={d.description}
 				oninput={changed}></textarea>
@@ -221,7 +221,27 @@
 	</section>
 
 	<section>
-		<h2>Entrance</h2>
+		<h2>Tags</h2>
+		{#each TAG_GROUPS as g (g.id)}
+			{@const tags = offeredTags(d.tags).filter((t) => t.group === g.id)}
+			{#if tags.length}
+				<h3>{g.label}</h3>
+				<div class="tags" role="group" aria-label={g.label}>
+					{#each tags as t (t.id)}
+						<Tag
+							id={t.id}
+							pressed={d.tags.includes(t.id)}
+							{disabled}
+							onclick={() => toggle(t.id)}
+						/>
+					{/each}
+				</div>
+			{/if}
+		{/each}
+	</section>
+
+	<section>
+		<h2>Location</h2>
 		<EntranceMap
 			bind:this={entranceMap}
 			pin={d.entrance}
@@ -232,8 +252,8 @@
 		/>
 		<PhotoDrop
 			{photo}
-			label="Photo of the entrance"
-			alt="The cave's entrance"
+			label="Photo of the place, such as its entrance"
+			alt="The place"
 			busy={busy === 'photo'}
 			{disabled}
 			onchoose={choosePhoto}
@@ -241,7 +261,7 @@
 		/>
 		<h3>Visitors see</h3>
 		<Segmented
-			label="What visitors see of the entrance"
+			label="What visitors see of the location"
 			options={SHARES.map((s) => ({ ...s, disabled: disabled || !d.entrance }))}
 			value={d.share}
 			onselect={(v) => {
@@ -264,18 +284,6 @@
 				m
 			</label>
 		{/if}
-	</section>
-
-	<section>
-		<h2>Tags</h2>
-		{#each TAG_GROUPS as g (g.id)}
-			<h3>{g.label}</h3>
-			<div class="tags" role="group" aria-label={g.label}>
-				{#each TAGS.filter((t) => t.group === g.id) as t (t.id)}
-					<Tag id={t.id} pressed={d.tags.includes(t.id)} {disabled} onclick={() => toggle(t.id)} />
-				{/each}
-			</div>
-		{/each}
 	</section>
 
 	<section

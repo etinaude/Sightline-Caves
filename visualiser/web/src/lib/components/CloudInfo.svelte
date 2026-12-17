@@ -31,10 +31,10 @@
 		approx={Boolean(scan.info?.entranceApprox)}
 		notes={scan.notes}
 		{files}
-		noEntrance="The entrance isn't shown online."
+		noEntrance="The location isn't shown online."
 	/>
 {:else}
-	<section><p class="hint gap">Nothing about the cave online yet.</p></section>
+	<section><p class="hint gap">Nothing about the place online yet.</p></section>
 {/if}
 
 {#if account.owner && !phone.on}

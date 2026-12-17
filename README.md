@@ -2,12 +2,13 @@
 
 <img src="visualiser/web/static/favicon.svg" alt="" width="96">
 
-# Sightline Caves
+# Sightline Scans
 
-**An open-source, ~£1,000 LiDAR rig and toolkit for surveying caves.**<br>
-Scan underground, turn the scans into one map, and share it in 3D on the web.
+**An open-source, ~£1,000 LiDAR rig and toolkit for scanning places.**<br>
+Carry it through a cave, a building or a park, turn the scans into one map, and share it in 3D
+on the web.
 
-[![CI](https://github.com/etinaude/Sightline-Caves/actions/workflows/ci.yml/badge.svg)](https://github.com/etinaude/Sightline-Caves/actions/workflows/ci.yml)
+[![CI](https://github.com/etinaude/Sightline-Scans/actions/workflows/ci.yml/badge.svg)](https://github.com/etinaude/Sightline-Scans/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-3fb6a8)](LICENSE)
 [![ROS 2 Jazzy](https://img.shields.io/badge/ROS_2-Jazzy-3fb6a8)](https://docs.ros.org/en/jazzy/)
 [![Scan library](https://img.shields.io/badge/scans-caves.etinaude.dev-3fb6a8)](https://caves.etinaude.dev)
@@ -18,14 +19,22 @@ Scan underground, turn the scans into one map, and share it in 3D on the web.
 
 </div>
 
+## What you can scan
+
+- 🦇 **Caves and mines**: passages, chambers and shafts, in the dark and out of GPS
+- 🏛️ **Buildings and architecture**: room by room, or the outside
+- 🏺 **Ruins and heritage sites**: a record of them as they are today
+- 🌳 **Outdoor spaces**: streets, gardens, quarries and woodland
+- 🌉 **Structures**: bridges, dams, towers and industrial plant
+
 ## The five parts
 
 | Part                       | What it does                                                                                                                                    |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| 📸 **Scan**                | A Livox Mid-360S lidar on a battery-powered rig records the passage as you walk it. A waterproof button starts and stops it.                    |
+| 📸 **Scan**                | A Livox Mid-360S lidar on a battery-powered rig records the place as you walk through it. A waterproof button starts and stops it.              |
 | 🔘 **Feedback**            | A round screen on an ESP32 shows the rig's state: hold still, recording, time left on the SSD, warnings.                                        |
 | ⚙️ **Process**             | At home, [GLIM](https://koide3.github.io/glim/) turns each recording into a map and closes its loops; several sessions can be joined into one. |
-| ✏️ **Edit**                | A browser editor merges maps, cleans them up, makes walls, levels the floor, and adds the cave's info, markers and photos.                      |
+| ✏️ **Edit**                | A browser editor merges maps, cleans them up, makes walls, levels the floor, and adds the place's type, info, markers and photos.               |
 | 🌐 **Publish**             | From the editor, upload a scan to the online library, where anyone can view it in 3D and download it.                                           |
 
 ## 🚀 Install
@@ -34,7 +43,7 @@ On Ubuntu 24.04 or a derivative (KDE neon, …): a PC, or the rig's single-board
 M5, Raspberry Pi 4 or 5). Plug the lidar (powered), the button and the display in first, then:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/etinaude/Sightline-Caves/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/etinaude/Sightline-Scans/main/install.sh | bash
 ```
 
 It installs everything into `~/cave-mapping` and `~/livox`, asking for sudo for apt. On a
@@ -93,6 +102,9 @@ Choose **Edit** to open the editor at http://localhost:8790. Its Scans page list
 library and everything in `~/cave_maps`. Open a scan to view, measure and cut it, or press **+** to
 merge several into one. Press `?` in the editor for its keys.
 
+In a scan's **Info** tab, name the place and choose **what was scanned** (a cave, a building, an
+outdoor space…) and its other tags: visitors to the online library filter by them.
+
 To clean a scan up, open its **Edit** tab. What's about to go turns red before you delete it, and
 every step can be undone:
 
@@ -110,7 +122,7 @@ To merge in the terminal instead: `./run.sh edit A/map.pcd B/map.pcd -o ~/cave_m
 
 Sign in as the owner (avatar, top right) and use a scan's **Publish** tab. Published scans appear
 at **[caves.etinaude.dev](https://caves.etinaude.dev)** with their info and a download button.
-Cave entrances are shown to about 1 km unless you choose otherwise, and photos lose their GPS
+Locations are shown to about 1 km unless you choose otherwise, and photos lose their GPS
 position. To run an online library of your own, see
 [CONTRIBUTING](.github/CONTRIBUTING.md#your-own-online-library).
 

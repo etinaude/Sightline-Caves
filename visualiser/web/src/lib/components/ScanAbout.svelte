@@ -50,9 +50,9 @@
 	</ul>
 	<!-- The whole address shown, so it can be found from a screenshot or a printout too. -->
 	<p class="credit">
-		Sightline Caves, by Etienne Naude (@etinaude). Open source:
-		<a href="https://github.com/etinaude/Sightline-Caves" target="_blank" rel="noopener">
-			https://github.com/etinaude/Sightline-Caves
+		Sightline Scans, by Etienne Naude (@etinaude). Open source:
+		<a href="https://github.com/etinaude/Sightline-Scans" target="_blank" rel="noopener">
+			https://github.com/etinaude/Sightline-Scans
 		</a>
 	</p>
 </section>

@@ -472,10 +472,10 @@ describe('README', () => {
 	test('the Info and the entrance', () => {
 		const s = scan({ info: { description: 'A cave', entrance: { lat: 1, lon: 2, alt: 3 } } });
 		const r = readme(s, names({ info: 'info.json', entrance: 'entrance.jpg' }), null, now);
-		expect(r).toContain('info.json            About the cave: description, entrance.');
+		expect(r).toContain('info.json            About the place: description, location.');
 		expect(r).toContain('WGS84');
-		expect(r).toContain('entrance.jpg         A photo of the entrance.');
-		expect(r).toContain("info.json's entrance places the cave");
+		expect(r).toContain('entrance.jpg         A photo of the place, such as its entrance.');
+		expect(r).toContain("info.json's entrance places the scan");
 		expect(r).not.toContain('rounded to about 1 km');
 		for (const line of r.split('\n')) expect(line.length).toBeLessThanOrEqual(80);
 	});

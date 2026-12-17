@@ -419,7 +419,7 @@
 	}
 </script>
 
-<svelte:head><title>Publish {detail?.name ?? ''} · Sightline Caves</title></svelte:head>
+<svelte:head><title>Publish {detail?.name ?? ''} · Sightline Scans</title></svelte:head>
 
 <Viewport
 	inset={panelWidth}

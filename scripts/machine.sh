@@ -64,7 +64,7 @@ cave_config_init() {
   read -r button serial <<<"$(machine_rig_pins)"
   mkdir -p "$(dirname "$CAVE_CONFIG")"
   cat >"$CAVE_CONFIG" <<EOF
-# Sightline Caves' settings for this computer, written by install.sh. Yours to edit: re-running
+# Sightline Scans' settings for this computer, written by install.sh. Yours to edit: re-running
 # it keeps them. Keep comments on lines of their own (systemd reads this file too).
 
 # The Ethernet port the lidar is plugged into (ip -br link lists them).

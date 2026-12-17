@@ -25,7 +25,7 @@ draw "$square" 180 apple-touch-icon.png
 # it has none of its own: 1200 × 630, a JPEG, as every site that shows them takes.
 "$im" -size 1200x630 xc:'#0d1014' \
 	\( +size -background none -density 400 favicon.svg -resize 300x300 \) -geometry +110+165 -composite -density 72 \
-	-font DejaVu-Sans-Bold -pointsize 76 -fill '#e6e9ee' -annotate +470+300 'Sightline Caves' \
-	-font DejaVu-Sans -pointsize 38 -fill '#98a2b0' -annotate +474+372 '3D lidar scans of caves,' \
-	-annotate +474+422 'to view and download.' \
+	-font DejaVu-Sans-Bold -pointsize 76 -fill '#e6e9ee' -annotate +470+300 'Sightline Scans' \
+	-font DejaVu-Sans -pointsize 38 -fill '#98a2b0' -annotate +474+372 '3D lidar scans of caves, buildings' \
+	-annotate +474+422 'and places, to view and download' \
 	-strip -quality 85 preview.jpg

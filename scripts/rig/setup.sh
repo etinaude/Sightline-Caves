@@ -112,7 +112,7 @@ echo "== The display's firmware"
 echo "== The cave-rig service"
 sudo tee "$unit" >/dev/null <<EOF
 [Unit]
-Description=Cave rig: record button and status display
+Description=Scanning rig: record button and status display
 After=network.target
 
 [Service]

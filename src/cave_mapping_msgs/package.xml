@@ -3,7 +3,7 @@
 <package format="3">
   <name>cave_mapping_msgs</name>
   <version>0.1.0</version>
-  <description>Messages and services shared by the cave-mapping rig (HAL, capture, health).</description>
+  <description>Messages and services shared by the scanning rig (HAL, capture, health).</description>
   <maintainer email="etienne@visitnook.com">Etienne Naude</maintainer>
   <license>GPL-3.0</license>
 

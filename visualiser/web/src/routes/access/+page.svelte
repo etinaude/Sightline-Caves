@@ -5,7 +5,7 @@
 	const CONTACT: string = import.meta.env.VITE_CONTACT_EMAIL ?? '';
 </script>
 
-<svelte:head><title>Editing access · Sightline Caves</title></svelte:head>
+<svelte:head><title>Editing access · Sightline Scans</title></svelte:head>
 
 <main>
 	<svg viewBox="0 0 24 24" aria-hidden="true">

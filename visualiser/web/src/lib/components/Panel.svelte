@@ -114,7 +114,7 @@
 				<a class="home" href="/" title="All the scans">
 					<span class="chev" aria-hidden="true">‹</span>
 					<img src="/favicon.svg" alt="" width="24" height="24" />
-					Sightline Caves
+					Sightline Scans
 				</a>
 				<button
 					class="icon"

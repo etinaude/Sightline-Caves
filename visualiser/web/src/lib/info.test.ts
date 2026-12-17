@@ -9,13 +9,16 @@ import {
 	hasLocalInfo,
 	hasOnlineInfo,
 	knownTags,
+	offeredTags,
 	roughly,
 	sameCloud,
 	sortTags,
 	TAG_GROUPS,
 	TAGS,
 	toCloud,
+	toggleTag,
 	typeOf,
+	SCAN_TYPES,
 	type InfoT
 } from './info.ts';
 import type { CloudScanT, ScanDetailT } from './types/types.ts';
@@ -32,17 +35,38 @@ describe('tags', () => {
 		}
 	});
 
-	test('each in a group shown, and each group with tags; the cave itself first', () => {
+	test('each in a group shown, and each group with tags; what was scanned first', () => {
 		const groups = TAG_GROUPS.map((g) => g.id);
 		for (const t of TAGS) expect(groups).toContain(t.group);
 		for (const g of groups) expect(TAGS.some((t) => t.group === g)).toBe(true);
-		expect(groups[0]).toBe('cave');
-		expect(TAGS.filter((t) => t.group === 'cave').map((t) => t.id)).toContain('through-trip');
+		expect(groups[0]).toBe('type');
+		expect(SCAN_TYPES.map((t) => t.id)).toEqual(
+			expect.arrayContaining(['cave', 'building', 'outdoors'])
+		);
 	});
 
 	test('sorted in the list order, unknown ones kept at the end', () => {
 		expect(sortTags(['starter', 'zzz', 'wet', 'zzz'])).toEqual(['wet', 'starter', 'zzz']);
 		expect(knownTags(['starter', 'zzz', 'wet']).map((t) => t.id)).toEqual(['wet', 'starter']);
+	});
+});
+
+describe('choosing tags', () => {
+	test('a scan has one type, and any number of other tags', () => {
+		expect(toggleTag(['wet'], 'cave')).toEqual(['cave', 'wet']);
+		expect(toggleTag(['cave', 'wet'], 'building')).toEqual(['building', 'wet']);
+		expect(toggleTag(['building', 'wet'], 'building')).toEqual(['wet']);
+		expect(toggleTag(['building', 'wet'], 'historic')).toEqual(['building', 'historic', 'wet']);
+	});
+
+	test('those only for caves are offered to a building only if it has them', () => {
+		const offered = (...on: string[]) => offeredTags(on).map((t) => t.id);
+		expect(offered()).toHaveLength(TAGS.length);
+		expect(offered('cave')).toContain('crawls');
+		expect(offered('mine')).toContain('squeeze');
+		expect(offered('building')).not.toContain('crawls');
+		expect(offered('building')).toContain('wet');
+		expect(offered('building', 'crawls')).toContain('crawls');
 	});
 });
 

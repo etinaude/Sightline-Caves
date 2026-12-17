@@ -3,7 +3,7 @@
 <package format="3">
   <name>cave_mapping_description</name>
   <version>0.1.0</version>
-  <description>URDF model and static TF tree of the handheld cave-mapping rig.</description>
+  <description>URDF model and static TF tree of the handheld scanning rig.</description>
   <maintainer email="etienne@visitnook.com">Etienne Naude</maintainer>
   <license>GPL-3.0</license>
 

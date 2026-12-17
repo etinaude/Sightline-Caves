@@ -72,7 +72,7 @@
 	}
 </script>
 
-<svelte:head><title>New scan · Sightline Caves</title></svelte:head>
+<svelte:head><title>New scan · Sightline Scans</title></svelte:head>
 
 <svelte:window
 	ondragenter={(e) => {

@@ -26,7 +26,7 @@ export type PhotoT = { blob: Blob; url: string; name: string };
 // A file in the form: one saved already, or one added (`file`, not yet saved).
 export type DraftFileT = { name: string; size: number; file?: File };
 
-// What the form begins from: the Info as saved, and the scan's name (its cave's, library.py),
+// What the form begins from: the Info as saved, and the scan's name (its place's, library.py),
 // cave and notes as they are.
 export type InfoSourceT = InfoStateT & Pick<ScanT, 'name' | 'cave' | 'notes'>;
 

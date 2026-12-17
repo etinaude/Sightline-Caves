@@ -1,5 +1,5 @@
 <script lang="ts">
-	// A scan on this computer's name (its cave's, else as saved), whether it has changes not saved
+	// A scan on this computer's name (its place's, else as saved), whether it has changes not saved
 	// or not yet online, then what it is and when, for the panel's heading.
 	import { cloud } from '#lib/cloud.svelte.ts';
 	import { configured } from '#lib/firebase.ts';

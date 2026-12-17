@@ -1,7 +1,7 @@
 # Security
 
 Please report a vulnerability privately, not in a public issue: use
-[**Report a vulnerability**](https://github.com/etinaude/Sightline-Caves/security/advisories/new)
+[**Report a vulnerability**](https://github.com/etinaude/Sightline-Scans/security/advisories/new)
 on the repository's Security tab. Say what's affected (the website, the editor, the Firebase rules,
 the rig's install or services), how to reproduce it, and what it could let someone do.
 
