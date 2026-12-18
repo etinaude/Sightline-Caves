@@ -109,8 +109,12 @@
 		});
 	});
 
-	// The edit is kept for coming back to; only its steps stop loading into the view.
-	onDestroy(() => (session.onScreen = false));
+	// The edit is kept for coming back to; only its steps stop loading into the view. What's still
+	// downloading mustn't be drawn in the next page's view either.
+	onDestroy(() => {
+		session.onScreen = false;
+		opening++;
+	});
 
 	async function open(scanId: string) {
 		const mine = ++opening;

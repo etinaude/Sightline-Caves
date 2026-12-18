@@ -2,7 +2,7 @@
 	// Publish a scan on this computer to the online library. Its copies (every point as LAZ, and a
 	// thinned one for the viewer) are made here first and shown in 3D, so they can be checked.
 	import { page } from '$app/state';
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import { apiJson, message, scanMarkers, scanPhotos, tokenUrl } from '#lib/api.ts';
 	import { cloud, fetchFile, pointsText } from '#lib/cloud.svelte.ts';
@@ -152,10 +152,24 @@
 			m.smallPoints < FEW &&
 			m.options.some((o) => o.spacing < m.spacing && o.points > m.smallPoints)
 	);
-	// Not while markers are changing: what's published is them as kept.
+	// Not while markers are changing: what's published is them as kept. Nor before the online list
+	// is read: until then a scan published before looks new, and would be published twice.
 	let canPublish = $derived(
-		account.owner && Boolean(m) && !uploading && !preparing && !tools.adding && !tools.saving
+		account.owner &&
+			Boolean(m) &&
+			cloud.loaded &&
+			!cloud.error &&
+			!uploading &&
+			!preparing &&
+			!tools.adding &&
+			!tools.saving
 	);
+
+	// Opened while another scan was uploading: its copies are made once that ends.
+	$effect(() => {
+		if (detail?.id === id && publisher.scanId !== id && publisher.stage !== 'uploading')
+			untrack(() => publisher.prepare(id, startSpacing(before)));
+	});
 
 	$effect(() => {
 		if (m) options = { list: m.options, points: m.points, max: m.smallMax };
@@ -277,28 +291,33 @@
 		const key = `${id}:${asked}:${manifest.spacing}:${manifest.smallPoints}`;
 		if (key === shownFor) return;
 		shownFor = key;
-		preview(id, asked);
+		preview(id, asked, key);
 	});
+	// Gone to another page: a preview still downloading mustn't be drawn in its view.
+	onDestroy(() => (shownFor = ''));
 
-	async function preview(scanId: string, asked: number) {
+	async function preview(scanId: string, asked: number, key: string) {
 		const manifest = m;
 		if (!manifest) return;
+		const current = () => key === shownFor; // not another spacing's, asked for since
 		previewError = null;
 		try {
 			const at = (f: string) => tokenUrl(`library/${scanId}/publish/${f}?spacing=${asked}`);
 			const points = await fetchFile(at('view.bin.gz'), true);
-			if (scanId !== id) return;
+			if (!current()) return;
 			// Another spacing keeps the camera, but its points are drawn the size the website draws
 			// them, from this copy's own spacing.
 			const again = view.header !== null;
 			view.pointSize = defaultSlider(manifest.view.spacing);
 			view.show({ ...manifest.view, labels: form.labels }, points, again);
 			if (manifest.mesh) {
-				view.setMesh(manifest.mesh, await fetchFile(at('mesh.bin.gz'), true));
+				const mesh = await fetchFile(at('mesh.bin.gz'), true);
+				if (!current()) return;
+				view.setMesh(manifest.mesh, mesh);
 				if (!again) view.setShow('walls'); // as the website opens it
 			} else view.clearMesh();
 		} catch (err) {
-			previewError = message(err);
+			if (current()) previewError = message(err);
 		}
 	}
 
@@ -442,9 +461,8 @@
 			<div>
 				<Progress
 					progress={publisher.total ? publisher.sent / publisher.total : 0}
-					message="Uploading {publisher.current || '…'}: {fmtSize(publisher.sent)} of {fmtSize(
-						publisher.total
-					)}"
+					message="Uploading {publisher.scanId === id ? '' : 'another scan, '}{publisher.current ||
+						'…'}: {fmtSize(publisher.sent)} of {fmtSize(publisher.total)}"
 				/>
 			</div>
 			<button onclick={() => publisher.cancelUpload()}>Cancel</button>
