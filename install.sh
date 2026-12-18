@@ -155,7 +155,7 @@ main() {
 
   step "Done"
   if $rig; then
-    echo "The rig is ready: press the button to record, and again to stop. The display shows"
+    echo "The rig is ready: press the button to record, and hold it 2 s to stop. The display shows"
     echo "how it's going."
     scripts/rig/setup.sh --check
     echo

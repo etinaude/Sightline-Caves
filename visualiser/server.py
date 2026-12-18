@@ -166,11 +166,12 @@ class App:
     def __init__(self, out_root, cache=None):
         self.out_root = os.path.expanduser(out_root or '~/cave_maps')
         self.token = secrets.token_urlsafe(24)
-        self.tmp = tempfile.mkdtemp(prefix='map_merge_')
         self.jobs = {}
         self.lock = threading.Lock()
         self.port = None
         self.library = library.Library(self.out_root, cache)
+        self.tmp = _work_dir(os.path.join(os.path.dirname(self.library.cache), 'work'))
+        cloudio.remove_parts(self.out_root)  # saves and merges cut off by a crash
         self.publish_cache = os.path.join(os.path.dirname(self.library.cache), 'publish')
         self.builds = {}          # cache key (or publish:<folder name>) -> Build
         self.build_queue = queue.PriorityQueue()
@@ -226,8 +227,18 @@ class App:
                 if not os.path.exists(os.path.join(view_dir, 'view.bin')):
                     return
                 job.view = view_dir
-                points = (os.path.join(done['out_dir'], 'merged.pcd') if done.get('out_dir')
-                          else first)
+                if done.get('out_dir'):
+                    points = os.path.join(done['out_dir'], 'merged.pcd')
+                else:  # one file, shown as it is: a link of its own, as the page may remove it
+                    points = os.path.join(view_dir, os.path.basename(first))
+                    route = os.path.splitext(first)[0] + library.PATH_SUFFIX
+                    for src, dst in ((first, points),
+                                     (route, os.path.splitext(points)[0] + library.PATH_SUFFIX)):
+                        if os.path.isfile(src):
+                            try:
+                                os.link(src, dst)
+                            except OSError:
+                                shutil.copyfile(src, dst)
                 job.stages = [{'kind': 'merge', 'points': points, 'view': view_dir,
                                'info': None, 'walls': []}]
             self._launch(job, 'merge', cmd, merged)
@@ -647,7 +658,11 @@ class App:
         path = os.path.join(folder, name)
         if name not in PUBLISH_FILES or not os.path.isfile(path):
             return None
-        return path if self._manifest(folder) is not None else None
+        if self._manifest(folder) is None:
+            return None
+        with contextlib.suppress(OSError):
+            os.utime(folder)  # being uploaded: the last copies another publish's prune removes
+        return path
 
     def cancel_publish(self, scan, spacing):
         self.cancel_build('publish:' + os.path.basename(self._publish_folder(scan, spacing)))
@@ -655,30 +670,40 @@ class App:
     def _builder(self):
         while True:
             priority, _, build = self.build_queue.get()
-            if build.state != 'queued' or priority != build.priority:
-                continue  # cancelled, or queued again sooner
-            if priority and any(j.state == 'running' for j in list(self.jobs.values())):
-                # Thumbnails wait while a merge or finishing step needs the computer.
-                time.sleep(2)
-                self.build_queue.put((priority, next(self.build_seq), build))
-                continue
-            shutil.rmtree(build.tmp, ignore_errors=True)  # left by a crash
-            with build.lock:
-                if build.state != 'queued':
-                    continue
-                build.state = 'running'
-                nice = ['nice', '-n', '10'] if shutil.which('nice') else []
-                build.proc = _spawn(nice + build.cmd)
-            self._follow(build, build.proc, build.task,
-                         lambda done: _place(build.tmp, build.folder, build.made))
-            if build.state == 'done':
-                keep = {os.path.basename(build.folder)}
-                if build.task == 'publish':
-                    library.prune(self.publish_cache, PUBLISH_LIMIT, keep)
-                else:
-                    self.library.prune(keep | self._live_views())
-            else:
+            try:
+                self._build(priority, build)
+            except Exception as e:  # noqa: BLE001 - the one builder thread must outlive any build
+                with build.lock:
+                    if build.state in ('queued', 'running'):
+                        build.state, build.error = 'failed', f"Couldn't build it: {e}"
                 shutil.rmtree(build.tmp, ignore_errors=True)
+
+    def _build(self, priority, build):
+        """One build from the queue: run it, then prune its cache."""
+        if build.state != 'queued' or priority != build.priority:
+            return  # cancelled, or queued again sooner
+        if priority and any(j.state == 'running' for j in list(self.jobs.values())):
+            # Thumbnails wait while a merge or finishing step needs the computer.
+            time.sleep(2)
+            self.build_queue.put((priority, next(self.build_seq), build))
+            return
+        shutil.rmtree(build.tmp, ignore_errors=True)  # left by a crash
+        with build.lock:
+            if build.state != 'queued':
+                return
+            build.state = 'running'
+            nice = ['nice', '-n', '10'] if shutil.which('nice') else []
+            build.proc = _spawn(nice + build.cmd)
+        self._follow(build, build.proc, build.task,
+                     lambda done: _place(build.tmp, build.folder, build.made))
+        if build.state == 'done':
+            keep = {os.path.basename(build.folder)}
+            if build.task == 'publish':
+                library.prune(self.publish_cache, PUBLISH_LIMIT, keep)
+            else:
+                self.library.prune(keep | self._live_views())
+        else:
+            shutil.rmtree(build.tmp, ignore_errors=True)
 
     def cancel_build(self, key):
         with self.lock:
@@ -695,7 +720,22 @@ class App:
         for job in [*self.jobs.values(), *self.builds.values()]:
             if job.proc and job.proc.poll() is None:
                 _kill(job.proc)
+        for build in self.builds.values():  # half-made: GBs for a publish
+            if build.state in ('queued', 'running'):
+                shutil.rmtree(build.tmp, ignore_errors=True)
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+
+def _work_dir(root):
+    """A folder for this server's merges: dropped files, and a copy of the map per clean-up
+    step, so many GB. On the disk, not in /tmp, which is often in memory. Folders left by a
+    server that's no longer running (killed, or a power cut) are removed."""
+    os.makedirs(root, exist_ok=True)
+    for entry in os.scandir(root):
+        pid = entry.name.split('-', 1)[0]
+        if pid.isdigit() and not cloudio.running(int(pid)):
+            shutil.rmtree(entry.path, ignore_errors=True)
+    return tempfile.mkdtemp(prefix=f'{os.getpid()}-', dir=root)
 
 
 def _place(tmp, folder, made='view.json'):
@@ -718,12 +758,23 @@ def _spawn(cmd):
     cancelled with everything it started."""
     return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             stdin=subprocess.DEVNULL, text=True, bufsize=1,
+                            errors='replace',  # a folder name in Latin-1 mustn't stop the step
                             start_new_session=True)
 
 
-def _kill(proc):
+def _kill(proc, grace=5.0):
+    """Cancel a step: SIGTERM lets it clean up, but only between Python calls, so one deep in a
+    long Open3D call is killed outright after grace seconds (remove_parts clears up after it)."""
     with contextlib.suppress(ProcessLookupError):
         os.killpg(proc.pid, signal.SIGTERM)
+
+    def hard():
+        if proc.poll() is None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+    timer = threading.Timer(grace, hard)
+    timer.daemon = True
+    timer.start()
 
 
 def _reveal(folder):
@@ -1027,7 +1078,10 @@ class Handler(BaseHTTPRequestHandler):
             for scan in lib.refresh():
                 s = scan.summary(lib.cache)
                 if s['viewable'] and not s['ready']:
-                    build = app.prepare(scan, background=True)
+                    try:  # one scan that can't be read (vanished, a dead link) isn't the list's
+                        build = app.prepare(scan, background=True)
+                    except (HttpError, OSError):
+                        build = None
                     s['building'] = build.state if build else None
                 scans.append(s)
             return self._send(200, {'root': app.out_root, 'scans': scans})

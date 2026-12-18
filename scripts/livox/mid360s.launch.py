@@ -65,6 +65,8 @@ def _launch(context):
 
     if _true(arg('record')):
         os.makedirs(out_dir, exist_ok=True)
+        # rosbag2's cache (100 MiB) is written out as soon as the writer is free, so it only fills
+        # while the disk stalls; a smaller one would drop messages then.
         actions.append(ExecuteProcess(
             cmd=['ros2', 'bag', 'record', '-s', 'mcap', '-o', os.path.join(out_dir, 'bag'),
                  '--topics', '/livox/lidar', '/livox/imu'],

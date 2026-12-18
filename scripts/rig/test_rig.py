@@ -39,7 +39,7 @@ class RigTest(unittest.TestCase):
         self.fake.chmod(0o755)
         self.maps = root / 'maps'
         for name, value in (('DATA_BYTES', 1 << 19), ('MEASURE_EVERY', 0.1), ('REPEAT', 0),
-                            ('log', lambda *a: None)):
+                            ('log', lambda *a: None), ('on_sd_card', lambda path: False)):
             self.enterContext(mock.patch.object(rig, name, value))
 
     def make(self, **env):
@@ -57,7 +57,7 @@ class RigTest(unittest.TestCase):
             time.sleep(0.02)
         self.fail(f'still {r.state} ({r.msg!r}), not {state}')
 
-    def test_press_records_and_press_stops(self):
+    def test_press_records_and_hold_stops(self):
         r = self.make()
         self.assertEqual(r.status(0)['state'], 'idle')
         self.assertTrue(r.press(time.monotonic()))
@@ -68,6 +68,9 @@ class RigTest(unittest.TestCase):
         time.sleep(0.3)
         r.update(time.monotonic())
         self.assertTrue(r.press(time.monotonic()))
+        self.assertEqual(r.state, 'rec')  # a knock only says how to stop
+        self.assertEqual(r.status(time.monotonic())['warn'], 'Hold 2 s to stop')
+        self.assertTrue(r.hold(time.monotonic()))
         self.assertEqual(r.state, 'stopping')
         self.run_until(r, 'idle')
         status = r.status(time.monotonic())
@@ -93,10 +96,19 @@ class RigTest(unittest.TestCase):
         self.assertEqual(status['msg'], 'Recording stopped')
         self.assertGreater(status['size'], 0)
 
+    def test_holding_the_push_that_started_it_goes_on_recording(self):
+        r = self.make()
+        r.press(time.monotonic())
+        self.assertFalse(r.hold(time.monotonic()))
+        self.assertEqual(r.state, 'starting')
+        r.stop(time.monotonic())
+        self.run_until(r, 'idle')
+
     def test_cancel_while_starting_is_not_an_error(self):
         r = self.make()
         r.press(time.monotonic())
         r.press(time.monotonic())
+        r.hold(time.monotonic())
         self.assertEqual(r.state, 'stopping')
         self.run_until(r, 'idle')
         self.assertEqual(r.count, 0)
@@ -106,6 +118,13 @@ class RigTest(unittest.TestCase):
         with mock.patch.object(rig, 'MIN_FREE', 1e18):
             r.press(time.monotonic())
         self.assertEqual((r.state, r.msg), ('error', 'SSD full'))
+        self.assertIsNone(r.recorder)
+
+    def test_refuses_the_sd_card(self):
+        r = self.make()
+        with mock.patch.object(rig, 'on_sd_card', lambda path: True):
+            r.press(time.monotonic())
+        self.assertEqual((r.state, r.msg), ('error', 'SSD not mounted'))
         self.assertIsNone(r.recorder)
 
     def test_follows_the_lidar_to_another_port(self):
@@ -139,9 +158,19 @@ class ButtonTest(unittest.TestCase):
     def test_one_press_per_steady_push(self):
         levels = iter([0, 1, 0, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1])
         b = rig.Button(lambda: bool(next(levels)))
-        presses = [b.poll(i * 0.02) for i in range(14)]
-        self.assertEqual(presses.count(True), 2)
-        self.assertEqual(presses.index(True), 5)  # after 30 ms steady, not on the bounce
+        events = [b.poll(i * 0.02) for i in range(14)]
+        self.assertEqual(events.count('press'), 2)
+        self.assertEqual(events.index('press'), 5)  # after 30 ms steady, not on the bounce
+        self.assertNotIn('hold', events)
+
+    def test_one_hold_per_long_push(self):
+        level = [True]
+        b = rig.Button(lambda: level[0])
+        times = [i * 0.1 for i in range(40)]
+        events = [b.poll(t) for t in times]
+        self.assertEqual(events.count('press'), 1)
+        self.assertEqual(events.count('hold'), 1)
+        self.assertGreaterEqual(times[events.index('hold')], rig.HOLD_TO_STOP)
 
 
 class LinkTest(unittest.TestCase):

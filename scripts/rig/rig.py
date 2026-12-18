@@ -2,7 +2,7 @@
 """The rig's button and status display.
 
 A press of the waterproof button on the SBC's GPIO starts a recording (scripts/scan.sh);
-another press stops it. Every second, and on every change, the
+holding it for 2 s stops it, so a knock in a tackle bag can't. Every second, and on every change, the
 rig's state goes to the ESP32's round display (display/ in this repo) as one JSON line over the
 SBC's UART.
 
@@ -23,6 +23,7 @@ lidar   the lidar port's Ethernet link: 1 up, 0 down, -1 no such port
 temp    the hottest thermal zone in degrees C, or null
 n       recordings since the service started
 msg     why it stopped (error); warn: a problem that hasn't stopped it
+It won't record onto an SD card or eMMC (the SSD isn't mounted) unless RIG_ALLOW_SD=1.
 """
 
 import argparse
@@ -56,6 +57,8 @@ HOT = 80                  # deg C: warn (the RK3576 throttles at 85)
 STOP_TIMEOUT = 30          # s for scan.sh to close the bag
 DEBOUNCE = 0.03           # s the button must be steady
 REPEAT = 1.0              # s after a press during which another is ignored (a bounce or a slip)
+HOLD_TO_STOP = 2.0        # s the button must be held to stop a recording
+HINT = 3.0                # s a short press while recording shows how to stop
 MEASURE_EVERY = 1.0       # s between looks at the disk, the lidar port and the temperature
 FIND_PORT = 5.0           # s between looks for the lidar on another port, while it has no link
 
@@ -122,6 +125,13 @@ def link_up(iface):
         return 0 if Path(f'/sys/class/net/{iface}').exists() else -1
 
 
+def on_sd_card(path):
+    """Whether path is on an SD card or eMMC (the system's, on a single-board computer)."""
+    found = subprocess.run(['findmnt', '-no', 'SOURCE', '-T', str(path)],
+                           capture_output=True, text=True).stdout.strip()
+    return found.startswith('/dev/mmcblk')
+
+
 def temperature():
     temps = []
     for zone in glob('/sys/class/thermal/thermal_zone*/temp'):
@@ -135,44 +145,45 @@ def temperature():
 
 
 class Button:
-    """Turns a level (True = pressed) into one True per press, once it has been steady."""
+    """Turns a level (True = pressed) into events, once it has been steady: 'press' as it goes
+    down, then 'hold' once it has stayed down HOLD_TO_STOP; None otherwise."""
 
     def __init__(self, read):
         self.read = read
-        self.level = self.stable = False
-        self.since = 0.0
+        self.level = self.stable = self.held = False
+        self.since = self.down_at = 0.0
 
     def poll(self, now):
         level = self.read()
         if level != self.level:
             self.level, self.since = level, now
         elif level != self.stable and now - self.since >= DEBOUNCE:
-            self.stable = level
-            return level
-        return False
+            self.stable, self.held, self.down_at = level, False, self.since
+            return 'press' if level else None
+        elif self.stable and not self.held and now - self.down_at >= HOLD_TO_STOP:
+            self.held = True
+            return 'hold'
+        return None
 
 
 class KeyButton:
-    """Enter on stdin is the button: for trying the service at a desk."""
+    """Enter on stdin is the button, pressed and held: for trying the service at a desk."""
 
     def __init__(self):
-        self.presses = 0
+        self.events = collections.deque()
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self):
         for _ in sys.stdin:
-            self.presses += 1
+            self.events += ('press', 'hold')
 
     def poll(self, now):
-        if self.presses:
-            self.presses -= 1
-            return True
-        return False
+        return self.events.popleft() if self.events else None
 
 
 class NoButton:
     def poll(self, now):
-        return False
+        return None
 
 
 def gpio_reader(spec):
@@ -329,8 +340,10 @@ def scan_command(session, lidar_ip=''):
 class Rig:
     """The recording state machine and everything the display shows."""
 
-    def __init__(self, maps, command=None, iface=None):
-        """iface: the lidar's Ethernet port; None: find it, and look again while it has no link."""
+    def __init__(self, maps, command=None, iface=None, allow_sd=False):
+        """iface: the lidar's Ethernet port; None: find it, and look again while it has no link.
+        allow_sd: record even onto an SD card or eMMC."""
+        self.allow_sd = allow_sd
         self.maps = Path(maps)
         self.maps.mkdir(parents=True, exist_ok=True)
         self.command = command or scan_command
@@ -343,6 +356,8 @@ class Rig:
         self.session = None
         self.count = 0
         self.pressed_at = -REPEAT
+        self.push_started = False  # the push being held started the recording: it can't stop it
+        self.hint_until = 0.0
         self.started = self.rec_at = self.stop_at = self.end_at = 0.0
         self.stop_reason = ''
         self.size = 0
@@ -359,16 +374,32 @@ class Rig:
         self.escalated = 0
         self.measure(0.0)
 
+    def button(self, event, now):
+        """A Button event; True if the display should hear about it now."""
+        return self.press(now) if event == 'press' else self.hold(now)
+
     def press(self, now):
+        """Starts a recording; while one runs, only says how to stop it."""
         if now - self.pressed_at < REPEAT:
+            if self.state in ('starting', 'rec'):
+                self.push_started = False  # a second push straight after: holding it cancels
             return False
         self.pressed_at = now
-        if self.state in ('idle', 'error'):
+        self.push_started = self.state in ('idle', 'error')
+        if self.push_started:
             self.start(now)
         elif self.state in ('starting', 'rec'):
-            self.stop(now)
+            self.hint_until = now + HINT
         else:
             return False  # stopping: it's saving, let it finish
+        return True
+
+    def hold(self, now):
+        """Stops the recording, unless this push started it."""
+        if self.push_started or self.state not in ('starting', 'rec'):
+            return False
+        self.hint_until = 0.0
+        self.stop(now)
         return True
 
     def start(self, now):
@@ -376,6 +407,11 @@ class Rig:
         self.msg, self.stop_reason = '', ''
         if self.free < MIN_FREE:
             self.state, self.msg = 'error', 'SSD full'
+            return
+        if not self.allow_sd and on_sd_card(self.maps):
+            # The SSD didn't mount (late, a loose cable): this would fill the system's card, and the
+            # SSD mounted over the folder later would hide it.
+            self.state, self.msg = 'error', 'SSD not mounted'
             return
         stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         session = self.maps / f'livox_{stamp}'
@@ -486,6 +522,8 @@ class Rig:
             self.rate = (s1 - s0) / (t1 - t0) if t1 > t0 else 0.0
 
     def warning(self, now):
+        if self.state in ('starting', 'rec') and now < self.hint_until:
+            return f'Hold {HOLD_TO_STOP:g} s to stop'
         if self.state == 'rec':
             if self.lidar == 0:
                 return 'LiDAR unplugged'
@@ -561,7 +599,7 @@ def main(argv=None):
     args = p.parse_args(argv)
 
     iface = env('LIVOX_IFACE', '') or None
-    rig = Rig(Path(args.maps).expanduser(), iface=iface,
+    rig = Rig(Path(args.maps).expanduser(), iface=iface, allow_sd=env('RIG_ALLOW_SD', '') == '1',
               command=lambda session: scan_command(session, args.lidar_ip))
     button = make_button(args.button)
     stay_awake()
@@ -582,7 +620,8 @@ def main(argv=None):
             rig.stop(now)  # systemd waits (TimeoutStopSec) while it saves
         if quitting_at is not None and rig.recorder is None and rig.syncing is None:
             break
-        if button.poll(now) and quitting_at is None and rig.press(now):
+        event = button.poll(now)
+        if event and quitting_at is None and rig.button(event, now):
             log(f'Button: now {rig.state}')
             next_send = 0
         if rig.update(now):

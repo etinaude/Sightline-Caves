@@ -28,8 +28,7 @@ class Library {
 	error = $state<string | null>(null);
 	chosen = $state<ScanKindT[] | null>(null); // null: final scans if there are any, else all
 
-	#timer: ReturnType<typeof setTimeout> | undefined;
-	#watching = false;
+	#watching = 0;
 
 	get kinds(): ScanKindT[] {
 		if (this.chosen) return this.chosen;
@@ -85,19 +84,23 @@ class Library {
 	// Look again now and then while the page is open: quickly while thumbnails are being made,
 	// slowly otherwise (a scan saved from the Merge page then shows up).
 	watch() {
-		this.#watching = true;
+		// Each watch its own: one stopped while its look was out, then started again, would
+		// otherwise carry on beside the new one.
+		const me = ++this.#watching;
+		const on = () => me === this.#watching;
+		let timer: ReturnType<typeof setTimeout> | undefined;
 		// The first look even in a background tab (opened there, the list would stay empty).
 		const tick = async (first = false) => {
-			if (!this.#watching) return;
+			if (!on()) return;
 			if (first || !document.hidden) await this.refresh();
-			if (!this.#watching) return;
+			if (!on()) return;
 			const busy = this.scans.some((s) => s.building === 'queued' || s.building === 'running');
-			this.#timer = setTimeout(tick, busy ? 2000 : 10000);
+			timer = setTimeout(tick, busy ? 2000 : 10000);
 		};
 		tick(true);
 		return () => {
-			this.#watching = false;
-			clearTimeout(this.#timer);
+			if (on()) this.#watching++;
+			clearTimeout(timer);
 		};
 	}
 }

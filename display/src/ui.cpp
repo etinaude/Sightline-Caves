@@ -247,7 +247,7 @@ void starting(LGFX_Sprite& c, const Status& s, uint32_t now) {
   label(c, "STARTING", BLUE);
   text(c, "Connecting", Y_HERO, LARGE, WHITE);
   text(c, "to the LiDAR", Y_SUB - 10, BODY, GREY);
-  note(c, s, "Press to cancel");
+  note(c, s, "Hold to cancel");
   footer(c, s);
 }
 

@@ -3,7 +3,7 @@
 	// changed in the editor, where the scan came from.
 	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import { cloud, fetchFile } from '#lib/cloud.svelte.ts';
 	import Alert from '#lib/components/Alert.svelte';
@@ -34,6 +34,8 @@
 	let got = $state(0); // bytes of the view downloaded so far
 	let loading = $state(false);
 	let opening = 0; // which open() is current: another scan may be opened before one finishes
+	// Gone to another page: what's still downloading mustn't be drawn in the next one's view.
+	onDestroy(() => opening++);
 	let tab = $state<TabIdT>(tabFromUrl('view'));
 
 	// The scan's slug (#lib/slug.ts), or the doc's id in the older addresses.

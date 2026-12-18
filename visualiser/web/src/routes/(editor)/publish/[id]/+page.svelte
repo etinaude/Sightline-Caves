@@ -2,7 +2,7 @@
 	// Publish a scan on this computer to the online library. Its copies (every point as LAZ, and a
 	// thinned one for the viewer) are made here first and shown in 3D, so they can be checked.
 	import { page } from '$app/state';
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { account } from '#lib/account.svelte.ts';
 	import { apiJson, message, scanMarkers, scanPhotos, tokenUrl } from '#lib/api.ts';
 	import { cloud, fetchFile, pointsText } from '#lib/cloud.svelte.ts';
@@ -157,6 +157,14 @@
 		account.owner && Boolean(m) && !uploading && !preparing && !tools.adding && !tools.saving
 	);
 
+	// Opened while another scan was uploading: its copies are made once that ends, unless it failed
+	// (that's said below, so it isn't lost by going on with this one).
+	$effect(() => {
+		const stage = publisher.stage;
+		if (detail?.id === id && publisher.scanId !== id && stage !== 'uploading' && stage !== 'failed')
+			untrack(() => publisher.prepare(id, startSpacing(before)));
+	});
+
 	$effect(() => {
 		if (m) options = { list: m.options, points: m.points, max: m.smallMax };
 	});
@@ -190,6 +198,9 @@
 	async function open(scanId: string) {
 		detail = null;
 		error = null;
+		shownFor = ''; // another scan's preview still downloading isn't this one's
+		previewError = null;
+		separate = false;
 		slid = null;
 		options = null;
 		touched = false;
@@ -199,6 +210,15 @@
 		}
 		try {
 			await drafts.flush(scanId); // its Info as just changed is what's published
+			if (drafts.dirty(scanId)) {
+				// The last save failed: what would go online is the Info before it, which may show
+				// where the entrance is after it was hidden.
+				error = {
+					title: "The Info isn't saved",
+					text: 'Save it on the Info tab (it says why it failed), then come back to publish.'
+				};
+				return;
+			}
 			const d = await apiJson<ScanDetailT>(`library/${scanId}`);
 			if (scanId !== id) return;
 			if (!d.viewable) {
@@ -225,7 +245,9 @@
 			chosen = publisher.scanId === scanId;
 			spacingFrom = before?.id ?? null;
 			const cm = chosen ? publisher.spacing : startSpacing(before);
-			if (publisher.scanId !== scanId || publisher.stage === 'idle' || publisher.stage === 'failed')
+			// Published before in this tab: ready again, to publish what's changed since.
+			const stage = publisher.stage;
+			if (publisher.scanId !== scanId || stage === 'idle' || stage === 'failed' || stage === 'done')
 				publisher.prepare(scanId, cm);
 		} catch (err) {
 			error = { title: "Couldn't open this scan", text: message(err) };
@@ -277,28 +299,33 @@
 		const key = `${id}:${asked}:${manifest.spacing}:${manifest.smallPoints}`;
 		if (key === shownFor) return;
 		shownFor = key;
-		preview(id, asked);
+		preview(id, asked, key);
 	});
+	// Gone to another page: a preview still downloading mustn't be drawn in its view.
+	onDestroy(() => (shownFor = ''));
 
-	async function preview(scanId: string, asked: number) {
+	async function preview(scanId: string, asked: number, key: string) {
 		const manifest = m;
 		if (!manifest) return;
+		const current = () => key === shownFor && scanId === id; // not another's, asked for since
 		previewError = null;
 		try {
 			const at = (f: string) => tokenUrl(`library/${scanId}/publish/${f}?spacing=${asked}`);
 			const points = await fetchFile(at('view.bin.gz'), true);
-			if (scanId !== id) return;
+			if (!current()) return;
 			// Another spacing keeps the camera, but its points are drawn the size the website draws
 			// them, from this copy's own spacing.
 			const again = view.header !== null;
 			view.pointSize = defaultSlider(manifest.view.spacing);
 			view.show({ ...manifest.view, labels: form.labels }, points, again);
 			if (manifest.mesh) {
-				view.setMesh(manifest.mesh, await fetchFile(at('mesh.bin.gz'), true));
+				const mesh = await fetchFile(at('mesh.bin.gz'), true);
+				if (!current()) return;
+				view.setMesh(manifest.mesh, mesh);
 				if (!again) view.setShow('walls'); // as the website opens it
 			} else view.clearMesh();
 		} catch (err) {
-			previewError = message(err);
+			if (current()) previewError = message(err);
 		}
 	}
 
@@ -414,7 +441,7 @@
 		publisher.publish(
 			detail,
 			{ ...form, labels: form.labels.map((l, i) => l.trim() || detail!.labels[i]) },
-			existing
+			separate
 		);
 	}
 </script>
@@ -442,13 +469,17 @@
 			<div>
 				<Progress
 					progress={publisher.total ? publisher.sent / publisher.total : 0}
-					message="Uploading {publisher.current || '…'}: {fmtSize(publisher.sent)} of {fmtSize(
-						publisher.total
-					)}"
+					message="Uploading {publisher.scanId === id ? '' : 'another scan, '}{publisher.current ||
+						'…'}: {fmtSize(publisher.sent)} of {fmtSize(publisher.total)}"
 				/>
 			</div>
 			<button onclick={() => publisher.cancelUpload()}>Cancel</button>
 		</div>
+	{:else if publisher.stage === 'failed' && publisher.scanId !== id}
+		<p class="error" role="alert">Another scan's upload stopped: {publisher.error}</p>
+		<button class="primary" onclick={() => publisher.prepare(id, startSpacing(before))}>
+			Publish this scan instead
+		</button>
 	{:else if done && publisher.published}
 		<a class="button go" href="/scans/{publisher.slug}">
 			<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">

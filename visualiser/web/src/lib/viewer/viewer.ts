@@ -350,6 +350,7 @@ export class Viewer {
 		this.gizmo.dispose();
 		disposeShared(this.u);
 		this.renderer.dispose();
+		this.renderer.forceContextLoss(); // else each page visit keeps a GPU context until GC
 	}
 
 	// Pixels on the left covered by the panel: the picture is centred in the rest.

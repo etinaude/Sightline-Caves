@@ -325,6 +325,7 @@ def test_prune_keeps_the_newest_within_the_limit(tmp_path):
         d.mkdir()
         (d / 'f').write_bytes(b'.' * 1000)
         os.utime(d, (1000 + i, 1000 + i))
+    (tmp_path / 'y.part999999999').mkdir()  # a killed server's build: removed
     library.prune(str(tmp_path), 3000, keep={'old'})
     assert sorted(os.listdir(tmp_path)) == ['new', 'old', 'x.part1']
 

@@ -354,12 +354,19 @@ def export(dumps, out):
         start += traj[-1, 0] - t0
     xyz = np.concatenate(xyz)
     out.mkdir(parents=True, exist_ok=True)
-    cloudio.write_pcd(out / 'map.pcd', xyz, np.concatenate(intensity), np.concatenate(source),
+    # Under other names, then renamed, map.pcd last: process.sh takes a map.pcd as done, so one cut
+    # off (Ctrl-C, a power cut) mustn't be left under that name.
+    pcd, csv = out / '.map.pcd.part', out / '.map.path.csv.part'
+    cloudio.write_pcd(pcd, xyz, np.concatenate(intensity), np.concatenate(source),
                       np.concatenate(time))
     path = np.array(path)
-    np.savetxt(out / 'map.path.csv', path,
-               fmt='%.4f,%.4f,%.4f,%.4f,%.6f,%.6f,%.6f,%.6f,%d',
+    np.savetxt(csv, path, fmt='%.4f,%.4f,%.4f,%.4f,%.6f,%.6f,%.6f,%.6f,%d',
                header='time,x,y,z,qx,qy,qz,qw,segment', comments='')
+    for part in (pcd, csv):
+        with open(part, 'rb') as f:
+            os.fsync(f.fileno())
+    os.replace(csv, out / 'map.path.csv')
+    os.replace(pcd, out / 'map.pcd')
     print(f'{len(xyz)} points, {len(path)} poses over {path[-1, 0]:.0f} s')
 
 

@@ -44,6 +44,7 @@ import os
 import re
 import secrets
 import shutil
+import threading
 import unicodedata
 
 FILE = 'info.json'
@@ -244,23 +245,36 @@ def state(scan):
 
 
 class _Keep:
-    """Puts the folder's modified time back after writing in it (see the module's note)."""
+    """Puts the folder's modified time back after writing in it (see the module's note). Writes
+    at once in one folder share the time from before the first, put back after the last."""
+
+    _open = {}  # folder -> [writes in it now, its times before them]
 
     def __init__(self, folder):
         self.folder = folder
 
     def __enter__(self):
-        try:
-            st = os.stat(self.folder)
-            self.times = (st.st_atime_ns, st.st_mtime_ns)
-        except OSError:
-            self.times = None
+        with _SAVING:
+            kept = self._open.get(self.folder)
+            if kept is None:
+                try:
+                    st = os.stat(self.folder)
+                    times = (st.st_atime_ns, st.st_mtime_ns)
+                except OSError:
+                    times = None
+                kept = self._open[self.folder] = [0, times]
+            kept[0] += 1
         return self
 
     def __exit__(self, *exc):
-        if self.times:
-            with contextlib.suppress(OSError):
-                os.utime(self.folder, ns=self.times)
+        with _SAVING:
+            kept = self._open[self.folder]
+            kept[0] -= 1
+            if kept[0] == 0:
+                del self._open[self.folder]
+                if kept[1]:
+                    with contextlib.suppress(OSError):
+                        os.utime(self.folder, ns=kept[1])
 
 
 def _refused(folder, err):
@@ -276,9 +290,16 @@ def _writable(where):
         raise _refused(where.dir, PermissionError(errno.EACCES, 'read-only'))
 
 
+# The server answers on many threads: info.json is read, changed and written back under this, so
+# two saves at once (an autosave and a photo, say) can't drop one another's changes.
+_SAVING = threading.RLock()
+
+
 def _put(path, data):
-    """Write a file all at once: a temporary file beside it, then renamed over it."""
-    tmp = os.path.join(os.path.dirname(path), f'.{os.path.basename(path)}.{os.getpid()}.part')
+    """Write a file all at once: a temporary file beside it, then renamed over it. The temporary
+    file's name is its own, so two writes at once can't tear it."""
+    tmp = os.path.join(os.path.dirname(path),
+                       f'.{os.path.basename(path)}.{secrets.token_hex(4)}.part')
     try:
         with open(tmp, 'wb') as f:
             f.write(data)
@@ -305,7 +326,7 @@ def write(where, body):
     values = validate(body)
     where = _at(where)
     _writable(where)
-    with _Keep(where.dir):
+    with _Keep(where.dir), _SAVING:
         try:
             current = read(where) or empty()
             _save(where, {**values, **{key: current[key] for key in PHOTO_STEMS}})
@@ -335,7 +356,7 @@ def write_photo(where, data, key='photo'):
     name = PHOTO_STEMS[key] + ext
     where = _at(where)
     _writable(where)
-    with _Keep(where.dir):
+    with _Keep(where.dir), _SAVING:
         try:
             _put(where.path(name), data)
             for other in _photo_names(key):
@@ -348,7 +369,11 @@ def write_photo(where, data, key='photo'):
 
 
 def remove_photo(where, key='photo'):
-    where = _at(where)
+    with _SAVING:
+        return _remove_photo(_at(where), key)
+
+
+def _remove_photo(where, key):
     info = read(where)
     if not info or not info[key]:
         return info
@@ -467,7 +492,7 @@ def write_file(where, name, length, read_chunk):
     check_file(where, name, length)
     files = where.path(FILES)
     with _Keep(where.dir):
-        tmp = os.path.join(files, f'.{name}.{os.getpid()}.part')
+        tmp = os.path.join(files, f'.{name}.{secrets.token_hex(4)}.part')
         try:
             os.makedirs(files, exist_ok=True)
             with open(tmp, 'wb') as f:
@@ -585,7 +610,7 @@ def set_markers(where, value):
     if any(marker_photo(where, n) is None for m in markers for n in m.get('photos', [])):
         raise InfoError(409, "A marker's photo isn't here any more: take it off and add it again")
     _writable(where)
-    with _Keep(where.dir):
+    with _Keep(where.dir), _SAVING:
         try:
             before = {n for m in read_markers(where) for n in m['photos']}
             write_markers(where, markers, _json(where.path(MARKERS)).get('levelled', False))

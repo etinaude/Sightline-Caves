@@ -27,6 +27,7 @@ import shutil
 import threading
 import time
 
+import cloudio
 import info as scaninfo
 
 CLOUDS = ('.pcd', '.ply', '.xyz', '.xyzn', '.xyzrgb', '.pts')  # cloudio.EXTENSIONS, without numpy
@@ -366,8 +367,15 @@ def prune(cache, limit, keep=()):
         return
     sized = []
     for e in entries:
-        size = sum(f.stat().st_size for f in os.scandir(e.path) if f.is_file())
-        sized.append((e.stat().st_mtime, size, e))
+        build = e.name.rpartition('.part')
+        if build[1] and build[2].isdigit() and not cloudio.running(int(build[2])):
+            shutil.rmtree(e.path, ignore_errors=True)  # left by a server that was killed
+            continue
+        try:  # a build being moved into place, or another server pruning
+            size = sum(f.stat().st_size for f in os.scandir(e.path) if f.is_file())
+            sized.append((e.stat().st_mtime, size, e))
+        except OSError:
+            continue
     total = sum(s for _, s, _ in sized)
     for _, size, e in sorted(sized, key=lambda x: x[0]):
         if total <= limit:

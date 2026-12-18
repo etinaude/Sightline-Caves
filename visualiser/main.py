@@ -10,6 +10,7 @@ nothing is written. See merge.py for how the fit is found and checked.
 import argparse
 import json
 import os
+import signal
 import sys
 import time
 
@@ -63,16 +64,17 @@ def write_outputs(out_dir, result, opts):
     import cloudio
     import merge
     import track
-    os.makedirs(out_dir, exist_ok=True)
-    pcd = os.path.join(out_dir, 'merged.pcd')
-    cloudio.write_pcd(pcd, result.xyz, result.intensity, result.source, result.time)
-    cloudio.write_ply(os.path.join(out_dir, 'merged.ply'), result.xyz, result.intensity,
-                      result.source, result.time)
-    if result.path is not None:
-        track.write(pcd, result.path)  # merged.path.csv, for both
-    rep = merge.report(result, opts)
-    with open(os.path.join(out_dir, 'report.json'), 'w') as f:
-        json.dump(rep, f, indent=2)
+    # Written beside it, then moved in: a cancelled merge leaves no half-written map listed.
+    with cloudio.staged(out_dir, into_existing=True) as out:
+        pcd = os.path.join(out, 'merged.pcd')
+        cloudio.write_pcd(pcd, result.xyz, result.intensity, result.source, result.time)
+        cloudio.write_ply(os.path.join(out, 'merged.ply'), result.xyz, result.intensity,
+                          result.source, result.time)
+        if result.path is not None:
+            track.write(pcd, result.path)  # merged.path.csv, for both
+        rep = merge.report(result, opts)
+        with open(os.path.join(out, 'report.json'), 'w') as f:
+            json.dump(rep, f, indent=2)
     return rep
 
 
@@ -119,6 +121,8 @@ def run_merge(args):
 
 def main(argv=None):
     args = _parser().parse_args(argv)
+    # The editor cancels with SIGTERM: exit through the clean-up, as progress.run's steps do.
+    signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(143))
     if args.min_overlap < 0 or args.min_overlap > 100:
         raise SystemExit('--min-overlap is a percentage, 0-100')
     if args.voxel < 0 or args.resolution < 0:

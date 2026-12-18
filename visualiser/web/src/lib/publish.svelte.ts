@@ -129,10 +129,14 @@ class Publisher {
 	#run = 0; // which prepare() is current: the scan or spacing may change before it ends
 	#task: { cancel(): boolean } | null = null;
 	#cancelled = false;
-	#target: { docId: string; folder: string } | null = null;
+	// Where the last publish went: an online scan it updated (existing), or a new one's id.
+	#target: { docId: string; folder: string; existing: boolean } | null = null;
 	// By part, an Info photo's key online (INFO_PHOTOS), `file:${name}:${size}`, or a marker's
 	// `photo:${name}`.
 	#uploaded = new Map<string, CloudFileT>();
+	// The local Info photo each uploaded one was of, so one changed or taken off since is not
+	// published from an earlier try.
+	#photoOf = new Map<string, string>();
 
 	get manifest(): ManifestT | null {
 		return this.build?.manifest ?? null;
@@ -140,6 +144,7 @@ class Publisher {
 
 	// Make the copies (or find them made) for a scan at a point spacing.
 	async prepare(scanId: string, spacing: number) {
+		if (this.stage === 'uploading') return; // another scan's: it reads this one's copies
 		const run = ++this.#run;
 		const current = () => run === this.#run;
 		if (scanId !== this.scanId || spacing !== this.spacing) this.#forget(); // other files
@@ -216,24 +221,42 @@ class Publisher {
 		return kept;
 	}
 
-	// Upload the prepared copies and write the document: a new online scan, or (existing) one
-	// published before, for which only what changed is uploaded; the files it no longer uses are
-	// then deleted.
-	async publish(detail: ScanDetailT, form: FormT, existing: CloudScanT | null) {
+	// Upload the prepared copies and write the document: a new online scan (separate, or never
+	// published), or the one published before, for which only what changed is uploaded; the files
+	// it no longer uses are then deleted.
+	async publish(detail: ScanDetailT, form: FormT, separate: boolean) {
 		const m = this.manifest;
-		if (!m) return;
+		if (!m || this.stage === 'uploading') return;
+		// As they are now: the Publish page of another scan can't change what this one uploads.
+		const { scanId, spacing } = this;
 		this.stage = 'uploading';
 		this.error = null;
 		this.#cancelled = false;
 		try {
 			const { db, fs } = await firebase();
 			const { storage, st } = await fileStore();
-			const docId = existing?.id ?? this.#target?.docId ?? fs.doc(fs.collection(db, 'scans')).id;
+			// Which online scan is this one's, from the owner's list as it is now: one read as a
+			// visitor, or not read, lacks the hidden scans, and it would be published twice.
+			if (!cloud.loaded || !cloud.asOwner || cloud.error) await cloud.refresh();
+			if (cloud.error) throw new Error(`Couldn't read the online library: ${cloud.error}`);
+			const existing = separate ? null : (cloud.fromSource(detail.folder) ?? null);
+			// A retry carries on with the new scan it started; never with one published before (once
+			// "a separate new scan" is ticked, that one must stay as it is).
+			const retry = this.#target && !this.#target.existing ? this.#target.docId : null;
+			const docId = existing?.id ?? retry ?? fs.doc(fs.collection(db, 'scans')).id;
 			if (this.#target?.docId !== docId) {
-				this.#target = { docId, folder: uploadFolder(docId) };
+				this.#target = { docId, folder: uploadFolder(docId), existing: Boolean(existing) };
 				this.#uploaded.clear();
+				this.#photoOf.clear();
 			}
 			const { folder } = this.#target;
+			const photoNow = (p: (typeof INFO_PHOTOS)[number]) => {
+				const local = detail[p.local];
+				const name = detail.info?.[p.key];
+				return local && name ? `${name}:${local.size}:${local.modified}` : null;
+			};
+			for (const p of INFO_PHOTOS)
+				if (this.#photoOf.get(p.online) !== photoNow(p)) this.#uploaded.delete(p.online);
 			const kept = await this.kept(detail, m, existing);
 			const file = (key: string) => this.#uploaded.get(key) ?? kept.get(key);
 			const parts = ORDER.filter((p) => m.files[p] && !kept.has(p));
@@ -253,9 +276,8 @@ class Publisher {
 				if (this.#uploaded.has(part)) continue;
 				this.#stopIfCancelled();
 				this.current = f.name;
-				let blob = await (
-					await api(`library/${this.scanId}/publish/${f.name}?spacing=${this.spacing}`)
-				).blob();
+				let blob = await (await api(`library/${scanId}/publish/${f.name}?spacing=${spacing}`)).blob();
+				this.#stopIfCancelled(); // pressed while the file was read
 				const pic = part === 'thumb' ? await webp(blob) : null;
 				if (pic) {
 					f = { ...f, name: pic.name, size: pic.blob.size, contentType: pic.blob.type };
@@ -290,7 +312,8 @@ class Publisher {
 				if (!photo || file(p.online)) continue;
 				this.#stopIfCancelled();
 				this.current = photo;
-				this.#uploaded.set(p.online, await uploadPhoto(this.scanId, p.key, folder, photo));
+				this.#uploaded.set(p.online, await uploadPhoto(scanId, p.key, folder, photo));
+				this.#photoOf.set(p.online, photoNow(p)!);
 			}
 			// Then the Info's files and the markers' photos: each sent once (a retry skips those sent),
 			// its progress counted on from the bytes before it (`at`).
@@ -313,7 +336,7 @@ class Publisher {
 			for (const a of detail.info_files)
 				await sendOnce(`file:${a.name}:${a.size}`, a.size, a.name, async (at) => {
 					const up = await uploadAttachment(
-						this.scanId,
+						scanId,
 						folder,
 						a.name,
 						(bytes) => (this.sent = at + bytes),
@@ -324,7 +347,7 @@ class Publisher {
 				});
 			for (const p of photos)
 				await sendOnce(`photo:${p.name}`, p.size, `photos/${p.name}`, () =>
-					uploadMarkerPhoto(this.scanId, folder, p.name)
+					uploadMarkerPhoto(scanId, folder, p.name)
 				);
 			this.sent = this.total;
 			this.current = '';
@@ -336,9 +359,11 @@ class Publisher {
 				card: existing?.files.card ?? null
 			} as CloudScanT['files'];
 			const attachments = detail.info_files.map((a) => file(`file:${a.name}:${a.size}`)!);
+			const slug = await cloud.newSlug(existing?.id ?? null, detail.name);
+			this.#stopIfCancelled(); // the last chance: after this it's online
 			const data = {
 				name: detail.name,
-				slug: await cloud.newSlug(existing?.id ?? null, detail.name),
+				slug,
 				cave: detail.cave ?? null,
 				notes: detail.notes ?? null,
 				labels: form.labels,
@@ -370,6 +395,7 @@ class Publisher {
 			await refreshShare({ id: docId, name: data.name, cave: data.cave, files });
 			this.#target = null;
 			this.#uploaded.clear();
+			this.#photoOf.clear();
 			cloud.refresh();
 		} catch (err) {
 			this.#task = null;
@@ -399,10 +425,20 @@ class Publisher {
 	}
 
 	#forget() {
+		// A new scan's upload that stopped part way has no document: nothing else would delete it.
+		const dropped = this.#target;
+		if (dropped && !dropped.existing) void removeUnused(dropped.docId, new Set()).catch(() => {});
 		this.#target = null;
 		this.#uploaded.clear();
+		this.#photoOf.clear();
 		this.published = null;
 	}
 }
 
 export const publisher = new Publisher();
+
+// A reload or closing the tab would stop an upload, and a new scan's would start over.
+if (typeof window !== 'undefined')
+	addEventListener('beforeunload', (e) => {
+		if (publisher.stage === 'uploading') e.preventDefault();
+	});

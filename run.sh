@@ -43,7 +43,8 @@ sessions() {
 
 # Whether process.sh has made SESSION's map: beside it, or (from older versions) inside it.
 processed() {
-  [ -f "${1}_glim/map.pcd" ] || { [ -d "$1/dump" ] && [ -f "$1/map.pcd" ]; }
+  [ -f "${1}_glim/map.pcd" ] || [ -f "${1}_glim/dump/.complete" ] ||
+    { [ -d "$1/dump" ] && [ -f "$1/map.pcd" ]; }
 }
 
 lidar_hint() {
@@ -194,6 +195,7 @@ cmd_process() {
 }
 
 cmd_edit() {
+  [ $# -gt 0 ] || set -- -o "$maps"  # the Scans page lists where recordings go (RIG_MAPS)
   exec "$scripts/edit.sh" "$@"
 }
 
