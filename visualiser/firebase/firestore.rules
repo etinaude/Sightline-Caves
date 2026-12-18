@@ -57,16 +57,28 @@ service cloud.firestore {
           && nullOrNumberIn(i.entrance.get('alt', null), -1000, 9000)));
     }
 
+    // A camera, as the viewer's CameraT: map coordinates in metres, and how much it shows.
+    function validCamera(c) {
+      return c is map
+        && c.keys().hasOnly(['position', 'target', 'projection', 'height'])
+        && c.position is list && c.position.size() == 3
+        && c.target is list && c.target.size() == 3
+        && c.projection in ['3d', 'plan', 'elevation']
+        && numberIn(c.height, 0, 100000);
+    }
+
     // Optional fields are read with get(key, default), the default being a value that passes.
     // spacing is the small copy's point spacing in cm (0.5 to 100, to the mm); scans published
     // before it have percent instead, which stays allowed so they can still be changed.
     // attachments are the files added to its Info (each a file as in `files`). slug is its
     // address, /scans/<slug> (web/src/lib/slug.ts); its being unique is the editor's to keep.
+    // startView is where its 3D view opens (the Publish page's), missing for the whole scan.
     function valid(d) {
       return d.keys().hasOnly(['name', 'slug', 'cave', 'notes', 'labels', 'public', 'savedAt',
                                'createdAt', 'updatedAt', 'points', 'smallPoints', 'spacing',
                                'percent', 'levelled', 'walls', 'trims', 'markers', 'merge', 'view',
-                               'mesh', 'source', 'files', 'info', 'attachments', 'format'])
+                               'mesh', 'source', 'files', 'info', 'attachments', 'startView',
+                               'format'])
         && d.keys().hasAll(['name', 'public', 'files', 'view', 'format'])
         && stringUpTo(d.name, 200) && d.name.size() >= 1
         && d.public is bool
@@ -93,7 +105,8 @@ service cloud.firestore {
         && nullOrMap(d.get('mesh', null))
         && d.get('source', {}) is map
         && (d.get('info', null) == null || validInfo(d.info))
-        && listUpTo(d.get('attachments', []), 100);
+        && listUpTo(d.get('attachments', []), 100)
+        && (d.get('startView', null) == null || validCamera(d.startView));
     }
 
     match /scans/{id} {

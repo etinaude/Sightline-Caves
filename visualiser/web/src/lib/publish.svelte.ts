@@ -28,12 +28,23 @@ import {
 	uploadPhoto,
 	uploaded
 } from '#lib/upload.ts';
+import type { CameraT } from '#lib/viewer/viewer.ts';
 
 // What the Publish page asks (the name, cave and notes are the Info tab's).
 export type FormT = {
 	labels: string[];
 	public: boolean;
+	startView: CameraT | null; // where its 3D view opens online; null: the whole scan
 };
+
+// A camera to the millimetre: the document keeps no more than the view needs.
+const mm = (v: number) => Math.round(v * 1000) / 1000;
+const stored = (c: CameraT): CameraT => ({
+	position: c.position.map(mm) as CameraT['position'],
+	target: c.target.map(mm) as CameraT['target'],
+	projection: c.projection,
+	height: mm(c.height)
+});
 
 export type StageT = 'idle' | 'preparing' | 'ready' | 'uploading' | 'done' | 'failed';
 
@@ -354,7 +365,9 @@ class Publisher {
 				files,
 				info: detail.info ? toCloud(detail.info) : undefined, // the Info tab's, as saved
 				attachments,
-				format: 1
+				format: 1,
+				// Only when set: the rules deployed before start views allow no such field.
+				...(form.startView && { startView: stored(form.startView) })
 			};
 			await fs.setDoc(fs.doc(db, 'scans', docId), data);
 			this.published = docId;
@@ -378,6 +391,11 @@ class Publisher {
 				? 'Cancelled: Publish again carries on where it stopped.'
 				: fbMessage(err);
 		}
+	}
+
+	// The form changed after publishing: it can be published again, as an update.
+	edited() {
+		if (this.stage === 'done') this.stage = 'ready';
 	}
 
 	// The online scan was deleted: what was done for it is no more.

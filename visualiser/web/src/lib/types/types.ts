@@ -1,5 +1,6 @@
 // What edit.sh's server sends (server.py's Job.status() and the files it serves).
 import type { CloudInfoT, InfoT } from '#lib/info.ts';
+import type { CameraT } from '#lib/viewer/viewer.ts';
 
 export type TaskT = 'merge' | 'find' | 'drop' | 'area' | 'cut' | 'walls' | 'save';
 export type CleanupT = 'strays' | 'ghosts' | 'area' | 'cut'; // what a step took out of the map
@@ -284,6 +285,7 @@ export type CloudScanT = {
 	merge: ReportT | null;
 	view: ViewHeaderT;
 	mesh: MeshHeaderT | null;
+	startView?: CameraT | null; // where the 3D view opens (Publish page); missing: the whole scan
 	source: { folder: string; kind: ScanKindT; key: string | null } | null;
 	info?: CloudInfoT | null; // the Info tab's; missing on scans published before it
 	attachments?: CloudFileT[] | null; // the files added in the Info tab, to download
