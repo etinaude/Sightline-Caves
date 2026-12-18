@@ -73,6 +73,8 @@ const GO_SECONDS = 0.35; // going there
 // A press that moves further (CSS px) or lasts longer (ms) than these is a drag, not a click.
 const CLICK_PX = 4;
 const CLICK_MS = 400;
+const HOLD_MS = 300; // a finger held still this long moves the camera forward (phones)
+const HOLD_PX = 10; // how far it may wander before it's a drag that turns the view instead
 const START = new THREE.Vector3(0.55, 0.6, 0.6).normalize(); // the reset view's direction
 const FRESH = 0.03; // playing the scan: the share of its points shown brighter, as just recorded
 const TRAIL = 0xb8fff2; // the scanner's path: a light accent (the README animation's)
@@ -194,6 +196,10 @@ export class Viewer {
 	} | null = null;
 	private down: { x: number; y: number; t: number } | null = null;
 	private pointer: { x: number; y: number } | null = null;
+	private holdToMove = false; // phones: a finger held still moves the camera forward
+	private readonly touches = new Set<number>(); // fingers on the screen, by pointer id
+	// A finger held down that may move the camera forward: since when, and whether it is yet.
+	private hold: { id: number; x: number; y: number; t: number; going: boolean } | null = null;
 	private hoverWanted = false;
 	private hoverStale = false;
 
@@ -275,17 +281,25 @@ export class Viewer {
 				this.ride.drag = { x: p.clientX, y: p.clientY };
 				canvas.setPointerCapture(p.pointerId);
 			}
+			if (p.pointerType === 'touch') this.touchDown(p);
 		});
 		this.listen(canvas, 'pointerup', (e) => {
+			this.touchUp(e as PointerEvent);
 			this.pointerUp(e as PointerEvent);
 			this.lookedAround();
 		});
-		this.listen(canvas, 'pointercancel', () => this.lookedAround());
+		this.listen(canvas, 'pointercancel', (e) => {
+			this.touchUp(e as PointerEvent);
+			this.lookedAround();
+		});
 		this.listen(canvas, 'pointermove', (e) => {
 			const p = e as PointerEvent;
 			this.pointer = { x: p.clientX, y: p.clientY };
 			this.hoverStale = true;
 			this.lookAround(p);
+			const h = this.hold;
+			if (h && !h.going && h.id === p.pointerId)
+				if (Math.hypot(p.clientX - h.x, p.clientY - h.y) > HOLD_PX) this.hold = null;
 		});
 		this.listen(canvas, 'pointerleave', () => {
 			this.pointer = null;
@@ -804,6 +818,7 @@ export class Viewer {
 	) {
 		if (this.flying) this.fly.unlock();
 		this.targetAnim = null;
+		this.hold = null;
 		this.projection = projection;
 		height = Math.max(0.2, height);
 		const d = dir.clone().normalize();
@@ -1011,6 +1026,47 @@ export class Viewer {
 			return;
 		}
 		this.events.onClick?.(this.pick(e.clientX, e.clientY));
+	}
+
+	setHoldToMove(on: boolean) {
+		this.holdToMove = on;
+		if (!on) this.hold = null;
+	}
+
+	// One finger may be held to move forward; a second one is a pinch or a pan.
+	private touchDown(e: PointerEvent) {
+		this.touches.add(e.pointerId);
+		const alone = this.touches.size === 1;
+		this.hold =
+			alone && this.holdToMove && !this.toolActive && this.projection === '3d' && this.points
+				? { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), going: false }
+				: null;
+	}
+
+	private touchUp(e: PointerEvent) {
+		this.touches.delete(e.pointerId);
+		if (this.hold?.id === e.pointerId) this.hold = null;
+	}
+
+	// Move the camera and what it turns about along the view, faster the longer the finger stays.
+	// The speed follows how far off the camera turns about, so it suits close up and far away.
+	private moveHeld(dt: number) {
+		const h = this.hold;
+		if (!h || this.toolActive || this.projection !== '3d') return false;
+		const held = (performance.now() - h.t) / 1000;
+		if (held < HOLD_MS / 1000) return false;
+		if (!h.going) {
+			h.going = true;
+			this.down = null; // lifting it is no tap
+			this.targetAnim = null;
+		}
+		const dir = new THREE.Vector3();
+		this.persp.getWorldDirection(dir);
+		const away = this.persp.position.distanceTo(this.orbit.target);
+		const step = Math.max(0.5, away * 0.4) * Math.min(3, held) * Math.min(dt, 0.1);
+		this.persp.position.addScaledVector(dir, step);
+		this.orbit.target.addScaledVector(dir, step);
+		return true;
 	}
 
 	// Double-click: orbit around the point under the cursor.
@@ -1244,6 +1300,7 @@ export class Viewer {
 		} else if (this.ride) {
 			moved = this.moveRide(this.ride, dt);
 		} else {
+			moved = this.moveHeld(dt);
 			if (this.targetAnim) {
 				const a = this.targetAnim;
 				a.t = Math.min(1, a.t + dt / GO_SECONDS);
