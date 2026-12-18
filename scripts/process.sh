@@ -14,6 +14,7 @@
 # first so it opens. GLIM's full result stays in DIR/dump:
 #   ros2 run glim_ros offline_viewer DIR/dump
 set -eo pipefail
+shopt -s inherit_errexit  # map_session runs in $(...): a failed step there must stop it too
 source "$(dirname "$0")/livox/env.sh"  # not -u safe, so source before enabling it
 livox_stay_awake "Processing a scan"
 livox_source_ws || exit 1
@@ -57,7 +58,8 @@ map_session() {
   fi
   # Not inside the session: the editor lists a session folder as its one map.
   dir=${single_out:-${session}_glim}
-  if [ -d "$dir/dump" ] && [ -f "$dir/map.pcd" ]; then
+  # Mapped already (GLIM's dump finished: map.pcd is only there for a session processed alone).
+  if [ -f "$dir/dump/.complete" ] || { [ -d "$dir/dump" ] && [ -f "$dir/map.pcd" ]; }; then
     log_ok "$(basename "$session") is already mapped: $(hl "$dir")"
     echo "$dir/dump"
     return 0
@@ -89,6 +91,7 @@ map_session() {
   rm -rf "$converted"
   trap - EXIT
   [ -d "$dir/dump" ] || die "GLIM saved no map: see its messages above."
+  touch "$dir/dump/.complete"  # so a join that fails later doesn't map it all again
   log_ok "Mapped in $(hms $((SECONDS - started)))"
   echo "$dir/dump"
 }
@@ -114,7 +117,7 @@ if [ ${#sessions[@]} -eq 1 ]; then
   export_map "$dest" "$dump"
 else
   single_out=""
-  out=${out:-$HOME/cave_maps/joined_$(date +%Y%m%d_%H%M%S)}
+  out=${out:-${RIG_MAPS:-$HOME/cave_maps}/joined_$(date +%Y%m%d_%H%M%S)}
   [ ! -e "$out/map.pcd" ] || die "$out already holds a map: pick another folder with -o."
   dumps=()
   for s in "${sessions[@]}"; do

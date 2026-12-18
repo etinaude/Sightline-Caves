@@ -1,5 +1,5 @@
-# Tests the editor's Python and the Svelte app on every push and pull request. Nothing is
-# deployed from here: Cloudflare Pages builds the website itself.
+# Tests the editor's Python, the rig service and the Svelte app on every push and pull request.
+# Nothing is deployed from here: Cloudflare Pages builds the website itself.
 name: CI
 
 on:
@@ -40,6 +40,10 @@ jobs:
       # scripts/test.sh.
       - name: Test
         run: python -m pytest visualiser/tests -m "not slow" -p no:cacheprovider
+
+      # The rig's button and display service, with a fake scan.sh: ~1 s.
+      - name: Test the rig service
+        run: python -m unittest discover scripts/rig
 
   web:
     name: Web check, tests and build

@@ -710,6 +710,9 @@ class App:
         for job in [*self.jobs.values(), *self.builds.values()]:
             if job.proc and job.proc.poll() is None:
                 _kill(job.proc)
+        for build in self.builds.values():  # half-made: GBs for a publish
+            if build.state in ('queued', 'running'):
+                shutil.rmtree(build.tmp, ignore_errors=True)
         shutil.rmtree(self.tmp, ignore_errors=True)
 
 
@@ -745,6 +748,7 @@ def _spawn(cmd):
     cancelled with everything it started."""
     return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             stdin=subprocess.DEVNULL, text=True, bufsize=1,
+                            errors='replace',  # a folder name in Latin-1 mustn't stop the step
                             start_new_session=True)
 
 
@@ -1054,7 +1058,10 @@ class Handler(BaseHTTPRequestHandler):
             for scan in lib.refresh():
                 s = scan.summary(lib.cache)
                 if s['viewable'] and not s['ready']:
-                    build = app.prepare(scan, background=True)
+                    try:  # one scan that can't be read (vanished, a dead link) isn't the list's
+                        build = app.prepare(scan, background=True)
+                    except (HttpError, OSError):
+                        build = None
                     s['building'] = build.state if build else None
                 scans.append(s)
             return self._send(200, {'root': app.out_root, 'scans': scans})
@@ -1305,9 +1312,13 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, {'ok': True})
 
     def _remove(self, job, fid):
+        folder = os.path.join(job.dir, 'inputs', fid)
         with job.lock:
             if job.state == 'running':
                 raise HttpError(409, 'Wait for the merge to finish, or cancel it')
+            if any(s['points'].startswith(folder + os.sep) for s in job.stages):
+                raise HttpError(409, 'The map shown is this file: drop others and merge, or '
+                                     'start again, before taking it away')
             job.files.pop(fid, None)
         shutil.rmtree(os.path.join(job.dir, 'inputs', fid), ignore_errors=True)
         return self._send(200, {'ok': True})

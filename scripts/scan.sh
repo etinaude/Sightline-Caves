@@ -22,7 +22,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-OUT_DIR=${OUT_DIR:-$HOME/cave_maps/livox_$(date +%Y%m%d_%H%M%S)}
+OUT_DIR=${OUT_DIR:-${RIG_MAPS:-$HOME/cave_maps}/livox_$(date +%Y%m%d_%H%M%S)}
 [ ! -e "$OUT_DIR/bag" ] || die "$OUT_DIR/bag already exists: pick another folder with -o."
 
 livox_connect
