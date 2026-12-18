@@ -117,9 +117,11 @@ livox_connect() {
 # in background jobs.
 livox_supervise() {
   LIVOX_STOPPING=false
+  LIVOX_LAUNCH_PID=""
+  trap livox_stop INT TERM HUP  # before it starts: it's in a session of its own, beyond Ctrl-C
   env --default-signal=INT setsid "${LIVOX_LAUNCH[@]}" &
   LIVOX_LAUNCH_PID=$!
-  trap livox_stop INT TERM HUP
+  if $LIVOX_STOPPING; then kill -INT "$LIVOX_LAUNCH_PID" 2>/dev/null || true; fi
   livox_sync_loop &
   local syncer=$!
   while kill -0 "$LIVOX_LAUNCH_PID" 2>/dev/null; do

@@ -227,8 +227,18 @@ class App:
                 if not os.path.exists(os.path.join(view_dir, 'view.bin')):
                     return
                 job.view = view_dir
-                points = (os.path.join(done['out_dir'], 'merged.pcd') if done.get('out_dir')
-                          else first)
+                if done.get('out_dir'):
+                    points = os.path.join(done['out_dir'], 'merged.pcd')
+                else:  # one file, shown as it is: a link of its own, as the page may remove it
+                    points = os.path.join(view_dir, os.path.basename(first))
+                    route = os.path.splitext(first)[0] + library.PATH_SUFFIX
+                    for src, dst in ((first, points),
+                                     (route, os.path.splitext(points)[0] + library.PATH_SUFFIX)):
+                        if os.path.isfile(src):
+                            try:
+                                os.link(src, dst)
+                            except OSError:
+                                shutil.copyfile(src, dst)
                 job.stages = [{'kind': 'merge', 'points': points, 'view': view_dir,
                                'info': None, 'walls': []}]
             self._launch(job, 'merge', cmd, merged)
@@ -752,9 +762,19 @@ def _spawn(cmd):
                             start_new_session=True)
 
 
-def _kill(proc):
+def _kill(proc, grace=5.0):
+    """Cancel a step: SIGTERM lets it clean up, but only between Python calls, so one deep in a
+    long Open3D call is killed outright after grace seconds (remove_parts clears up after it)."""
     with contextlib.suppress(ProcessLookupError):
         os.killpg(proc.pid, signal.SIGTERM)
+
+    def hard():
+        if proc.poll() is None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+    timer = threading.Timer(grace, hard)
+    timer.daemon = True
+    timer.start()
 
 
 def _reveal(folder):
@@ -1312,13 +1332,9 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, {'ok': True})
 
     def _remove(self, job, fid):
-        folder = os.path.join(job.dir, 'inputs', fid)
         with job.lock:
             if job.state == 'running':
                 raise HttpError(409, 'Wait for the merge to finish, or cancel it')
-            if any(s['points'].startswith(folder + os.sep) for s in job.stages):
-                raise HttpError(409, 'The map shown is this file: drop others and merge, or '
-                                     'start again, before taking it away')
             job.files.pop(fid, None)
         shutil.rmtree(os.path.join(job.dir, 'inputs', fid), ignore_errors=True)
         return self._send(200, {'ok': True})

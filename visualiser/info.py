@@ -245,23 +245,36 @@ def state(scan):
 
 
 class _Keep:
-    """Puts the folder's modified time back after writing in it (see the module's note)."""
+    """Puts the folder's modified time back after writing in it (see the module's note). Writes
+    at once in one folder share the time from before the first, put back after the last."""
+
+    _open = {}  # folder -> [writes in it now, its times before them]
 
     def __init__(self, folder):
         self.folder = folder
 
     def __enter__(self):
-        try:
-            st = os.stat(self.folder)
-            self.times = (st.st_atime_ns, st.st_mtime_ns)
-        except OSError:
-            self.times = None
+        with _SAVING:
+            kept = self._open.get(self.folder)
+            if kept is None:
+                try:
+                    st = os.stat(self.folder)
+                    times = (st.st_atime_ns, st.st_mtime_ns)
+                except OSError:
+                    times = None
+                kept = self._open[self.folder] = [0, times]
+            kept[0] += 1
         return self
 
     def __exit__(self, *exc):
-        if self.times:
-            with contextlib.suppress(OSError):
-                os.utime(self.folder, ns=self.times)
+        with _SAVING:
+            kept = self._open[self.folder]
+            kept[0] -= 1
+            if kept[0] == 0:
+                del self._open[self.folder]
+                if kept[1]:
+                    with contextlib.suppress(OSError):
+                        os.utime(self.folder, ns=kept[1])
 
 
 def _refused(folder, err):

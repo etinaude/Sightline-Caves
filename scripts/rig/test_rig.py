@@ -39,7 +39,7 @@ class RigTest(unittest.TestCase):
         self.fake.chmod(0o755)
         self.maps = root / 'maps'
         for name, value in (('DATA_BYTES', 1 << 19), ('MEASURE_EVERY', 0.1), ('REPEAT', 0),
-                            ('log', lambda *a: None)):
+                            ('log', lambda *a: None), ('on_sd_card', lambda path: False)):
             self.enterContext(mock.patch.object(rig, name, value))
 
     def make(self, **env):
@@ -118,6 +118,13 @@ class RigTest(unittest.TestCase):
         with mock.patch.object(rig, 'MIN_FREE', 1e18):
             r.press(time.monotonic())
         self.assertEqual((r.state, r.msg), ('error', 'SSD full'))
+        self.assertIsNone(r.recorder)
+
+    def test_refuses_the_sd_card(self):
+        r = self.make()
+        with mock.patch.object(rig, 'on_sd_card', lambda path: True):
+            r.press(time.monotonic())
+        self.assertEqual((r.state, r.msg), ('error', 'SSD not mounted'))
         self.assertIsNone(r.recorder)
 
     def test_follows_the_lidar_to_another_port(self):

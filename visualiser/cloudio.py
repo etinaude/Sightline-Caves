@@ -1,6 +1,7 @@
 """Point-cloud files: reading through Open3D, writing PCD and PLY with the merge's extra fields."""
 
 import contextlib
+import errno
 import os
 import shutil
 
@@ -31,17 +32,33 @@ def staged(dest, into_existing=False):
     os.makedirs(part)
     try:
         yield part
+        _fsync_tree(part)  # on the disk before it has its name: a power cut can't empty it
         with contextlib.suppress(FileNotFoundError):
             if into_existing and os.listdir(dest):
                 for name in sorted(os.listdir(part), key=lambda n: n == 'report.json'):
                     os.replace(os.path.join(part, name), os.path.join(dest, name))
                 os.rmdir(part)
                 return
-            os.rmdir(dest)  # an empty folder made for it; a full one refuses
+            try:
+                os.rmdir(dest)  # an empty folder made for it; a full one refuses
+            except OSError as e:
+                if e.errno in (errno.ENOTEMPTY, errno.EEXIST):
+                    raise FileExistsError(f'{dest} already exists; choose another name.') from e
+                raise
         os.rename(part, dest)
     except BaseException:
         shutil.rmtree(part, ignore_errors=True)
         raise
+
+
+def _fsync_tree(folder):
+    for here, _, files in os.walk(folder):
+        for name in files:
+            fd = os.open(os.path.join(here, name), os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
 
 
 def remove_parts(root):

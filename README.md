@@ -51,7 +51,9 @@ single-board computer it also flashes the display and starts the button and disp
 Re-run it to update. Its settings for this computer (the lidar's port, the button's pins) are in
 `~/.config/cave-mapping/config`.
 
-If the system isn't on the SSD, mount the SSD at `~/cave_maps`: recordings go there.
+If the system isn't on the SSD, mount the SSD at `~/cave_maps`: recordings go there. The rig won't record
+onto an SD card or eMMC: if its screen says _SSD not mounted_, check the SSD's cable (or set
+`RIG_ALLOW_SD=1` in the settings to record there anyway).
 
 ## 🧭 Use
 

@@ -23,6 +23,7 @@ lidar   the lidar port's Ethernet link: 1 up, 0 down, -1 no such port
 temp    the hottest thermal zone in degrees C, or null
 n       recordings since the service started
 msg     why it stopped (error); warn: a problem that hasn't stopped it
+It won't record onto an SD card or eMMC (the SSD isn't mounted) unless RIG_ALLOW_SD=1.
 """
 
 import argparse
@@ -122,6 +123,13 @@ def link_up(iface):
         return 1 if Path(f'/sys/class/net/{iface}/carrier').read_text().strip() == '1' else 0
     except OSError:  # no such port, or it's down (carrier can't be read on a down port)
         return 0 if Path(f'/sys/class/net/{iface}').exists() else -1
+
+
+def on_sd_card(path):
+    """Whether path is on an SD card or eMMC (the system's, on a single-board computer)."""
+    found = subprocess.run(['findmnt', '-no', 'SOURCE', '-T', str(path)],
+                           capture_output=True, text=True).stdout.strip()
+    return found.startswith('/dev/mmcblk')
 
 
 def temperature():
@@ -332,8 +340,10 @@ def scan_command(session, lidar_ip=''):
 class Rig:
     """The recording state machine and everything the display shows."""
 
-    def __init__(self, maps, command=None, iface=None):
-        """iface: the lidar's Ethernet port; None: find it, and look again while it has no link."""
+    def __init__(self, maps, command=None, iface=None, allow_sd=False):
+        """iface: the lidar's Ethernet port; None: find it, and look again while it has no link.
+        allow_sd: record even onto an SD card or eMMC."""
+        self.allow_sd = allow_sd
         self.maps = Path(maps)
         self.maps.mkdir(parents=True, exist_ok=True)
         self.command = command or scan_command
@@ -371,6 +381,8 @@ class Rig:
     def press(self, now):
         """Starts a recording; while one runs, only says how to stop it."""
         if now - self.pressed_at < REPEAT:
+            if self.state in ('starting', 'rec'):
+                self.push_started = False  # a second push straight after: holding it cancels
             return False
         self.pressed_at = now
         self.push_started = self.state in ('idle', 'error')
@@ -395,6 +407,11 @@ class Rig:
         self.msg, self.stop_reason = '', ''
         if self.free < MIN_FREE:
             self.state, self.msg = 'error', 'SSD full'
+            return
+        if not self.allow_sd and on_sd_card(self.maps):
+            # The SSD didn't mount (late, a loose cable): this would fill the system's card, and the
+            # SSD mounted over the folder later would hide it.
+            self.state, self.msg = 'error', 'SSD not mounted'
             return
         stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         session = self.maps / f'livox_{stamp}'
@@ -582,7 +599,7 @@ def main(argv=None):
     args = p.parse_args(argv)
 
     iface = env('LIVOX_IFACE', '') or None
-    rig = Rig(Path(args.maps).expanduser(), iface=iface,
+    rig = Rig(Path(args.maps).expanduser(), iface=iface, allow_sd=env('RIG_ALLOW_SD', '') == '1',
               command=lambda session: scan_command(session, args.lidar_ip))
     button = make_button(args.button)
     stay_awake()
