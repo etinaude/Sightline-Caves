@@ -366,8 +366,11 @@ def prune(cache, limit, keep=()):
         return
     sized = []
     for e in entries:
-        size = sum(f.stat().st_size for f in os.scandir(e.path) if f.is_file())
-        sized.append((e.stat().st_mtime, size, e))
+        try:  # a build being moved into place, or another server pruning
+            size = sum(f.stat().st_size for f in os.scandir(e.path) if f.is_file())
+            sized.append((e.stat().st_mtime, size, e))
+        except OSError:
+            continue
     total = sum(s for _, s, _ in sized)
     for _, size, e in sorted(sized, key=lambda x: x[0]):
         if total <= limit:

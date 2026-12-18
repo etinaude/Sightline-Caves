@@ -675,18 +675,19 @@ def run_save(args, log):
         if os.path.basename(p) != p or not args.photos or not os.path.isfile(
                 os.path.join(args.photos, p)):
             raise FinishError(f"A marker's photo, {p}, isn't in --photos.")
-    os.makedirs(dest, exist_ok=True)
-    try:
+    # Written beside it, then moved into place: a cancel, crash or power cut leaves no half-saved
+    # scan, and of two saves to one name the second fails.
+    with cloudio.staged(dest) as out:
         files = []
         log(f'Writing {n:,} points', 0.2)
         for ext, writer in (('.pcd', cloudio.write_pcd), ('.ply', cloudio.write_ply)):
-            writer(os.path.join(dest, args.name + ext), xyz, inten, src, times)
+            writer(os.path.join(out, args.name + ext), xyz, inten, src, times)
             files.append(args.name + ext)
         if route:
-            files.append(track.write(os.path.join(dest, args.name + '.pcd'), route))
+            files.append(track.write(os.path.join(out, args.name + '.pcd'), route))
         if args.walls:
             log('Writing the walls', 0.6)
-            ply = os.path.join(dest, args.name + '_walls.ply')
+            ply = os.path.join(out, args.name + '_walls.ply')
             mesh = cloudio.o3d().io.read_triangle_mesh(args.walls)
             vertices = np.asarray(mesh.vertices)
             triangles = np.asarray(mesh.triangles)
@@ -696,17 +697,17 @@ def run_save(args, log):
                 vertices = vertices @ rot.T
                 write_mesh(ply, vertices, triangles)  # height colours along the new up
             files.append(args.name + '_walls.ply')
-            write_obj(os.path.join(dest, args.name + '_walls.obj'), vertices, triangles)
+            write_obj(os.path.join(out, args.name + '_walls.obj'), vertices, triangles)
             files.append(args.name + '_walls.obj')
         if markers:
-            scaninfo.write_markers(dest, markers, rot is not None)
+            scaninfo.write_markers(out, markers, rot is not None)
             files += [scaninfo.MARKERS, scaninfo.MARKERS_CSV]
         if photos:
             log(f"Copying the markers' {len(photos)} photo{'s' * (len(photos) > 1)}", 0.9)
-            os.makedirs(os.path.join(dest, scaninfo.PHOTO_DIR))
+            os.makedirs(os.path.join(out, scaninfo.PHOTO_DIR))
             for p in photos:
                 shutil.copyfile(os.path.join(args.photos, p),
-                                os.path.join(dest, scaninfo.PHOTO_DIR, p))
+                                os.path.join(out, scaninfo.PHOTO_DIR, p))
             files += [f'{scaninfo.PHOTO_DIR}/{p}' for p in photos]
         report = {}
         if args.report:
@@ -716,11 +717,8 @@ def run_save(args, log):
             'from': args.up_from, 'up_in_map': up, 'rotation': rot.round(9).tolist()}
         report['markers'] = markers
         report['files'] = files + ['report.json']
-        with open(os.path.join(dest, 'report.json'), 'w') as f:
+        with open(os.path.join(out, 'report.json'), 'w') as f:
             json.dump(report, f, indent=2)
-    except BaseException:  # SystemExit too: a cancel (progress.run) leaves no half-saved scan
-        shutil.rmtree(dest, ignore_errors=True)
-        raise
     log(f'Saved {dest}', 0.99)
     return {'dir': dest, 'files': report['files']}
 

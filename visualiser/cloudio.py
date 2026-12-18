@@ -1,6 +1,8 @@
 """Point-cloud files: reading through Open3D, writing PCD and PLY with the merge's extra fields."""
 
+import contextlib
 import os
+import shutil
 
 import numpy as np
 
@@ -11,6 +13,56 @@ EXTENSIONS = ('.pcd', '.ply', '.xyz', '.xyzn', '.xyzrgb', '.pts')
 
 class CloudError(Exception):
     """A file that can't be used, explained for the user."""
+
+
+PART = '.part-'  # in a hidden folder's name: a scan being written (staged)
+
+
+@contextlib.contextmanager
+def staged(dest, into_existing=False):
+    """A folder to write dest's files in, moved into place once they're all written, so a crash,
+    a kill or a power cut midway leaves no half-written scan where the library lists one: only a
+    hidden folder beside it, which remove_parts clears. A dest that's there already is an error
+    (another save got there first), unless into_existing: then the files go into it, report.json
+    last."""
+    dest = os.path.abspath(dest)
+    part = os.path.join(os.path.dirname(dest), f'.{os.path.basename(dest)}{PART}{os.getpid()}')
+    shutil.rmtree(part, ignore_errors=True)
+    os.makedirs(part)
+    try:
+        yield part
+        with contextlib.suppress(FileNotFoundError):
+            if into_existing and os.listdir(dest):
+                for name in sorted(os.listdir(part), key=lambda n: n == 'report.json'):
+                    os.replace(os.path.join(part, name), os.path.join(dest, name))
+                os.rmdir(part)
+                return
+            os.rmdir(dest)  # an empty folder made for it; a full one refuses
+        os.rename(part, dest)
+    except BaseException:
+        shutil.rmtree(part, ignore_errors=True)
+        raise
+
+
+def remove_parts(root):
+    """Remove the hidden folders in root that staged() left when its process died."""
+    with contextlib.suppress(OSError):
+        for entry in os.scandir(root):
+            pid = entry.name.rpartition(PART)[2]
+            if entry.name.startswith('.') and PART in entry.name and pid.isdigit() \
+                    and not running(int(pid)):
+                shutil.rmtree(entry.path, ignore_errors=True)
+
+
+def running(pid):
+    """Whether process pid is still running."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass  # someone else's
+    return True
 
 
 def read_cloud(path, label=None, with_source=False, with_time=False):
