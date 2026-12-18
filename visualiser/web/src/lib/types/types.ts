@@ -258,6 +258,30 @@ export type ManifestT = {
 
 export type PublishBuildT = BuildT & { manifest?: ManifestT };
 
+// A raw recording on this computer (recordings.py): a session's ROS 2 bag as the rig recorded it,
+// known by when it started (ns since 1970, as a string: past 2^53).
+export type RecordingT = {
+	id: string;
+	name: string; // its session's folder
+	folder: string; // that, relative to the scans folder
+	duration_s: number | null;
+	files: { name: string; size: number }[]; // its .mcap files
+};
+
+// All of them, and those a scan was made from as far as the server can tell.
+export type RecordingsT = { recordings: RecordingT[]; linked: string[] };
+
+// A recording compressed to publish (publish.py recording): metadata.yaml and each .mcap.zst.
+export type RecordingBuildT = BuildT & { manifest?: { format: number; files: PublishFileT[] } };
+
+// A raw recording published with a scan.
+export type CloudRecordingT = {
+	id: string;
+	name: string;
+	duration_s: number | null;
+	files: CloudFileT[];
+};
+
 // One uploaded file: where it is in Storage, and the link anyone can fetch it from.
 export type CloudFileT = PublishFileT & { path: string; url: string };
 
@@ -287,6 +311,7 @@ export type CloudScanT = {
 	source: { folder: string; kind: ScanKindT; key: string | null } | null;
 	info?: CloudInfoT | null; // the Info tab's; missing on scans published before it
 	attachments?: CloudFileT[] | null; // the files added in the Info tab, to download
+	recordings?: CloudRecordingT[] | null; // the raw recordings, if the owner published them
 	// The owner can delete the full copy, the walls and the picture (ScanEdit); the viewer's points
 	// and the small copy always stay.
 	files: {

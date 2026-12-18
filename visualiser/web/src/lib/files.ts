@@ -83,6 +83,10 @@ export function fmtSize(n: number) {
 	return `${Math.max(1, Math.round(n / 1e3))} kB`;
 }
 
+// "11 s", "33 min".
+export const fmtDuration = (s: number) =>
+	s < 120 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`;
+
 export function defaultName() {
 	const d = new Date();
 	const p = (n: number) => String(n).padStart(2, '0');

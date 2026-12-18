@@ -63,3 +63,21 @@ def test_a_drifting_session_is_joined_where_the_last_ended_and_bent_onto_it(tmp_
     # ...bent onto a, both pass each place together, so its walls aren't doubled. (Out and back
     # along one passage, nothing tells which walk drifted: they meet, not the truth.)
     assert np.linalg.norm(b[:, 1:4] - a[::-1, 1:4], axis=1).max() < 0.1
+
+
+def test_a_map_names_the_recordings_it_was_made_from(tmp_path):
+    """Where process.sh puts them: one session mapped beside its bag in <session>_glim, one
+    mapped in its own folder."""
+    import json
+    from test_recordings import START, bag
+    bag(tmp_path / 's1' / 'bag')
+    bag(tmp_path / 's2' / 'bag', START + 1)
+    arcs = np.arange(5.0, 21.0, STEP)
+    poses = [turn(0, CAVE.centre[int(round(s / CAVE.ds))]) for s in arcs]
+    write_dump(tmp_path / 's1_glim' / 'dump', arcs, poses, 1000.0, 0)
+    write_dump(tmp_path / 's2' / 'dump', arcs[::-1], poses[::-1], 5000.0, 100)  # back out
+
+    glim.export([tmp_path / 's1_glim' / 'dump', tmp_path / 's2' / 'dump'], tmp_path / 'out')
+
+    links = json.loads((tmp_path / 'out' / 'recordings.json').read_text())
+    assert links == {'recordings': [str(START), str(START + 1)]}

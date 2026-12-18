@@ -5,7 +5,8 @@
     glim.py config OUT        GLIM's installed settings with ours (glim_mid360s.json) over them
     glim.py export DUMP... OUT
                               GLIM's result, loops closed, as OUT/map.pcd and OUT/map.path.csv
-                              ; several sessions' joined into one, in the order scanned
+                              ; several sessions' joined into one, in the order scanned; and
+                              OUT/recordings.json naming the sessions' bags (recordings.py)
 
 convert only reads BAG. Run convert and config with ROS's python (scripts/ros_env.sh), and export
 with the editor's (~/livox/venv, which has Open3D).
@@ -24,6 +25,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent / 'visualiser'))
 import cloudio  # noqa: E402
+import recordings  # noqa: E402
 
 LIDAR, IMU = '/livox/lidar', '/livox/imu'
 
@@ -360,6 +362,11 @@ def export(dumps, out):
     np.savetxt(out / 'map.path.csv', path,
                fmt='%.4f,%.4f,%.4f,%.4f,%.6f,%.6f,%.6f,%.6f,%d',
                header='time,x,y,z,qx,qy,qz,qw,segment', comments='')
+    # So the map's raw recordings can be published with it, wherever its folder is moved.
+    ids = list(dict.fromkeys(i for d in dumps
+                             for i in recordings.ids_beside(Path(d).resolve().parent)))
+    if ids:
+        recordings.write_links(out, ids)
     print(f'{len(xyz)} points, {len(path)} poses over {path[-1, 0]:.0f} s')
 
 

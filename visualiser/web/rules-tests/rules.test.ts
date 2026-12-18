@@ -188,6 +188,21 @@ describe.skipIf(!haveEmulators)('rules', () => {
 			);
 		});
 
+		test('its raw recordings', async () => {
+			const rec = { id: '1797027586467716554', name: 'trip 1', duration_s: 1960, files: [] };
+			await assertSucceeds(
+				db(owner)
+					.doc('scans/r')
+					.set(scan({ recordings: [rec] }))
+			);
+			await assertSucceeds(db(owner).doc('scans/r').update({ recordings: [] }));
+			await assertFails(
+				db(stranger)
+					.doc('scans/pub')
+					.update({ recordings: [rec] })
+			);
+		});
+
 		test('a slug, given at publishing or stored alone on an older scan', async () => {
 			await assertSucceeds(
 				db(owner)
@@ -309,6 +324,8 @@ describe.skipIf(!haveEmulators)('rules', () => {
 			['a spacing of 101 cm', scan({ spacing: 101 })],
 			['attachments that is a string', scan({ attachments: 'survey.pdf' })],
 			['101 attachments', scan({ attachments: Array(101).fill({ path: 'x', size: 1 }) })],
+			['recordings that is a string', scan({ recordings: 'bag' })],
+			['51 recordings', scan({ recordings: Array(51).fill({ id: '1', files: [] }) })],
 			['a percent that is a string', scan({ percent: '3' })],
 			['walls that is a string', scan({ walls: 'yes' })],
 			['info that is a string', scan({ info: 'wet' })],
@@ -471,6 +488,20 @@ describe.skipIf(!haveEmulators)('rules', () => {
 				await assertFails(put(owner, name));
 			await assertFails(put(owner, 'a.webp', 'text/html'));
 			await assertFails(ref(owner, 'scans/s7/u1/photos/deeper/a.webp').put(bytes()));
+		});
+
+		test("its raw recordings: by their id, metadata.yaml and .mcap.zst files, the owner's alone", async () => {
+			const at = 'scans/s8/u1/raw/1797027586467716554';
+			await assertSucceeds(ref(owner, `${at}/metadata.yaml`).put(bytes()));
+			await assertSucceeds(ref(owner, `${at}/bag_0.mcap.zst`).put(bytes()));
+			await assertSucceeds(ref(owner, `${at}/bag_0.mcap.zst`).getMetadata());
+			await assertSucceeds(ref(owner, `${at}/metadata.yaml`).delete());
+			await assertFails(ref(stranger, `${at}/bag_1.mcap.zst`).put(bytes()));
+			await assertFails(ref(anon, `${at}/bag_0.mcap.zst`).getMetadata());
+			for (const name of ['bag_0.mcap', 'a.zst', 'x.html', 'a b.mcap.zst', 'metadata.yml'])
+				await assertFails(ref(owner, `${at}/${name}`).put(bytes()));
+			await assertFails(ref(owner, 'scans/s8/u1/raw/trip/bag_0.mcap.zst').put(bytes()));
+			await assertFails(ref(owner, `${at}/deeper/bag_0.mcap.zst`).put(bytes()));
 		});
 
 		test('the owner deletes; others cannot', async () => {

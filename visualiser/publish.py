@@ -24,6 +24,12 @@ Run as `publish.py prepare CLOUD OUT [--walls WALLS.ply] [--label L]... [--spaci
   and the spacing asked for would keep (options, for the page to estimate others from) and the
   most allowed (smallMax), view.json, mesh.json and each file's name, size and content type.
 
+Run as `publish.py recording BAG OUT` for a raw recording (a ROS 2 bag folder, recordings.py), to
+publish with the scan made from it: OUT gets its metadata.yaml as it is and each .mcap
+zstd-compressed (`zstd -d` gives back the very bytes recorded; level 3 halves a Mid-360S bag at
+hundreds of MB/s, and higher levels save only a few percent more for minutes of work), and a
+manifest.json with the format and those files' name, size and content type.
+
 Why these formats, in bytes per point on a real Mid-360S map and a synthetic 5-million-point
 passage: raw.laz takes 8.4 and 7.6, against 16-17 for binary PCD or PLY, 15 for LZF PCD, 12 for
 xz -9 of the PCD and 34 for plain LAS. It is effectively lossless (positions within 0.05 mm,
@@ -65,7 +71,10 @@ FORMAT = 3              # the manifest's format: bump when the files change (2: 
                         # small.ply; 3: thinned by spacing, was by share), so the server makes
                         # cached copies again
 VLR_USER = 'cave-mapping'
-TYPES = {'.laz': 'application/vnd.laszip', '.gz': 'application/gzip', '.png': 'image/png'}
+TYPES = {'.laz': 'application/vnd.laszip', '.gz': 'application/gzip', '.png': 'image/png',
+         '.zst': 'application/zstd', '.yaml': 'application/yaml'}
+ZSTD_LEVEL = 3
+BLOCK = 16 << 20        # bytes of a recording compressed between progress reports
 
 
 def md5_base64(path):
@@ -289,6 +298,38 @@ def run_prepare(args, log):
     return {'points': n, 'smallPoints': int(len(keep)), 'spacing': spacing}
 
 
+def run_recording(args, log):
+    """A raw recording, its .mcap files compressed, into args.out."""
+    import zstandard  # only needed here
+    bag, out = args.bag, args.out
+    try:
+        names = sorted(n for n in os.listdir(bag) if n.endswith('.mcap'))
+    except OSError as e:
+        raise PublishError(f"Can't read the recording {bag}: {e.strerror}") from e
+    if not names or not os.path.isfile(os.path.join(bag, 'metadata.yaml')):
+        raise PublishError(f'{bag} is not a finished ROS 2 bag (metadata.yaml and .mcap files): '
+                           'process it once, which repairs one cut off by a power cut')
+    os.makedirs(out, exist_ok=True)
+    shutil.copyfile(os.path.join(bag, 'metadata.yaml'), os.path.join(out, 'metadata.yaml'))
+    total = sum(os.path.getsize(os.path.join(bag, n)) for n in names) or 1
+    done = 0
+    zstd = zstandard.ZstdCompressor(level=ZSTD_LEVEL, threads=-1, write_checksum=True)
+    for n in names:
+        src = os.path.join(bag, n)
+        with open(src, 'rb') as fin, open(os.path.join(out, n + '.zst'), 'wb') as fout, \
+                zstd.stream_writer(fout, size=os.path.getsize(src), closefd=False) as z:
+            for block in iter(lambda: fin.read(BLOCK), b''):
+                z.write(block)
+                done += len(block)
+                log(f'Compressing {n}: {done / total:.0%}', done / total * 0.99)
+    files = [{'name': name, 'size': os.path.getsize(os.path.join(out, name)),
+              'contentType': TYPES[os.path.splitext(name)[1]]}
+             for name in ['metadata.yaml', *(n + '.zst' for n in names)]]
+    with open(os.path.join(out, 'manifest.json'), 'w') as f:
+        json.dump({'format': FORMAT, 'files': files}, f)
+    return {'bytes': sum(f['size'] for f in files)}
+
+
 def spacing_cm(text):
     """--spacing: centimetres from 0.5 to 100, to the millimetre."""
     value = parse_spacing(text)
@@ -308,8 +349,13 @@ def main(argv=None):
                    help='raw.laz made for another spacing of the same cloud, to reuse')
     b.add_argument('--name', help="the scan's name, kept in raw.laz and small.laz")
     b.add_argument('--json', action='store_true', help='progress as JSON lines')
-    return progress.run(run_prepare, p.parse_args(argv),
-                        (cloudio.CloudError, OSError, PublishError))
+    r = sub.add_parser('recording', help='compress a raw recording (a ROS 2 bag) to publish')
+    r.add_argument('bag', help='the bag folder (metadata.yaml and .mcap files)')
+    r.add_argument('out')
+    r.add_argument('--json', action='store_true', help='progress as JSON lines')
+    args = p.parse_args(argv)
+    step = run_recording if args.step == 'recording' else run_prepare
+    return progress.run(step, args, (cloudio.CloudError, OSError, PublishError))
 
 
 if __name__ == '__main__':
