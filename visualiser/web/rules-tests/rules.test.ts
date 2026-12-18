@@ -199,6 +199,18 @@ describe.skipIf(!haveEmulators)('rules', () => {
 			await assertFails(db(anon).doc('scans/pub').update({ slug: 'mine' }));
 		});
 
+		test('a start view, set at publishing or cleared on republishing', async () => {
+			const startView = {
+				position: [1, 2, 3.5],
+				target: [0, 0, 0],
+				projection: 'plan',
+				height: 12
+			};
+			await assertSucceeds(db(owner).doc('scans/v').set(scan({ startView })));
+			await assertSucceeds(db(owner).doc('scans/v').set(scan()));
+			await assertFails(db(stranger).doc('scans/pub').update({ startView }));
+		});
+
 		test('the owner creates a document with only the required fields', async () => {
 			await assertSucceeds(
 				db(owner).doc('scans/min').set({ name: 'x', public: true, files: {}, view: {}, format: 1 })
@@ -310,6 +322,17 @@ describe.skipIf(!haveEmulators)('rules', () => {
 			['attachments that is a string', scan({ attachments: 'survey.pdf' })],
 			['101 attachments', scan({ attachments: Array(101).fill({ path: 'x', size: 1 }) })],
 			['a percent that is a string', scan({ percent: '3' })],
+			['a start view that is a string', scan({ startView: 'top' })],
+			[
+				'a start view with two coordinates',
+				scan({ startView: { position: [1, 2], target: [0, 0, 0], projection: '3d', height: 5 } })
+			],
+			[
+				'a start view looking sideways',
+				scan({
+					startView: { position: [1, 2, 3], target: [0, 0, 0], projection: 'side', height: 5 }
+				})
+			],
 			['walls that is a string', scan({ walls: 'yes' })],
 			['info that is a string', scan({ info: 'wet' })],
 			['info with an extra key', scan({ info: info({ photo: 'x.webp' }) })],

@@ -127,8 +127,9 @@ To merge in the terminal instead: `./run.sh edit A/map.pcd B/map.pcd -o ~/cave_m
 
 ### 🌐 Publish
 
-Sign in as the owner (avatar, top right) and use a scan's **Publish** tab. Published scans appear
-at **[caves.etinaude.dev](https://caves.etinaude.dev)** with their info and a download button.
+Sign in as the owner (avatar, top right) and use a scan's **Publish** tab, where you can also pick
+the view it opens on. Published scans appear at **[caves.etinaude.dev](https://caves.etinaude.dev)**
+with their info and a download button.
 Locations are shown to about 1 km unless you choose otherwise, and photos lose their GPS
 position. To run an online library of your own, see
 [CONTRIBUTING](.github/CONTRIBUTING.md#your-own-online-library).

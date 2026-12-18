@@ -127,7 +127,8 @@ class View {
 	}
 
 	// keepView: the same map after a clean-up or undo, so the camera, colours and point size stay.
-	show(header: ViewHeaderT, buf: ArrayBuffer, keepView: boolean) {
+	// start: where a new map's camera opens (a published scan's start view), unless a link says.
+	show(header: ViewHeaderT, buf: ArrayBuffer, keepView: boolean, start: CameraT | null = null) {
 		const viewer = this.viewer;
 		if (!viewer) return;
 		this.pause(); // other points: shown whole
@@ -151,7 +152,7 @@ class View {
 			const hash = readHash();
 			const m = hash.get('m') as ColourModeT;
 			if (usable(m)) mode = m;
-			camera = parseCamera(hash);
+			camera = parseCamera(hash) ?? start;
 			this.cuts = NO_CUTS;
 			viewer.setCuts(NO_CUTS);
 			this.intensityCuts = NO_INTENSITY_CUTS;
@@ -319,6 +320,15 @@ class View {
 
 	resetView() {
 		this.viewer?.resetView();
+		this.#rested();
+	}
+
+	camera(): CameraT | null {
+		return this.viewer?.getCamera() ?? null;
+	}
+
+	setCamera(c: CameraT) {
+		this.viewer?.setCamera(c);
 		this.#rested();
 	}
 

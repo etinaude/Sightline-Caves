@@ -43,7 +43,7 @@
 		ScanDetailT
 	} from '#lib/types/types.ts';
 	import { view } from '#lib/view.svelte.ts';
-	import { defaultSlider } from '#lib/viewer/viewer.ts';
+	import { defaultSlider, type CameraT } from '#lib/viewer/viewer.ts';
 
 	// Fewer points than this look coarse online (each is drawn bigger, so not sparse).
 	const FEW = 10_000;
@@ -63,7 +63,7 @@
 	let detail = $state.raw<ScanDetailT | null>(null);
 	let error = $state.raw<AlertT | null>(null);
 	let previewError = $state<string | null>(null);
-	let form = $state<FormT>({ labels: [], public: true });
+	let form = $state<FormT>({ labels: [], public: true, startView: null });
 	let touched = false; // the form was changed here (so isn't filled again)
 	let separate = $state(false); // publish as a new scan even though it was published before
 	let shownFor = ''; // the manifest the preview is of
@@ -152,9 +152,18 @@
 			m.smallPoints < FEW &&
 			m.options.some((o) => o.spacing < m.spacing && o.points > m.smallPoints)
 	);
+	// Just published (and changed since): not until the online list has it, or an update would
+	// publish it again as a new scan.
+	let listed = $derived(!publisher.published || separate || Boolean(before));
 	// Not while markers are changing: what's published is them as kept.
 	let canPublish = $derived(
-		account.owner && Boolean(m) && !uploading && !preparing && !tools.adding && !tools.saving
+		account.owner &&
+			Boolean(m) &&
+			listed &&
+			!uploading &&
+			!preparing &&
+			!tools.adding &&
+			!tools.saving
 	);
 
 	// Opened while another scan was uploading: its copies are made once that ends, unless it failed
@@ -259,7 +268,8 @@
 	function fill(d: ScanDetailT, published: CloudScanT | null) {
 		form = {
 			labels: [...(published?.labels.length === d.labels.length ? published.labels : d.labels)],
-			public: published?.public ?? true
+			public: published?.public ?? true,
+			startView: published?.startView ?? null
 		};
 	}
 
@@ -317,7 +327,7 @@
 			// them, from this copy's own spacing.
 			const again = view.header !== null;
 			view.pointSize = defaultSlider(manifest.view.spacing);
-			view.show({ ...manifest.view, labels: form.labels }, points, again);
+			view.show({ ...manifest.view, labels: form.labels }, points, again, form.startView);
 			if (manifest.mesh) {
 				const mesh = await fetchFile(at('mesh.bin.gz'), true);
 				if (!current()) return;
@@ -336,6 +346,17 @@
 			if (view.header && labels.length === view.header.labels.length) view.relabel(labels);
 		});
 	});
+
+	// Where the view opens online: the preview's camera as it is now, or null for the whole scan.
+	function setStart(c: CameraT | null) {
+		form.startView = c;
+		edited();
+	}
+
+	function edited() {
+		touched = true;
+		if (publisher.scanId === id) publisher.edited();
+	}
 
 	async function chooseSpacing(cm: number) {
 		if ((cm === publisher.spacing || cm === m?.spacing) && publisher.stage !== 'failed') return;
@@ -634,7 +655,7 @@
 						maxlength="120"
 						aria-label="Name of scan {i + 1}"
 						bind:value={form.labels[i]}
-						oninput={() => (touched = true)}
+						oninput={edited}
 						disabled={uploading}
 					/>
 				{/each}
@@ -649,9 +670,28 @@
 				value={form.public ? 'public' : 'hidden'}
 				onselect={(v) => {
 					form.public = v === 'public';
-					touched = true;
+					edited();
 				}}
 			/>
+		</section>
+
+		<section>
+			<h2>Start view</h2>
+			<p class="hint gap">
+				{form.startView
+					? 'Online, its 3D view opens where you set it.'
+					: 'Online, its 3D view opens on the whole scan. To open it elsewhere, move the view here and use it.'}
+			</p>
+			<div class="buttons">
+				<button disabled={!view.header || uploading} onclick={() => setStart(view.camera())}>
+					Use this view
+				</button>
+				{#if form.startView}
+					{@const start = form.startView}
+					<button disabled={!view.header} onclick={() => view.setCamera(start)}>Go to it</button>
+					<button disabled={uploading} onclick={() => setStart(null)}>Whole scan</button>
+				{/if}
+			</div>
 		</section>
 
 		{#if account.editing || cover}
