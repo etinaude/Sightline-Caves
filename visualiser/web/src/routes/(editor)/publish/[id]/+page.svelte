@@ -548,8 +548,11 @@
 				{:else}
 					<Progress
 						progress={publisher.total ? publisher.sent / publisher.total : 0}
-						message="Uploading {publisher.scanId === id ? '' : 'another scan, '}{publisher.current ||
-							'…'}: {fmtSize(publisher.sent)} of {fmtSize(publisher.total)}"
+						message="Uploading {publisher.scanId === id
+							? ''
+							: 'another scan, '}{publisher.current || '…'}: {fmtSize(publisher.sent)} of {fmtSize(
+							publisher.total
+						)}"
 					/>
 				{/if}
 			</div>

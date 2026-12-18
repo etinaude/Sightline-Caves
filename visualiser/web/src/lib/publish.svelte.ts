@@ -311,7 +311,9 @@ class Publisher {
 				if (this.#uploaded.has(part)) continue;
 				this.#stopIfCancelled();
 				this.current = f.name;
-				let blob = await (await api(`library/${scanId}/publish/${f.name}?spacing=${spacing}`)).blob();
+				let blob = await (
+					await api(`library/${scanId}/publish/${f.name}?spacing=${spacing}`)
+				).blob();
 				this.#stopIfCancelled(); // pressed while the file was read
 				const pic = part === 'thumb' ? await webp(blob) : null;
 				if (pic) {
