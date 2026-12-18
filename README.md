@@ -102,6 +102,10 @@ Choose **Edit** to open the editor at http://localhost:8790. Its Scans page list
 library and everything in `~/cave_maps`. Open a scan to view, measure and cut it, or press **+** to
 merge several into one. Press `?` in the editor for its keys.
 
+Press ▶ on the timeline to watch a scan being made. With the scanner's path saved, the eye beside it
+(`V`) rides along that path: you see the scan from the scanner, looking the way it went, at 1–32×
+the speed it was scanned. Drag to look around, and press `Esc` to go back.
+
 In a scan's **Info** tab, name the place and choose **what was scanned** (a cave, a building, an
 outdoor space…) and its other tags: visitors to the online library filter by them.
 

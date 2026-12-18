@@ -87,6 +87,36 @@ export function routeAt(route: RouteT, time: number): RouteAtT {
 	};
 }
 
+// Which way the scanner was going at `time`: from `reach` metres back along its path to `reach`
+// metres on, within its part, so a step or a wobble doesn't swing it; null where that part is too
+// short to tell. Not normalised.
+export function headingAt(route: RouteT, time: number, reach = 1.5): RouteAtT['point'] | null {
+	const at = routeAt(route, time);
+	const ahead = walk(route, at, 1, reach);
+	const behind = walk(route, at, -1, reach);
+	const d = [0, 1, 2].map((i) => ahead[i] - behind[i]) as RouteAtT['point'];
+	return Math.hypot(...d) < 0.2 ? null : d;
+}
+
+// The point `reach` metres along the path from `at`, forward (step 1) or back (-1), or where its
+// part ends before that.
+function walk(route: RouteT, at: RouteAtT, step: 1 | -1, reach: number) {
+	const { xyz, breaks } = route;
+	let from = at.point;
+	let left = reach;
+	for (let i = step > 0 ? at.row + 1 : at.row; i >= 0 && i < route.time.length; i += step) {
+		// `at` lies between its row and the next, so its own row is always of its part.
+		const joined = step > 0 ? !breaks.has(i) : i === at.row || !breaks.has(i + 1);
+		if (!joined) break;
+		const q: RouteAtT['point'] = [xyz[3 * i], xyz[3 * i + 1], xyz[3 * i + 2]];
+		const d = Math.hypot(q[0] - from[0], q[1] - from[1], q[2] - from[2]);
+		if (d >= left) return from.map((v, j) => v + (left / d) * (q[j] - v)) as RouteAtT['point'];
+		left -= d;
+		from = q;
+	}
+	return from;
+}
+
 // 75 s as 1:15, an hour and more as 1:02:03.
 export function clock(seconds: number) {
 	const s = Math.max(0, Math.round(seconds));

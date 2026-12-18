@@ -2,7 +2,8 @@
 	// The timeline along the bottom of the view, styled after the side bar (RangeBar): the map as it was
 	// made, by the recording's clock when the scanner's path was saved, else in the order its
 	// points were recorded. Click or drag to jump; the button plays from there.
-	// While the scan is edited, its ends drag in to be cut off (cleanup.svelte.ts).
+	// While the scan is edited, its ends drag in to be cut off (cleanup.svelte.ts). With a path,
+	// the eye rides along it: the scan seen from the scanner as it played, at a speed beside the end.
 	import { cleanup } from '#lib/cleanup.svelte.ts';
 	import { tip } from '#lib/keys.ts';
 	import { phone } from '#lib/phone.svelte.ts';
@@ -103,7 +104,7 @@
 	style:left="{phone.on ? 16 : inset + 16}px"
 >
 	<button
-		class="play"
+		class="round"
 		aria-label={view.playing ? 'Pause' : 'Play the scan'}
 		title={tip(
 			'play',
@@ -122,6 +123,26 @@
 			{/if}
 		</svg>
 	</button>
+	{#if view.route}
+		<button
+			class="round"
+			class:on={view.following}
+			aria-pressed={view.following}
+			aria-label="Scanner’s view"
+			title={tip(
+				'ride',
+				view.following
+					? 'Back to the view before'
+					: 'Scanner’s view: ride along its path as the scan plays, looking the way it went'
+			)}
+			onclick={() => view.follow(!view.following)}
+		>
+			<svg viewBox="0 0 16 16" aria-hidden="true">
+				<path class="lid" d="M1.5 8 C4 3.8 12 3.8 14.5 8 C12 12.2 4 12.2 1.5 8 Z" />
+				<circle cx="8" cy="8" r="2.4" />
+			</svg>
+		</button>
+	{/if}
 	<span class="end start">{view.moment(0)}</span>
 	<div
 		class="track"
@@ -188,6 +209,15 @@
 		</div>
 	</div>
 	<span class="end" class:faded={view.reveal !== null}>{view.moment(1)}</span>
+	{#if view.following}
+		<button
+			class="speed"
+			title="Times as fast as it was scanned: click for faster"
+			onclick={() => view.faster()}
+		>
+			{view.speed}×
+		</button>
+	{/if}
 </div>
 
 <style lang="scss">
@@ -216,7 +246,7 @@
 		}
 	}
 
-	.play {
+	.round {
 		flex: none;
 		width: 24px;
 		height: 24px;
@@ -231,15 +261,45 @@
 			fill: currentColor;
 		}
 
+		// The eye is wider than the play sign.
+		svg:has(.lid) {
+			width: 14px;
+			height: 14px;
+		}
+
+		.lid {
+			fill: none;
+			stroke: currentColor;
+			stroke-width: 1.4;
+		}
+
 		@include phone {
 			width: 40px;
 			height: 40px;
-			background: $panel-solid;
 
-			svg {
-				width: 14px;
-				height: 14px;
+			&:not(.on) {
+				background: $panel-solid;
 			}
+
+			svg,
+			svg:has(.lid) {
+				width: 16px;
+				height: 16px;
+			}
+		}
+	}
+
+	.speed {
+		flex: none;
+		height: 22px;
+		min-width: 36px;
+		padding: 0 6px;
+		font-size: 11.5px;
+		font-variant-numeric: tabular-nums;
+
+		@include phone {
+			height: 40px;
+			background: $panel-solid;
 		}
 	}
 

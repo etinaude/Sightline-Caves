@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { ViewHeaderT } from '#lib/types/types.ts';
-import { clock, readRoute, routeAt, routeSegments, segmentsTo } from './route.ts';
+import { clock, headingAt, readRoute, routeAt, routeSegments, segmentsTo } from './route.ts';
 
 // Four rows: walking 0 -> 2 m along x over 2 s, then (another part, a merge's next scan) at 10 m.
 function sample() {
@@ -58,5 +58,16 @@ describe('the scanner path', () => {
 		expect(clock(0)).toBe('0:00');
 		expect(clock(75.4)).toBe('1:15');
 		expect(clock(3723)).toBe('1:02:03');
+	});
+
+	test('heads the way the scanner went, within its part', () => {
+		const { header, buf } = sample();
+		const route = readRoute(header, buf)!;
+		const [x, y, z] = headingAt(route, 1, 0.5)!;
+		expect([x, y, z]).toEqual([1, 0, 0]); // half a metre back to half a metre on
+		// At the end of the first part: from a metre and a half back to where it ends.
+		expect(headingAt(route, 2)![0]).toBeCloseTo(1.5);
+		// The last part is a single row: no way to tell.
+		expect(headingAt(route, 2.5)).toBeNull();
 	});
 });

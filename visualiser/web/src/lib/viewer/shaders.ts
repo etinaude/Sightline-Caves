@@ -45,8 +45,9 @@ const POINT_SIZE = /* glsl */ `
 uniform float uSize;
 uniform float uScale;
 uniform float uOrtho;
+uniform float uMaxSize;
 float pointSize(vec4 mvPosition) {
-  return clamp(uSize * uScale / mix(-mvPosition.z, 1.0, uOrtho), 1.5, 96.0);
+  return clamp(uSize * uScale / mix(-mvPosition.z, 1.0, uOrtho), 1.5, uMaxSize);
 }
 `;
 
@@ -168,6 +169,8 @@ void main() {
 // The uniforms every material shares: one change recolours points and walls together.
 export type SharedT = ReturnType<typeof sharedUniforms>;
 
+export const MAX_POINT = 96; // device px: the biggest a point is drawn
+
 export function sharedUniforms() {
 	return {
 		uMode: { value: 0 },
@@ -180,6 +183,7 @@ export function sharedUniforms() {
 		uSize: { value: 0.03 },
 		uScale: { value: 500 },
 		uOrtho: { value: 0 },
+		uMaxSize: { value: MAX_POINT },
 		uReveal: { value: 0 },
 		uFresh: { value: 0 },
 		uMarking: { value: false },
@@ -204,7 +208,13 @@ export function pointsMaterial(u: SharedT, planes: THREE.Plane[]) {
 
 export function pickPointsMaterial(u: SharedT, planes: THREE.Plane[]) {
 	return new THREE.ShaderMaterial({
-		uniforms: { uSize: u.uSize, uScale: u.uScale, uOrtho: u.uOrtho, uKeep: u.uKeep },
+		uniforms: {
+			uSize: u.uSize,
+			uScale: u.uScale,
+			uOrtho: u.uOrtho,
+			uMaxSize: u.uMaxSize,
+			uKeep: u.uKeep
+		},
 		vertexShader: PICK_POINTS_VERTEX,
 		fragmentShader: PICK_POINTS_FRAGMENT,
 		clipping: true,

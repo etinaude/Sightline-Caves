@@ -5,7 +5,14 @@ import { readHash, writeHash } from '#lib/hash.ts';
 import { EDITOR } from '#lib/mode.ts';
 import type { ColourModeT, MeshHeaderT, ShowT, ViewHeaderT } from '#lib/types/types.ts';
 import { turn, type Frame, type LevelT, type Vec3T } from '#lib/viewer/coords.ts';
-import { clock, readRoute, routeAt, routeSegments, type RouteT } from '#lib/viewer/route.ts';
+import {
+	clock,
+	headingAt,
+	readRoute,
+	routeAt,
+	routeSegments,
+	type RouteT
+} from '#lib/viewer/route.ts';
 import {
 	Viewer,
 	defaultSlider,
@@ -33,6 +40,8 @@ export const MODES: ColourModeT[] = EDITOR
 	: ['height', 'intensity'];
 const PROJECTIONS: ProjectionT[] = ['3d', 'plan', 'elevation'];
 const PLAY_SECONDS = 15; // playing a scan, start to end
+// Riding along: times as fast as it was scanned. A walk through a cave goes by at a fast walk.
+export const SPEEDS = [1, 2, 4, 8, 16, 32];
 
 class View {
 	viewer: Viewer | null = null;
@@ -58,6 +67,8 @@ class View {
 	playing = $state(false);
 	route = $state.raw<RouteT | null>(null); // where the scanner went, if its path was saved
 	showPath = $state(true);
+	following = $state(false); // riding along the scanner's path, seeing it as it scanned
+	speed = $state(4); // riding along: one of SPEEDS
 
 	onClick: ((hit: PickT | null) => void) | null = null; // the active tool's (tools.svelte.ts)
 	onNewPoints: (() => void) | null = null; // what was marked to delete is gone (cleanup.svelte.ts)
@@ -72,6 +83,7 @@ class View {
 		try {
 			this.viewer = new Viewer(canvas, {
 				onFly: (on) => (this.flying = on),
+				onFollow: (on) => (this.following = on),
 				onError,
 				onClick: (hit) => this.onClick?.(hit),
 				onHover: (hit) => this.#hovered(hit),
@@ -95,6 +107,7 @@ class View {
 		this.reveal = null;
 		this.viewer?.dispose();
 		this.viewer = null;
+		this.following = false;
 		this.header = this.frame = this.hover = this.route = null;
 		this.hasMesh = false;
 		this.#lastLabels = '';
@@ -217,7 +230,7 @@ class View {
 		this.playing = true;
 		const step = (now: number) => {
 			if (!this.playing) return;
-			share = Math.min(1, share + (now - last) / 1000 / PLAY_SECONDS);
+			share = Math.min(1, share + (now - last) / 1000 / this.#playSeconds());
 			last = now;
 			this.#reveal(share);
 			if (share < 1) this.#playFrame = requestAnimationFrame(step);
@@ -225,6 +238,25 @@ class View {
 		};
 		this.#reveal(share);
 		this.#playFrame = requestAnimationFrame(step);
+	}
+
+	// Start to end: riding along, by the recording's clock; else over PLAY_SECONDS.
+	#playSeconds() {
+		const r = this.route;
+		return this.following && r ? Math.max(r.end - r.start, 0.1) / this.speed : PLAY_SECONDS;
+	}
+
+	// Ride along: see the scan from the scanner, the way it went, as it plays; off goes back to
+	// the view before.
+	follow(on: boolean) {
+		if (!this.viewer || !this.route) return;
+		if (!on) return this.viewer.stopFollowing();
+		this.viewer.startFollowing();
+		if (this.viewer.following) this.play();
+	}
+
+	faster() {
+		this.speed = SPEEDS[(SPEEDS.indexOf(this.speed) + 1) % SPEEDS.length];
 	}
 
 	pause() {
@@ -252,6 +284,7 @@ class View {
 		const at = share === null ? null : this.#routeAt(share);
 		viewer.setReveal(share === null ? null : (at?.count ?? share * viewer.pointCount));
 		viewer.setRouteProgress(at);
+		if (this.following && at) viewer.follow(at.point, headingAt(this.route!, at.time));
 	}
 
 	#routeAt(share: number) {
@@ -295,7 +328,7 @@ class View {
 		clearTimeout(this.#hashTimer);
 		this.#hashTimer = setTimeout(() => {
 			const c = this.viewer?.getCamera();
-			if (!c || !this.header) return;
+			if (!c || !this.header || this.following) return; // a link keeps the view before
 			writeHash({
 				v: [...c.position, ...c.target, c.height].map((v) => v.toFixed(2)).join(','),
 				p: c.projection === '3d' ? null : c.projection,

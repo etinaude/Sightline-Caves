@@ -154,11 +154,16 @@
 		const actions: Partial<Record<KeyIdT, () => void>> = {
 			help: () => (help = !help),
 			panel: ontogglepanel,
-			escape: () => (help ? (help = false) : cleanup.escape() || tools.escape()),
+			escape: () =>
+				help
+					? (help = false)
+					: cleanup.escape() ||
+						(view.following && tools.tool === 'none' ? view.follow(false) : tools.escape()),
 			...(map && {
 				reset: () => view.resetView(),
 				fly: () => view.startFlying(),
 				play: () => (view.playing ? view.pause() : view.play()),
+				ride: () => view.follow(!view.following),
 				'3d': () => view.setProjection('3d'),
 				plan: () => view.setProjection('plan'),
 				elevation: () => view.setProjection('elevation'),
@@ -258,6 +263,10 @@
 	</div>
 {:else if hint && !phone.on}
 	<div class="hint" style:margin-left="{inset / 2}px">{hint}</div>
+{:else if view.following && !phone.on}
+	<div class="hint" style:margin-left="{inset / 2}px">
+		Scanner’s view · drag to look around · scroll zooms · Esc goes back
+	</div>
 {/if}
 
 {#if help}
@@ -266,7 +275,7 @@
 		<h2>Keys</h2>
 		<dl>
 			{#each Object.entries(KEYS) as [id, k] (id)}
-				{#if (id !== 'marker' || tools.canMark) && (!EDITING.includes(id) || tools.canEdit)}
+				{#if (id !== 'marker' || tools.canMark) && (id !== 'ride' || view.route) && (!EDITING.includes(id) || tools.canEdit)}
 					<dt><kbd>{k.keys}</kbd></dt>
 					<dd>{k.what}</dd>
 				{/if}

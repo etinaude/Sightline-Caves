@@ -16,6 +16,7 @@ import { EDL_FRAGMENT, EDL_VERTEX } from './edl';
 import { Gizmo } from './gizmo';
 import { segmentsTo } from './route';
 import {
+	MAX_POINT,
 	MODES,
 	disposeShared,
 	pickPointsMaterial,
@@ -43,6 +44,7 @@ type MeshT = THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
 
 export type ViewerEventsT = {
 	onFly?: (flying: boolean) => void;
+	onFollow?: (following: boolean) => void; // riding along the scanner's path
 	onError?: (title: string, text: string) => void;
 	onClick?: (hit: PickT | null) => void; // a click (not a drag) on the map
 	onHover?: (hit: PickT | null) => void; // while setHover(true)
@@ -76,6 +78,19 @@ const FRESH = 0.03; // playing the scan: the share of its points shown brighter,
 const TRAIL = 0xb8fff2; // the scanner's path: a light accent (the README animation's)
 const TRAIL_WIDTH = 2.5; // CSS px where it's in sight; behind walls, thinner and faint
 const RIG_SIZE = 14; // CSS px: the scanner, while playing
+const FOV = 60; // degrees, top to bottom
+// Riding along the scanner's path: the camera at the scanner, looking the way it went.
+const RIDE_FOV = 75; // wider, as from inside
+const RIDE_POINT = 5; // CSS px at most: points beside the camera would fill the view
+const RIDE_EASE = 0.1; // seconds the camera takes to catch up with the scanner...
+const RIDE_TURN = 0.4; // ...and to turn the way it went
+const RIDE_JUMP = 2; // metres: further than this (a click on the timeline) it goes at once
+const RIDE_CLIMB = 0.5; // how much of a slope it tips up or down with
+const MAX_PITCH = 1.4; // radians up or down
+const LOOK_PER_PX = 0.004; // radians the view turns per CSS px dragged
+const LOOK_HOLD = 1.5; // seconds a dragged view stays turned while playing...
+const LOOK_BACK = 0.35; // ...before easing back ahead
+const MOVING_MS = 200; // the scanner moved this recently: it's playing
 
 // The scanner while playing: a white dot ringed dark, then light, so it shows on any colour.
 const RIG_VERTEX = `
@@ -91,6 +106,22 @@ void main() {
   vec3 c = r < 0.5 ? vec3(1.0) : r < 0.72 ? vec3(0.05, 0.06, 0.08) : vec3(0.72, 1.0, 0.95);
   gl_FragColor = vec4(c, r < 0.72 ? 1.0 : 0.85);
 }`;
+
+// Riding along: angles about the vertical (yaw, 0 along +z) and up from level (pitch).
+type RideT = {
+	pos: THREE.Vector3; // the camera, catching up with the scanner (world)
+	want: THREE.Vector3 | null; // the scanner
+	yaw: number;
+	pitch: number;
+	wantYaw: number;
+	wantPitch: number;
+	lookYaw: number; // turned by dragging
+	lookPitch: number;
+	drag: { x: number; y: number } | null;
+	held: number; // seconds until a dragged view eases back
+	movedAt: number; // when the scanner last moved (ms)
+	back: { projection: ProjectionT; target: THREE.Vector3; dir: THREE.Vector3; height: number };
+};
 
 type RouteLineT = {
 	geometry: LineSegmentsGeometry;
@@ -112,7 +143,7 @@ export class Viewer {
 	private readonly map = new THREE.Group(); // points and walls, in map coordinates
 	private readonly overlay = new THREE.Scene(); // drawn over the map: the scanner's path
 	private readonly overlayMap = new THREE.Group(); // turned with `map`
-	private readonly persp = new THREE.PerspectiveCamera(60, 1, 0.03, 1000);
+	private readonly persp = new THREE.PerspectiveCamera(FOV, 1, 0.03, 1000);
 	private readonly ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 1000);
 	private camera: THREE.PerspectiveCamera | THREE.OrthographicCamera = this.persp;
 	private orthoHeight = 10;
@@ -140,6 +171,8 @@ export class Viewer {
 	private mesh: MeshT | null = null; // the walls
 	private route: RouteLineT | null = null; // the scanner's path
 	private routeShown = false;
+	private rigShown = false; // the scanner's dot, while playing
+	private ride: RideT | null = null;
 	private revealed: number | null = null; // playing the scan: how many points are shown
 
 	private cuts: CutsT = { above: null, below: null, section: null };
@@ -238,12 +271,21 @@ export class Viewer {
 			const p = e as PointerEvent;
 			if (p.button === 0 && !this.flying)
 				this.down = { x: p.clientX, y: p.clientY, t: p.timeStamp };
+			if (this.ride) {
+				this.ride.drag = { x: p.clientX, y: p.clientY };
+				canvas.setPointerCapture(p.pointerId);
+			}
 		});
-		this.listen(canvas, 'pointerup', (e) => this.pointerUp(e as PointerEvent));
+		this.listen(canvas, 'pointerup', (e) => {
+			this.pointerUp(e as PointerEvent);
+			this.lookedAround();
+		});
+		this.listen(canvas, 'pointercancel', () => this.lookedAround());
 		this.listen(canvas, 'pointermove', (e) => {
 			const p = e as PointerEvent;
 			this.pointer = { x: p.clientX, y: p.clientY };
 			this.hoverStale = true;
+			this.lookAround(p);
 		});
 		this.listen(canvas, 'pointerleave', () => {
 			this.pointer = null;
@@ -253,9 +295,11 @@ export class Viewer {
 			canvas,
 			'wheel',
 			(e) => {
-				if (!this.flying) return;
+				const closer = (e as WheelEvent).deltaY < 0;
+				if (this.ride) this.zoomRide(closer);
+				else if (this.flying) this.speed *= closer ? 1.25 : 0.8;
+				else return;
 				e.preventDefault();
-				this.speed *= (e as WheelEvent).deltaY < 0 ? 1.25 : 0.8;
 			},
 			{ passive: false }
 		);
@@ -613,7 +657,7 @@ export class Viewer {
 	setRouteProgress(at: { row: number; point: [number, number, number] } | null) {
 		if (!this.route) return;
 		this.route.geometry.instanceCount = at ? segmentsTo(this.route.ends, at.row) : Infinity;
-		this.route.rig.visible = at !== null;
+		this.rigShown = at !== null;
 		if (at) {
 			const p = this.route.rig.geometry.getAttribute('position') as THREE.BufferAttribute;
 			p.setXYZ(0, ...at.point);
@@ -703,12 +747,14 @@ export class Viewer {
 	// Look at the section face on, in an orthographic elevation.
 	faceSection(s: SectionT) {
 		if (!this.frame) return;
+		this.stopFollowing();
 		const n = vec(s.normal).applyQuaternion(this.frame.rotation);
 		const height = Math.max(4, Math.min(this.visibleHeight(), 30));
 		this.place('elevation', this.frame.toWorld(s.centre), n.negate(), height);
 	}
 
 	setProjection(projection: ProjectionT) {
+		this.stopFollowing();
 		const target = this.orbit.target.clone();
 		const dir = this.camera.position.clone().sub(target).normalize();
 		if (projection === '3d' && Math.abs(dir.y) > 0.98) {
@@ -720,6 +766,7 @@ export class Viewer {
 	}
 
 	resetView() {
+		this.stopFollowing();
 		// Fitted to the narrower way of the view: across, on a portrait phone.
 		const aspect = (window.innerWidth - this.leftInset) / window.innerHeight;
 		const half = Math.atan(this.tanHalfFov() * Math.min(1, aspect));
@@ -740,6 +787,7 @@ export class Viewer {
 
 	setCamera(c: CameraT) {
 		if (!this.frame) return;
+		this.stopFollowing();
 		const target = this.frame.toWorld(c.target);
 		const dir = this.frame.toWorld(c.position).sub(target);
 		if (dir.lengthSq() < 1e-12) return;
@@ -828,6 +876,7 @@ export class Viewer {
 	// Go to map point p: look at it, and in 3D come within GO_NEAR of it.
 	lookAt(p: Vec3T) {
 		if (!this.frame || this.flying) return;
+		this.stopFollowing();
 		const offset = this.orbit.object.position.clone().sub(this.orbit.target);
 		const offsetTo = offset.clone();
 		if (this.projection === '3d' && offset.length() > GO_NEAR) offsetTo.setLength(GO_NEAR);
@@ -841,6 +890,7 @@ export class Viewer {
 	}
 
 	private lookAlong(dir: THREE.Vector3) {
+		this.stopFollowing();
 		const height = this.visibleHeight();
 		if (Math.abs(dir.y) > 0.9) this.place('plan', this.orbit.target.clone(), dir, height);
 		else this.place('elevation', this.orbit.target.clone(), dir, height);
@@ -964,13 +1014,14 @@ export class Viewer {
 
 	// Double-click: orbit around the point under the cursor.
 	private centreOn(e: MouseEvent) {
-		if (this.toolActive || this.flying) return;
+		if (this.toolActive || this.flying || this.ride) return;
 		const hit = this.pick(e.clientX, e.clientY);
 		if (hit) this.lookAt(hit.map);
 	}
 
 	startFlying() {
 		if (!this.points) return;
+		this.stopFollowing(false);
 		if (this.projection !== '3d') this.setProjection('3d');
 		this.fly.lock();
 	}
@@ -985,6 +1036,12 @@ export class Viewer {
 	private flyStopped() {
 		this.flying = false;
 		this.keys.clear();
+		this.orbitAhead();
+		this.events.onFly?.(false);
+	}
+
+	// Orbit about a point just ahead of the camera, from where it is.
+	private orbitAhead() {
 		const dir = new THREE.Vector3();
 		this.persp.getWorldDirection(dir);
 		this.orbit.target
@@ -993,7 +1050,143 @@ export class Viewer {
 		this.orbit.enabled = true;
 		this.orbit.update();
 		this.dirty = true;
-		this.events.onFly?.(false);
+	}
+
+	get following() {
+		return this.ride !== null;
+	}
+
+	// Ride along the scanner's path: the camera at the scanner, looking the way it went (follow()
+	// moves it), turned by dragging, zoomed by scrolling.
+	startFollowing() {
+		if (!this.points || this.ride || this.flying) return;
+		this.targetAnim = null;
+		const back = {
+			projection: this.projection,
+			target: this.orbit.target.clone(),
+			dir: this.camera.position.clone().sub(this.orbit.target),
+			height: this.visibleHeight()
+		};
+		const dir = new THREE.Vector3();
+		this.camera.getWorldDirection(dir);
+		const yaw = Math.atan2(dir.x, dir.z);
+		const pitch = Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1));
+		this.ride = {
+			pos: this.camera.position.clone(),
+			want: null,
+			yaw,
+			pitch,
+			wantYaw: yaw,
+			wantPitch: pitch,
+			lookYaw: 0,
+			lookPitch: 0,
+			drag: null,
+			held: 0,
+			movedAt: 0,
+			back
+		};
+		this.orbit.enabled = false;
+		this.projection = '3d';
+		this.persp.up.set(0, 1, 0);
+		this.persp.fov = RIDE_FOV;
+		this.u.uMaxSize.value = RIDE_POINT * this.renderer.getPixelRatio();
+		this.use(this.persp, 0, Math.PI);
+		this.resize();
+		this.events.onFollow?.(true);
+	}
+
+	// goBack: to the view before riding along; else orbit from where it is.
+	stopFollowing(goBack = true) {
+		const ride = this.ride;
+		if (!ride) return;
+		this.ride = null;
+		this.persp.fov = FOV;
+		this.u.uMaxSize.value = MAX_POINT;
+		if (goBack) this.place(ride.back.projection, ride.back.target, ride.back.dir, ride.back.height);
+		else {
+			this.orbitAhead();
+			this.resize();
+		}
+		this.events.onFollow?.(false);
+	}
+
+	// Riding along: the scanner is at `point`, going the way of `heading` (relative to the view's
+	// centre, as the path's rows; null: as it was going).
+	follow(point: Vec3T, heading: Vec3T | null) {
+		const ride = this.ride;
+		if (!ride) return;
+		const p = this.overlayMap.localToWorld(vec(point));
+		if (heading) {
+			const d = vec(heading).applyQuaternion(this.overlayMap.quaternion);
+			const level = Math.hypot(d.x, d.z);
+			// Straight up or down there's no telling which way it faced: as it was.
+			if (level > 1e-3) ride.wantYaw = Math.atan2(d.x, d.z);
+			ride.wantPitch = Math.atan2(d.y * RIDE_CLIMB, level);
+		}
+		if (!ride.want || ride.pos.distanceTo(p) > RIDE_JUMP) {
+			ride.pos.copy(p);
+			ride.yaw = ride.wantYaw;
+			ride.pitch = ride.wantPitch;
+		}
+		if (ride.want && !ride.want.equals(p)) ride.movedAt = performance.now();
+		ride.want = p;
+		this.dirty = true;
+	}
+
+	// Dragging while riding along turns the view, as if pulling the picture round.
+	private lookAround(e: PointerEvent) {
+		const ride = this.ride;
+		if (!ride?.drag) return;
+		ride.lookYaw += (e.clientX - ride.drag.x) * LOOK_PER_PX;
+		ride.lookPitch += (e.clientY - ride.drag.y) * LOOK_PER_PX;
+		// No further than straight up or down, so a drag back turns it at once.
+		ride.lookPitch = THREE.MathUtils.clamp(
+			ride.lookPitch,
+			-MAX_PITCH - ride.pitch,
+			MAX_PITCH - ride.pitch
+		);
+		ride.drag = { x: e.clientX, y: e.clientY };
+	}
+
+	private lookedAround() {
+		if (!this.ride?.drag) return;
+		this.ride.drag = null;
+		this.ride.held = LOOK_HOLD;
+	}
+
+	private zoomRide(closer: boolean) {
+		const fov = this.persp.fov * (closer ? 0.9 : 1.1);
+		this.persp.fov = THREE.MathUtils.clamp(fov, 25, 110);
+		this.offset(this.persp);
+		this.dirty = true;
+	}
+
+	// Ease the camera after the scanner, and turn it the way the scanner went, and, a moment after
+	// a drag while it plays, back from where the drag turned it.
+	private moveRide(ride: RideT, dt: number) {
+		if (!ride.want) return false;
+		const ease = (seconds: number) => 1 - Math.exp(-dt / seconds);
+		ride.pos.lerp(ride.want, ease(RIDE_EASE));
+		const turn = ease(RIDE_TURN);
+		ride.yaw += wrapAngle(ride.wantYaw - ride.yaw) * turn;
+		ride.pitch += (ride.wantPitch - ride.pitch) * turn;
+		if (!ride.drag && (ride.held -= dt) <= 0 && performance.now() - ride.movedAt < MOVING_MS) {
+			const back = 1 - ease(LOOK_BACK);
+			ride.lookYaw = wrapAngle(ride.lookYaw) * back;
+			ride.lookPitch *= back;
+		}
+		const yaw = ride.yaw + ride.lookYaw;
+		const pitch = THREE.MathUtils.clamp(ride.pitch + ride.lookPitch, -MAX_PITCH, MAX_PITCH);
+		const look = new THREE.Vector3(
+			Math.sin(yaw) * Math.cos(pitch),
+			Math.sin(pitch),
+			Math.cos(yaw) * Math.cos(pitch)
+		);
+		const cam = this.persp;
+		const was = { pos: cam.position.clone(), q: cam.quaternion.clone() };
+		cam.position.copy(ride.pos);
+		cam.lookAt(look.add(ride.pos));
+		return was.pos.distanceToSquared(cam.position) > 1e-10 || was.q.angleTo(cam.quaternion) > 1e-5;
 	}
 
 	private moveFly(dt: number) {
@@ -1047,6 +1240,8 @@ export class Viewer {
 		let moved = false;
 		if (this.flying) {
 			moved = this.moveFly(dt);
+		} else if (this.ride) {
+			moved = this.moveRide(this.ride, dt);
 		} else {
 			if (this.targetAnim) {
 				const a = this.targetAnim;
@@ -1093,6 +1288,8 @@ export class Viewer {
 			r.render(this.quadScene, this.quadCamera);
 		}
 		if (this.route && this.routeShown) {
+			// Riding along, the camera is where the dot would be.
+			this.route.rig.visible = this.rigShown && !this.ride;
 			r.autoClear = false;
 			r.render(this.overlay, this.camera);
 			r.autoClear = true;
@@ -1100,6 +1297,11 @@ export class Viewer {
 		if (this.points && this.gizmoShown) this.gizmo.render(r, this.camera, window.innerWidth);
 		this.events.onRender?.();
 	}
+}
+
+// An angle as the same turn between -pi and pi.
+function wrapAngle(a: number) {
+	return a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
 }
 
 function disposeObject(object: PointsT | MeshT) {
