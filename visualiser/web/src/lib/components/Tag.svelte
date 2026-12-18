@@ -79,6 +79,14 @@
 		--c: #f0a6c8;
 	}
 
+	.built {
+		--c: #ffb38a;
+	}
+
+	.outside {
+		--c: #b5d96a;
+	}
+
 	.cave {
 		--c: #c3a6ff;
 	}

@@ -4,6 +4,7 @@
 // and a JPEG under 300 kB, as some (WhatsApp) take nothing else or larger. Made again whenever
 // the name or the picture may have changed: publishing, updating its info, a new picture.
 import { firebase, fileStore } from '#lib/firebase.ts';
+import { ready, SANS } from '#lib/fonts.ts';
 import type { CloudScanT } from '#lib/types/types.ts';
 import { cloudFile, IMMUTABLE, uploadFolder } from '#lib/upload.ts';
 
@@ -11,7 +12,6 @@ const W = 1200;
 const H = 630;
 const PAD = 64;
 const MAX_BYTES = 300_000;
-const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
 type ShareScanT = Pick<CloudScanT, 'id' | 'name' | 'cave' | 'files'>;
 
@@ -37,7 +37,7 @@ function fitText(
 ) {
 	const width = W - 2 * PAD;
 	for (let size = big; size >= small; size -= 4) {
-		ctx.font = `${weight} ${size}px ${FONT}`;
+		ctx.font = `${weight} ${size}px ${SANS}`;
 		if (ctx.measureText(text).width <= width) return text;
 	}
 	let cut = text;
@@ -52,7 +52,7 @@ async function draw(scan: ShareScanT): Promise<Blob> {
 	const ctx = canvas.getContext('2d')!;
 	ctx.fillStyle = '#0d1014'; // the site's background
 	ctx.fillRect(0, 0, W, H);
-	const img = await picture(scan);
+	const [img] = await Promise.all([picture(scan), ready(700), ready(500)]);
 	if (img) {
 		// Filling it, cropped to its shape, as the scans' cards show it.
 		const k = Math.max(W / img.width, H / img.height);

@@ -1,6 +1,5 @@
 <script lang="ts">
 	// The Scans page's search: / goes to it from anywhere on the page, and Escape clears it.
-	import { phone } from '#lib/phone.svelte.ts';
 
 	let { value = $bindable() }: { value: string } = $props();
 
@@ -33,7 +32,7 @@
 		bind:this={input}
 		bind:value
 		type="search"
-		placeholder={phone.on ? 'Search the scans' : 'Search by name, place, description or tag'}
+		placeholder="Search scans, places and tags"
 		aria-label="Search the scans"
 		aria-keyshortcuts="/"
 		autocomplete="off"
@@ -65,7 +64,7 @@
 
 		> svg {
 			position: absolute;
-			left: 14px;
+			left: 16px;
 			width: 20px;
 			height: 20px;
 			fill: none;
@@ -83,10 +82,10 @@
 	// 16 px, or a phone zooms in on the field.
 	input[type='search'] {
 		width: 100%;
-		height: 44px;
+		height: 48px;
 		font-size: 16px;
-		padding: 0 44px;
-		border-radius: 22px;
+		padding: 0 48px;
+		border-radius: 24px;
 		background: $item;
 		text-overflow: ellipsis;
 		appearance: none;
@@ -107,7 +106,7 @@
 
 	button.small {
 		position: absolute;
-		right: 6px;
+		right: 7px;
 		width: 34px;
 		height: 34px;
 		font-size: 20px;
@@ -116,7 +115,7 @@
 
 	kbd {
 		position: absolute;
-		right: 14px;
+		right: 16px;
 		padding: 2px 7px;
 		border: 1px solid $button-line;
 		border-radius: 5px;

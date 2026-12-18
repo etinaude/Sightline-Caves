@@ -1,6 +1,7 @@
 // The axes in the corner of the view: which way the map's x, y and up point. Clicking an axis
 // looks along it.
 import * as THREE from 'three';
+import { SANS } from '#lib/fonts.ts';
 
 const AXES: { dir: [number, number, number]; colour: number; label: string }[] = [
 	{ dir: [1, 0, 0], colour: 0xe5735f, label: 'x' },
@@ -104,7 +105,7 @@ export class Gizmo {
 		g.arc(32, 32, 30, 0, 2 * Math.PI);
 		g.fill();
 		g.fillStyle = '#0d1014';
-		g.font = `bold ${text.length > 1 ? 24 : 34}px system-ui, sans-serif`;
+		g.font = `bold ${text.length > 1 ? 24 : 34}px ${SANS}`;
 		g.textAlign = 'center';
 		g.textBaseline = 'middle';
 		g.fillText(text, 32, 34);

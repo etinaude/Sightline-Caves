@@ -96,7 +96,7 @@
 
 	.account {
 		position: fixed;
-		top: 12px;
+		top: var(--account-top, 12px); // a page with a taller header sets it
 		right: 20px;
 		z-index: 25;
 		display: flex;

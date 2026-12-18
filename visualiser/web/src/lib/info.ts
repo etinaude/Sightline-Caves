@@ -6,24 +6,30 @@
 // files as `attachments`). This module is shared by the editor and the website.
 import type { CloudScanT, ScanDetailT } from '#lib/types/types.ts';
 
-export type TagGroupT = 'type' | 'place' | 'cave' | 'hazard' | 'access' | 'good';
+export type TagGroupT =
+	'type' | 'place' | 'built' | 'outside' | 'cave' | 'hazard' | 'access' | 'good';
 
 export type TagT = {
 	id: string; // stored in info.json and online: never change one
 	label: string;
 	tip: string;
 	group: TagGroupT;
-	underground?: true; // only says something about a cave or a mine
+	for?: readonly string[]; // the types it says something about, if not its group's
 	icon: string; // SVG path data on a 24 × 24 grid, drawn as 1.8 px lines
 };
 
-export const TAG_GROUPS: { id: TagGroupT; label: string }[] = [
+const UNDERGROUND = ['cave', 'mine'];
+
+// `for`: the types of scan its tags say something about (all when not given).
+export const TAG_GROUPS: { id: TagGroupT; label: string; for?: readonly string[] }[] = [
 	{ id: 'type', label: 'What was scanned' },
 	{ id: 'place', label: 'The place' },
-	{ id: 'cave', label: 'Underground' },
+	{ id: 'built', label: 'Architecture', for: ['building', 'structure'] },
+	{ id: 'outside', label: 'Setting', for: ['outdoors', 'building', 'structure'] },
+	{ id: 'cave', label: 'Underground', for: UNDERGROUND },
 	{ id: 'hazard', label: 'Hazards' },
 	{ id: 'access', label: 'Access' },
-	{ id: 'good', label: 'Good to know' }
+	{ id: 'good', label: 'Good to know', for: UNDERGROUND }
 ];
 
 // The tags, in the order they're shown. Ids are short slugs; a tag that later goes from this list
@@ -114,11 +120,94 @@ export const TAGS: TagT[] = [
 		icon: 'M3 7h18v3.5a1.8 1.8 0 0 0 0 3.5v3H3v-3a1.8 1.8 0 0 0 0-3.5ZM14 7v10'
 	},
 	{
+		id: 'religious',
+		label: 'Church or temple',
+		tip: 'A place of worship',
+		group: 'built',
+		icon: 'M12 2v4M10 4h4M5 21V11l7-5 7 5v10M2 21h20M10 21v-4a2 2 0 0 1 4 0v4'
+	},
+	{
+		id: 'castle',
+		label: 'Castle or fort',
+		tip: 'Walls built to defend',
+		group: 'built',
+		icon: 'M4 21V5h3v3h3V5h4v3h3V5h3v16M2 21h20M10 21v-5a2 2 0 0 1 4 0v5'
+	},
+	{
+		id: 'home',
+		label: 'Home',
+		tip: 'A house or a flat',
+		group: 'built',
+		icon: 'M3 11l9-7 9 7M5 9.5V21h14V9.5M10 21v-6h4v6'
+	},
+	{
+		id: 'modern',
+		label: 'Modern',
+		tip: 'Built in the last few decades',
+		group: 'built',
+		icon: 'M7 21V3h10v18M2 21h20M10 7h4M10 11h4M10 15h4'
+	},
+	{
+		id: 'industrial',
+		label: 'Industrial',
+		tip: 'A factory, a mill or a works',
+		group: 'built',
+		icon: 'M2 21h20M3 21V11l5 3v-3l5 3v-3l5 3V4h3v17'
+	},
+	{
+		id: 'floors',
+		label: 'Several floors',
+		tip: 'More than one storey, with stairs between',
+		group: 'built',
+		icon: 'M3 21h4v-4h4v-4h4V9h4V5h2'
+	},
+	{
+		id: 'park',
+		label: 'Park or garden',
+		tip: 'Lawns, beds and paths',
+		group: 'outside',
+		icon: 'M2 21h20M7 21v-4M7 17a4 4 0 1 1 0-8 4 4 0 0 1 0 8ZM16 21v-6M16 15a3 3 0 1 1 0-6 3 3 0 0 1 0 6Z'
+	},
+	{
+		id: 'woodland',
+		label: 'Woodland',
+		tip: 'Among trees',
+		group: 'outside',
+		icon: 'M2 21h20M8 21v-3M4.5 18h7L8 8ZM16 21v-3M12.5 18h7L16 6Z'
+	},
+	{
+		id: 'water',
+		label: 'River or lake',
+		tip: 'Beside or over water',
+		group: 'outside',
+		icon: 'M2 16q2.5-2 5 0t5 0 5 0 5 0M2 20q2.5-2 5 0t5 0 5 0 5 0M12 3s-3.5 4-3.5 6.5a3.5 3.5 0 0 0 7 0C15.5 7 12 3 12 3Z'
+	},
+	{
+		id: 'coast',
+		label: 'Coast',
+		tip: 'By the sea',
+		group: 'outside',
+		icon: 'M2 17q2.5-2 5 0t5 0 5 0 5 0M2 21q2.5-2 5 0t5 0 5 0 5 0M8 13a4 4 0 0 1 8 0M12 5v2M6.3 7.3l1.4 1.4M17.7 7.3l-1.4 1.4'
+	},
+	{
+		id: 'urban',
+		label: 'Street or square',
+		tip: 'In a town or a city',
+		group: 'outside',
+		icon: 'M2 21h20M4 21V10h6v11M14 21V5h6v16M6.5 13h1M6.5 17h1M16.5 8h1M16.5 12h1M16.5 16h1'
+	},
+	{
+		id: 'rock',
+		label: 'Rock or cliff',
+		tip: 'A crag, an outcrop or a quarry face',
+		group: 'outside',
+		icon: 'M2 21h20M3 21l5-12 3 4 3-8 7 16M8 9l1.5 4'
+	},
+	{
 		id: 'through-trip',
 		label: 'Through trip',
 		tip: 'Two or more entrances: in at one, out at another',
 		group: 'cave',
-		underground: true,
 		icon: 'M3 20v-9a9 9 0 0 1 18 0v9M6 16h11M14 13l3 3-3 3'
 	},
 	{
@@ -126,7 +215,6 @@ export const TAGS: TagT[] = [
 		label: 'Big chambers',
 		tip: 'Large chambers or passages',
 		group: 'cave',
-		underground: true,
 		icon: 'M2 20h20M3 20C3 11 7 5 12 5s9 6 9 15M12 20v-3M12 15.2v.1'
 	},
 	{
@@ -134,7 +222,6 @@ export const TAGS: TagT[] = [
 		label: 'Crawls',
 		tip: 'Low passages: on hands and knees, or flat out',
 		group: 'cave',
-		underground: true,
 		icon: 'M2 8q10 4 20 0M2 19h20M6 17l2.5-3h5l2.5 3M17.5 13v.1'
 	},
 	{
@@ -142,7 +229,6 @@ export const TAGS: TagT[] = [
 		label: 'Sea cave',
 		tip: 'Cut by the sea: the tide decides when it can be entered',
 		group: 'cave',
-		underground: true,
 		icon: 'M4 16v-6a8 8 0 0 1 16 0v6M2 20q2.5-2 5 0t5 0 5 0 5 0'
 	},
 	{
@@ -150,7 +236,6 @@ export const TAGS: TagT[] = [
 		label: 'Ice',
 		tip: 'Ice inside, all year or in winter',
 		group: 'cave',
-		underground: true,
 		icon: 'M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9M9.5 4.5 12 7l2.5-2.5M9.5 19.5 12 17l2.5 2.5'
 	},
 	{
@@ -158,7 +243,6 @@ export const TAGS: TagT[] = [
 		label: 'Active dig',
 		tip: 'Being dug to find more cave',
 		group: 'cave',
-		underground: true,
 		icon: 'M12 3v11M9 3h6M8 14h8v3a4 4 0 0 1-8 0Z'
 	},
 	{
@@ -173,7 +257,7 @@ export const TAGS: TagT[] = [
 		label: 'Sumps or swims',
 		tip: 'Flooded passage: a duck, a swim or a sump to dive',
 		group: 'hazard',
-		underground: true,
+		for: UNDERGROUND,
 		icon: 'M4 20v-8a8 8 0 0 1 16 0v8ZM4 14q2-2 4 0t4 0 4 0 4 0M4 17.5q2-2 4 0t4 0 4 0 4 0'
 	},
 	{
@@ -195,7 +279,7 @@ export const TAGS: TagT[] = [
 		label: 'Tight squeezes',
 		tip: 'Constrictions that not everyone fits through',
 		group: 'hazard',
-		underground: true,
+		for: UNDERGROUND,
 		icon: 'M4 3v18M20 3v18M7 12h4M9 9.5l2.5 2.5L9 14.5M17 12h-4M15 9.5 12.5 12l2.5 2.5'
 	},
 	{
@@ -243,11 +327,17 @@ export const TAGS: TagT[] = [
 		icon: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 7v5l3.5 2'
 	},
 	{
+		id: 'step-free',
+		label: 'Step-free',
+		tip: 'Can be reached without steps: wheelchairs and buggies',
+		group: 'access',
+		icon: 'M11 3.5a1.5 1.5 0 1 0 0 .1M11 7v6h5l2 5M11 10h5M8.5 11a5 5 0 1 0 6.5 7'
+	},
+	{
 		id: 'starter',
 		label: 'Good starter cave',
 		tip: 'Easy going: good for a first trip underground',
 		group: 'good',
-		underground: true,
 		icon: 'M12 21v-8M8 21h8M12 13C12 9 9.5 6.5 5 6.5c0 4 2.5 6.5 7 6.5ZM12 11c0-3 2-5.5 6.5-5.5 0 3.5-2.5 5.5-6.5 5.5Z'
 	},
 	{
@@ -255,7 +345,6 @@ export const TAGS: TagT[] = [
 		label: 'Fragile formations',
 		tip: 'Delicate formations: keep to the path and touch nothing',
 		group: 'good',
-		underground: true,
 		icon: 'M3 3h18M6 3l1.5 6L9 3M11 3l1 9 1-9M16 3l1 4.5 1-4.5M3 21h18M10.5 21l1.5-5.5 1.5 5.5M17 21l1-3 1 3'
 	}
 ];
@@ -276,12 +365,16 @@ export function toggleTag(ids: readonly string[], id: string): string[] {
 	return sortTags([...(isType(id) ? ids.filter((t) => !isType(t)) : ids), id]);
 }
 
-// The tags to offer a scan that has these: for one that isn't underground, not those only for caves
-// and mines, but for any it has already, so they can be turned off.
+const GROUP_FOR = new Map(TAG_GROUPS.map((g) => [g.id, g.for]));
+
+// The tags to offer a scan that has these: those that say something about its type (all of them
+// until it has one), and any it has already, so they can be turned off.
 export function offeredTags(ids: readonly string[]): TagT[] {
 	const type = ids.find(isType);
-	const underground = !type || type === 'cave' || type === 'mine';
-	return TAGS.filter((t) => underground || !t.underground || ids.includes(t.id));
+	return TAGS.filter((t) => {
+		const types = t.for ?? GROUP_FOR.get(t.group);
+		return !type || !types || types.includes(type) || ids.includes(t.id);
+	});
 }
 
 // What a search looks through: the tags' names.

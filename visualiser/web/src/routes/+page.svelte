@@ -13,19 +13,23 @@
 	import Loader from '#lib/components/Loader.svelte';
 	import ScanCard from '#lib/components/ScanCard.svelte';
 	import SearchBox from '#lib/components/SearchBox.svelte';
+	import SiteFooter from '#lib/components/SiteFooter.svelte';
+	import SortMenu from '#lib/components/SortMenu.svelte';
 	import Tag from '#lib/components/Tag.svelte';
+	import TypeBar from '#lib/components/TypeBar.svelte';
 	import { fmtSize } from '#lib/files.ts';
 	import { configured, NOT_SET_UP } from '#lib/firebase.ts';
 	import { SCAN_TYPES } from '#lib/info.ts';
 	import { KINDS, KIND_LABEL, library, localText, when } from '#lib/library.svelte.ts';
 	import { EDITOR, EMULATORS } from '#lib/mode.ts';
 	import { phone } from '#lib/phone.svelte.ts';
-	import { SORTS, tagCounts } from '#lib/scanlist.ts';
+	import { tagCounts } from '#lib/scanlist.ts';
 	import type { CloudScanT, ScanT } from '#lib/types/types.ts';
 
 	let main: HTMLElement;
 	let changing = $state<string | null>(null); // a scan whose visibility is being changed
 	let changeError = $state<string | null>(null);
+	let scrolled = $state(false); // the list has gone under the header
 
 	browse.read(page.url.searchParams);
 
@@ -134,60 +138,26 @@
 	</div>
 {/snippet}
 
-<main bind:this={main} onscroll={() => (browse.scrollTop = main.scrollTop)}>
-	<header>
+<main
+	bind:this={main}
+	onscroll={() => {
+		browse.scrollTop = main.scrollTop;
+		scrolled = main.scrollTop > 0;
+	}}
+>
+	<header class:scrolled>
 		<h1>
-			<img src="/favicon.svg" alt="" width="32" height="32" />Sightline Scans
+			<img src="/favicon.svg" alt="" width="34" height="34" />Sightline Scans
 			{#if EMULATORS}<span class="emulators">Emulators: test data</span>{/if}
 		</h1>
 		<div class="find"><SearchBox bind:value={browse.search} /></div>
 		<div class="narrow">
 			<Filters {present} {counts} found={online.length + here.length} />
-			{#if types.length}
-				<div class="types" role="group" aria-label="What was scanned">
-					<button
-						class:on={!browse.tags.some((t) => types.some((y) => y.id === t))}
-						aria-pressed={!browse.tags.some((t) => types.some((y) => y.id === t))}
-						onclick={() => browse.everyType()}
-					>
-						All
-					</button>
-					{#each types as t (t.id)}
-						{@const on = browse.tags.includes(t.id)}
-						<button
-							class:on
-							aria-pressed={on}
-							title={t.tip}
-							disabled={!on && !counts.get(t.id)}
-							onclick={() => browse.toggle(t.id)}
-						>
-							<svg viewBox="0 0 24 24" aria-hidden="true"><path d={t.icon} /></svg>
-							{t.label} <span class="n">{counts.get(t.id) ?? 0}</span>
-						</button>
-					{/each}
-				</div>
-			{/if}
+			{#if types.length}<TypeBar {types} {counts} />{/if}
 		</div>
-		<!-- On a phone, an icon button that opens the phone's own picker. -->
-		<label class="sort">
-			<svg viewBox="0 0 24 24" aria-hidden="true">
-				<path d="M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4" />
-			</svg>
-			<select aria-label="Sort" bind:value={browse.sort}>
-				{#each SORTS as s (s.value)}
-					<option value={s.value}>{s.label}</option>
-				{/each}
-			</select>
-		</label>
 	</header>
 
-	{#if !EDITOR && !browse.active}
-		<p class="intro">
-			3D lidar scans of caves, buildings and outdoor places. Open one to look around it in your
-			browser, or download it.
-		</p>
-	{/if}
-	{#if browse.active || (!EDITOR && cloud.scans.length)}
+	{#if cloud.scans.length || library.scans.length}
 		<div class="summary">
 			{#if !EDITOR}
 				<p role="status">
@@ -197,12 +167,16 @@
 						: 's'}
 				</p>
 			{/if}
-			{#each browse.filters as id (id)}
-				<Tag {id} remove onclick={() => browse.toggle(id)} />
-			{/each}
-			{#if browse.active}
-				<button class="clear" onclick={() => browse.clear()}>Clear all</button>
+			<!-- The search has its own ×. -->
+			{#if browse.filters.length}
+				<div class="chips">
+					{#each browse.filters as id (id)}
+						<Tag {id} remove onclick={() => browse.toggle(id)} />
+					{/each}
+					<button class="clear" onclick={() => browse.clear()}>Clear all</button>
+				</div>
 			{/if}
+			<div class="sort"><SortMenu bind:value={browse.sort} /></div>
 		</div>
 	{/if}
 
@@ -359,6 +333,8 @@
 			{/if}
 		</section>
 	{/if}
+
+	<SiteFooter />
 </main>
 
 <style lang="scss">
@@ -368,11 +344,16 @@
 	main {
 		height: 100%;
 		overflow-y: auto;
-		padding: 0 24px 32px;
+		padding: 0 32px 24px;
 
 		@include phone {
-			padding: 0 16px calc(24px + env(safe-area-inset-bottom));
+			padding: 0 16px calc(16px + env(safe-area-inset-bottom));
 		}
+	}
+
+	// The avatar, fixed in the corner, level with the search.
+	:global(html:has(main > header)) {
+		--account-top: 24px;
 	}
 
 	// The title, the search and the filters stay in reach as the list scrolls.
@@ -381,139 +362,112 @@
 		top: 0;
 		z-index: 2; // over the cards' tags, which are over their links
 		display: grid;
+		// The last column is the avatar's, fixed over the corner with "Editing" beside it.
 		grid-template:
-			'title find' auto
-			'narrow sort' auto / auto 1fr;
+			'title find .' 48px
+			'narrow narrow narrow' auto / auto minmax(0, 1fr) 84px;
 		align-items: center;
-		gap: 10px 20px;
-		margin: 0 -24px;
-		padding: 8px 24px 10px;
+		gap: 16px 40px;
+		margin: 0 -32px;
+		padding: 18px 32px 16px;
 		background: $bg;
+		transition: box-shadow 0.2s;
+
+		&.scrolled {
+			box-shadow:
+				0 1px 0 $line,
+				0 10px 24px rgba(0, 0, 0, 0.35);
+		}
 
 		h1 {
 			grid-area: title;
-			font-size: 20px;
 			display: flex;
 			align-items: center;
-			gap: 8px;
+			gap: 10px;
+			font-size: 22px;
+			font-weight: 650;
+			letter-spacing: -0.02em;
 			white-space: nowrap;
 		}
 
 		// The title scrolls away (the top is a title's height above the screen).
 		@include phone {
-			--title: calc(52px + env(safe-area-inset-top));
+			--title: calc(60px + env(safe-area-inset-top));
 			top: calc(-1 * var(--title));
 			grid-template:
-				'title title' var(--title)
-				'find sort' 44px
-				'narrow narrow' auto / 1fr auto;
-			gap: 0 8px;
+				'title' var(--title)
+				'find' 48px
+				'narrow' auto / minmax(0, 1fr);
+			gap: 0;
 			margin: 0 -16px;
-			padding: 0 16px 4px;
+			padding: 0 16px 6px;
 
 			h1 {
-				font-size: 24px;
 				padding-top: env(safe-area-inset-top);
+				font-size: 24px;
 			}
 		}
 	}
 
 	.find {
 		grid-area: find;
-		max-width: 620px;
-		// Room for the avatar, fixed in the corner over it, with "Editing" beside it.
-		margin-right: 116px;
+		justify-self: center;
+		width: min(100%, 640px);
 
 		@include phone {
-			max-width: none;
-			margin-right: 0;
+			width: 100%;
 		}
 	}
 
 	.narrow {
 		grid-area: narrow;
-		grid-column: 1 / -1;
-		margin-right: 150px; // the sort's
 		display: flex;
 		align-items: flex-start;
 		gap: 8px;
 
-		// One row, scrolled sideways, from edge to edge.
+		// One row, scrolled sideways, from edge to edge, fading out at the right to show there's more.
 		@include phone {
 			margin: 0 -16px;
-			padding: 10px 16px 6px;
+			padding: 12px 16px 4px;
 			overflow-x: auto;
 			scrollbar-width: none;
+			mask-image: linear-gradient(to left, transparent, #000 40px);
 		}
 	}
 
-	.types {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 6px;
+	// The count, what it's narrowed by, and the order. On a phone, what it's narrowed by goes under
+	// the other two, which keeps them on one line.
+	.summary {
+		display: grid;
+		grid-template: 'count chips sort' auto / auto minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 8px 14px;
+		min-height: 36px;
+		margin-top: 8px;
 
 		@include phone {
-			flex-wrap: nowrap;
+			grid-template:
+				'count sort' auto
+				'chips chips' auto / 1fr auto;
 		}
 
-		button {
-			display: flex;
-			align-items: center;
-			gap: 6px;
-			height: 34px;
-			padding: 0 13px;
-			border-radius: 17px;
-			white-space: nowrap;
-
-			@include phone {
-				height: 42px;
-				border-radius: 21px;
-			}
+		p {
+			grid-area: count;
+			margin: 0;
+			color: $muted;
 		}
 
-		svg {
-			width: 18px;
-			height: 18px;
-			fill: none;
-			stroke: $accent;
-			stroke-width: 1.8;
-			stroke-linecap: round;
-			stroke-linejoin: round;
+		.sort {
+			grid-area: sort;
 		}
 	}
 
-	// Fewer rows of them in a narrow window.
-	@media (max-width: 1100px) {
-		:global(html:not(.mobile)) .types {
-			button {
-				padding: 0 10px;
-			}
-
-			svg {
-				display: none;
-			}
-		}
-	}
-
-	.intro {
-		margin: 12px 0 0;
-		max-width: 100ch;
-		color: $muted;
-		line-height: 1.5;
-	}
-
-	.summary {
+	.chips {
+		grid-area: chips;
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 6px;
-		min-height: 28px;
-		margin-top: 10px;
-
-		p {
-			margin: 0 6px 0 0;
-			color: $muted;
-		}
+		gap: 8px;
 
 		.clear {
 			border: 0;
@@ -545,55 +499,6 @@
 		color: $muted;
 		margin-left: 8px;
 		font-family: $mono;
-	}
-
-	.sort svg {
-		display: none;
-	}
-
-	.sort {
-		grid-area: sort;
-		justify-self: end;
-		align-self: start;
-
-		select {
-			height: 34px;
-		}
-
-		@include phone {
-			position: relative;
-			flex: none;
-			display: grid;
-			place-items: center;
-			width: 44px;
-			height: 44px;
-			border-radius: 50%;
-			background: $button;
-			border: 1px solid $button-line;
-
-			&:focus-within {
-				@include focus-ring;
-			}
-
-			svg {
-				display: block;
-				width: 20px;
-				height: 20px;
-				fill: none;
-				stroke: $text;
-				stroke-width: 2;
-				stroke-linecap: round;
-				stroke-linejoin: round;
-			}
-
-			select {
-				position: absolute;
-				inset: 0;
-				height: 100%;
-				opacity: 0;
-				font-size: 16px;
-			}
-		}
 	}
 
 	section.part {
@@ -653,10 +558,14 @@
 	ul {
 		list-style: none;
 		padding: 0;
-		margin: 12px 0 0;
+		margin: 14px 0 0;
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-		gap: 14px;
+		grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+		gap: 20px;
+
+		@include phone {
+			gap: 14px;
+		}
 	}
 
 	.toggle {

@@ -59,13 +59,17 @@ describe('choosing tags', () => {
 		expect(toggleTag(['building', 'wet'], 'historic')).toEqual(['building', 'historic', 'wet']);
 	});
 
-	test('those only for caves are offered to a building only if it has them', () => {
+	test('each type is offered the tags about it, and any it has already', () => {
 		const offered = (...on: string[]) => offeredTags(on).map((t) => t.id);
 		expect(offered()).toHaveLength(TAGS.length);
-		expect(offered('cave')).toContain('crawls');
+		expect(offered('cave')).toEqual(expect.arrayContaining(['crawls', 'squeeze', 'starter']));
+		expect(offered('cave')).not.toContain('castle');
 		expect(offered('mine')).toContain('squeeze');
+		expect(offered('building')).toEqual(expect.arrayContaining(['castle', 'park', 'wet']));
 		expect(offered('building')).not.toContain('crawls');
-		expect(offered('building')).toContain('wet');
+		expect(offered('building')).not.toContain('squeeze');
+		expect(offered('outdoors')).toContain('woodland');
+		expect(offered('outdoors')).not.toContain('floors');
 		expect(offered('building', 'crawls')).toContain('crawls');
 	});
 });

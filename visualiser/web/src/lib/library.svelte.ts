@@ -64,7 +64,6 @@ class Library {
 			.sort(
 				sorter(sort, {
 					time: (s) => s.modified ?? 0,
-					size: (s) => s.size,
 					points: (s) => s.points ?? 0
 				})
 			);

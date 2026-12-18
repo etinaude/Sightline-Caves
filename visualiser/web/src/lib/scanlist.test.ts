@@ -77,6 +77,6 @@ describe('the address', () => {
 test('sorted by name with numbers in order', () => {
 	const names = ['Room 10', 'Room 2', 'Attic'].map((name) => ({ name }));
 	const zero = () => 0;
-	names.sort(sorter('name', { time: zero, size: zero, points: zero }));
+	names.sort(sorter('name', { time: zero, points: zero }));
 	expect(names.map((n) => n.name)).toEqual(['Attic', 'Room 2', 'Room 10']);
 });

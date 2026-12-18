@@ -140,11 +140,25 @@
 		flex-direction: column;
 		background: $item;
 		border: 1px solid $line;
-		border-radius: 10px;
+		border-radius: 12px;
 		overflow: hidden;
+		transition:
+			border-color 0.15s,
+			transform 0.15s,
+			box-shadow 0.15s;
 
 		&:has(.open:hover) {
 			border-color: $button-line;
+			transform: translateY(-2px);
+			box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+		}
+
+		@media (prefers-reduced-motion: reduce) {
+			transition: none;
+
+			&:has(.open:hover) {
+				transform: none;
+			}
 		}
 
 		&.plus {
@@ -181,7 +195,7 @@
 		flex-direction: column;
 		flex: 1;
 
-		&:has(.open:hover) {
+		&:has(.open:hover) .text {
 			background: $button;
 		}
 	}
@@ -200,7 +214,7 @@
 			outline: none;
 
 			&::after {
-				border-radius: 10px;
+				border-radius: 12px;
 				@include focus-ring(-2px);
 			}
 		}
@@ -266,11 +280,15 @@
 	}
 
 	.text {
-		padding: 10px 12px 12px;
+		flex: 1;
+		padding: 12px 14px 14px;
+		transition: background 0.15s;
 
 		h3 {
 			margin: 0;
-			font-size: 15px;
+			font-size: 15.5px;
+			font-weight: 600;
+			letter-spacing: -0.01em;
 			color: $text;
 			overflow: hidden;
 			text-overflow: ellipsis;

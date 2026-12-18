@@ -165,7 +165,6 @@ class Cloud {
 			.sort(
 				sorter(sort, {
 					time: (s) => (s.savedAt ? Date.parse(s.savedAt) : s.createdAt?.getTime()) || 0,
-					size: (s) => s.files.raw?.size ?? 0,
 					points: (s) => s.points
 				})
 			);

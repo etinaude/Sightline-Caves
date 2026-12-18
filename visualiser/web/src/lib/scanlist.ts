@@ -2,14 +2,13 @@
 // filtering by tag and sorting, and how that's written in the page's address.
 import { isType, TAG_BY_ID } from '#lib/info.ts';
 
-export type SortT = 'newest' | 'oldest' | 'name' | 'size' | 'points';
+export type SortT = 'newest' | 'oldest' | 'name' | 'points';
 
 export const SORTS: { value: SortT; label: string }[] = [
 	{ value: 'newest', label: 'Newest first' },
 	{ value: 'oldest', label: 'Oldest first' },
-	{ value: 'name', label: 'Name' },
-	{ value: 'points', label: 'Most points' },
-	{ value: 'size', label: 'Largest file' }
+	{ value: 'name', label: 'Name A–Z' },
+	{ value: 'points', label: 'Most detailed' }
 ];
 
 // What's looked for: the search's words, and the tags chosen (types among them).
@@ -74,17 +73,13 @@ export function fromQuery(query: QueryT): (LookT & { sort: SortT }) | null {
 	};
 }
 
-type MeasuresT<T> = Record<'time' | 'size' | 'points', (s: T) => number>;
+type MeasuresT<T> = Record<'time' | 'points', (s: T) => number>;
 
-export function sorter<T extends { name: string }>(
-	sort: SortT,
-	{ time, size, points }: MeasuresT<T>
-) {
+export function sorter<T extends { name: string }>(sort: SortT, { time, points }: MeasuresT<T>) {
 	const by: Record<SortT, (a: T, b: T) => number> = {
 		newest: (a, b) => time(b) - time(a),
 		oldest: (a, b) => time(a) - time(b),
 		name: (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }),
-		size: (a, b) => size(b) - size(a),
 		points: (a, b) => points(b) - points(a)
 	};
 	return by[sort];

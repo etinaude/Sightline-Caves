@@ -2,13 +2,9 @@
 @use 'mixins' as *;
 
 :root {
-	font-family:
-		system-ui,
-		-apple-system,
-		'Segoe UI',
-		Roboto,
-		sans-serif;
+	font-family: $sans;
 	font-size: 14px;
+	font-feature-settings: 'tnum'; // figures line up in counts, sizes and coordinates
 	color-scheme: dark;
 }
 
