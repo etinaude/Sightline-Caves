@@ -65,6 +65,7 @@ class View {
 	#lastLabels = '';
 	#leftInset = 0;
 	#gizmo = true;
+	#holdToMove = false;
 	#hashTimer: ReturnType<typeof setTimeout> | undefined;
 	#playFrame = 0;
 
@@ -84,6 +85,7 @@ class View {
 			});
 			this.viewer.setLeftInset(this.#leftInset);
 			this.viewer.setGizmo(this.#gizmo);
+			this.viewer.setHoldToMove(this.#holdToMove);
 			this.viewer.setHover(true); // the point under the cursor is always shown
 		} catch {
 			this.unsupported = true;
@@ -197,6 +199,11 @@ class View {
 	setGizmo(on: boolean) {
 		this.#gizmo = on;
 		this.viewer?.setGizmo(on);
+	}
+
+	setHoldToMove(on: boolean) {
+		this.#holdToMove = on;
+		this.viewer?.setHoldToMove(on);
 	}
 
 	setShowPath(on: boolean) {

@@ -41,6 +41,8 @@
 	$effect(() => view.setLeftInset(inset));
 	// A phone has no room for the axes beside the side bar, and Plan and Elevation do their job.
 	$effect(() => view.setGizmo(!phone.on));
+	// A phone has no keys to fly with: a finger held still on the map moves forward instead.
+	$effect(() => view.setHoldToMove(phone.on));
 
 	// Out of the Edit tab, nothing stays marked to delete.
 	$effect(() => {
@@ -305,6 +307,9 @@
 		height: 100%;
 		display: block;
 		outline: none;
+		// A held finger moves the camera: no callout or text selection on iPhones.
+		-webkit-touch-callout: none;
+		user-select: none;
 
 		// A loop with its tail at the spot it draws from.
 		&.lasso {
