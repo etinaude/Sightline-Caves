@@ -4,9 +4,10 @@
 // the scan's document last (named and described as its Info says), so a scan is never listed
 // before all its files are there. A failed or cancelled upload can be retried: what was sent is
 // kept. The picture is turned into WebP on the way, which is several times smaller than the PNG
-// made.
+// made. If asked, the raw recordings it was made from go last, each compressed by the server first
+// (publish.py recording), one at a time so the cache never holds them all.
 import { api, apiJson, message } from '#lib/api.ts';
-import { disposition, toThumb } from '#lib/files.ts';
+import { disposition, saveAs, toThumb } from '#lib/files.ts';
 import { cloud, removeUnused } from '#lib/cloud.svelte.ts';
 import { fbMessage, fileStore, firebase } from '#lib/firebase.ts';
 import { INFO_PHOTOS, toCloud } from '#lib/info.ts';
@@ -14,10 +15,13 @@ import { refreshShare } from '#lib/share.ts';
 import { SPACING } from '#lib/spacing.ts';
 import type {
 	CloudFileT,
+	CloudRecordingT,
 	CloudScanT,
 	ManifestT,
 	PublishBuildT,
 	PublishPartT,
+	RecordingBuildT,
+	RecordingT,
 	ScanDetailT
 } from '#lib/types/types.ts';
 import {
@@ -30,11 +34,13 @@ import {
 } from '#lib/upload.ts';
 import type { CameraT } from '#lib/viewer/viewer.ts';
 
-// What the Publish page asks (the name, cave and notes are the Info tab's).
+// What the Publish page asks (the name, cave and notes are the Info tab's). recordings: the ids
+// of the raw recordings to publish with it, none unless asked.
 export type FormT = {
 	labels: string[];
 	public: boolean;
 	startView: CameraT | null; // where its 3D view opens online; null: the whole scan
+	recordings: string[];
 };
 
 // A camera to the millimetre: the document keeps no more than the view needs.
@@ -45,6 +51,12 @@ const stored = (c: CameraT): CameraT => ({
 	projection: c.projection,
 	height: mm(c.height)
 });
+
+// A recording's zstd size over its own, to say about how much it uploads before it's compressed:
+// 0.49 on Mid-360S bags (2026-12-18).
+export const PACKED = 0.5;
+export const recordingSize = (r: Pick<RecordingT, 'files'>) =>
+	r.files.reduce((n, f) => n + f.size, 0);
 
 export type StageT = 'idle' | 'preparing' | 'ready' | 'uploading' | 'done' | 'failed';
 
@@ -133,17 +145,19 @@ class Publisher {
 	sent = $state(0);
 	total = $state(0);
 	current = $state(''); // the file being uploaded
+	compressing = $state<{ name: string; progress: number } | null>(null); // a raw recording
 	error = $state<string | null>(null);
 	published = $state<string | null>(null); // the online scan's id, once done
 	slug = $state(''); // and its slug, for its address
 
 	#run = 0; // which prepare() is current: the scan or spacing may change before it ends
 	#task: { cancel(): boolean } | null = null;
+	#compressing: string | null = null; // the recording being compressed, to cancel
 	#cancelled = false;
 	// Where the last publish went: an online scan it updated (existing), or a new one's id.
 	#target: { docId: string; folder: string; existing: boolean } | null = null;
-	// By part, an Info photo's key online (INFO_PHOTOS), `file:${name}:${size}`, or a marker's
-	// `photo:${name}`.
+	// By part, an Info photo's key online (INFO_PHOTOS), `file:${name}:${size}`, a marker's
+	// `photo:${name}`, or a recording's file's `rec:${id}/${name}`.
 	#uploaded = new Map<string, CloudFileT>();
 	// The local Info photo each uploaded one was of, so one changed or taken off since is not
 	// published from an earlier try.
@@ -235,7 +249,8 @@ class Publisher {
 	// Upload the prepared copies and write the document: a new online scan (separate, or never
 	// published), or the one published before, for which only what changed is uploaded; the files
 	// it no longer uses are then deleted.
-	async publish(detail: ScanDetailT, form: FormT, separate: boolean) {
+	// local: the raw recordings on this computer, to send those of form.recordings not online yet.
+	async publish(detail: ScanDetailT, form: FormT, separate: boolean, local: RecordingT[] = []) {
 		const m = this.manifest;
 		if (!m || this.stage === 'uploading') return;
 		// As they are now: the Publish page of another scan can't change what this one uploads.
@@ -279,7 +294,16 @@ class Publisher {
 				...detail.info_files.filter((a) => !kept.has(`file:${a.name}:${a.size}`)),
 				...photos.filter((p) => !kept.has(`photo:${p.name}`))
 			].reduce((n, f) => n + f.size, 0);
-			this.total = sum(parts) + added;
+			// The raw recordings: each one online already stays as it is (a recording never
+			// changes); the rest are sent, about PACKED of their size until compressed.
+			const online = new Map((existing?.recordings ?? []).map((r) => [r.id, r]));
+			const toSend = form.recordings.flatMap((id) => {
+				const r = local.find((l) => l.id === id);
+				return r && !online.has(id) ? [r] : [];
+			});
+			const packed = new Map(toSend.map((r) => [r.id, Math.round(recordingSize(r) * PACKED)]));
+			const recBytes = () => [...packed.values()].reduce((n, b) => n + b, 0);
+			this.total = sum(parts) + added + recBytes();
 			for (const part of parts) {
 				let f = m.files[part]!;
 				const before = sum(parts.slice(0, parts.indexOf(part)));
@@ -294,7 +318,7 @@ class Publisher {
 					f = { ...f, name: pic.name, size: pic.blob.size, contentType: pic.blob.type };
 					blob = pic.blob;
 					sizes.set(part, f.size);
-					this.total = sum(parts) + added;
+					this.total = sum(parts) + added + recBytes();
 				}
 				const ref = st.ref(storage, `${folder}/${f.name}`);
 				const task = st.uploadBytesResumable(ref, blob, {
@@ -360,6 +384,34 @@ class Publisher {
 				await sendOnce(`photo:${p.name}`, p.size, `photos/${p.name}`, () =>
 					uploadMarkerPhoto(scanId, folder, p.name)
 				);
+			const recordings: CloudRecordingT[] = [];
+			for (const id of form.recordings) {
+				const was = online.get(id);
+				const r = toSend.find((l) => l.id === id);
+				if (was) recordings.push(was);
+				if (!r) continue; // online already, or no longer on this computer
+				const made = await this.#compress(r);
+				packed.set(
+					r.id,
+					made.reduce((n, f) => n + f.size, 0)
+				);
+				this.total = sum(parts) + added + recBytes();
+				const files: CloudFileT[] = [];
+				for (const f of made) {
+					const key = `rec:${r.id}/${f.name}`;
+					const at = before;
+					this.sent = at;
+					if (!this.#uploaded.has(key)) {
+						this.#stopIfCancelled();
+						this.current = `${r.name}/${f.name}`;
+						const up = await this.#sendRecordingFile(r.id, f, folder, (b) => (this.sent = at + b));
+						this.#uploaded.set(key, up);
+					}
+					files.push(this.#uploaded.get(key)!);
+					before += f.size;
+				}
+				recordings.push({ id: r.id, name: r.name, duration_s: r.duration_s, files });
+			}
 			this.sent = this.total;
 			this.current = '';
 			const files = {
@@ -390,6 +442,7 @@ class Publisher {
 				files,
 				info: detail.info ? toCloud(detail.info) : undefined, // the Info tab's, as saved
 				attachments,
+				recordings,
 				format: 1,
 				// Only when set: the rules deployed before start views allow no such field.
 				...(form.startView && { startView: stored(form.startView) })
@@ -401,7 +454,8 @@ class Publisher {
 			const used = [
 				...Object.values(files),
 				...attachments,
-				...photos.map((p) => file(`photo:${p.name}`))
+				...photos.map((p) => file(`photo:${p.name}`)),
+				...recordings.flatMap((r) => r.files)
 			];
 			// Published already: a file that can't be deleted only takes space.
 			await removeUnused(docId, new Set(used.flatMap((f) => (f ? [f.path] : [])))).catch(() => {});
@@ -412,6 +466,7 @@ class Publisher {
 			cloud.refresh();
 		} catch (err) {
 			this.#task = null;
+			this.compressing = null;
 			this.stage = 'failed';
 			this.error = this.#cancelled
 				? 'Cancelled: Publish again carries on where it stopped.'
@@ -436,6 +491,52 @@ class Publisher {
 	cancelUpload() {
 		this.#cancelled = true;
 		this.#task?.cancel();
+		const id = this.#compressing;
+		if (id) api(`recordings/${id}/cancel`, { method: 'POST' }).catch(() => {});
+	}
+
+	// A raw recording compressed by the server (or found compressed): its files to upload.
+	async #compress(r: RecordingT) {
+		this.#stopIfCancelled();
+		this.#compressing = r.id;
+		this.compressing = { name: r.name, progress: 0 };
+		try {
+			let b = await apiJson<RecordingBuildT>(`recordings/${r.id}`, { method: 'POST' });
+			while (b.state === 'queued' || b.state === 'running') {
+				this.compressing = { name: r.name, progress: b.progress ?? 0 };
+				await sleep(500);
+				this.#stopIfCancelled();
+				b = await apiJson<RecordingBuildT>(`recordings/${r.id}`);
+			}
+			this.#stopIfCancelled();
+			if (b.state !== 'done' || !b.manifest)
+				throw new Error(b.error || `Couldn't compress the recording ${r.name}`);
+			return b.manifest.files;
+		} finally {
+			this.#compressing = null;
+			this.compressing = null;
+		}
+	}
+
+	// One of a compressed recording's files, into the upload folder's raw/<id>/.
+	async #sendRecordingFile(
+		id: string,
+		f: { name: string; size: number; contentType: string },
+		folder: string,
+		sent: (bytes: number) => void
+	): Promise<CloudFileT> {
+		const blob = await (await api(`recordings/${id}/${f.name}`)).blob();
+		const { storage, st } = await fileStore();
+		const ref = st.ref(storage, `${folder}/raw/${id}/${f.name}`);
+		const task = st.uploadBytesResumable(ref, blob, {
+			contentType: f.contentType,
+			cacheControl: IMMUTABLE,
+			contentDisposition: saveAs(f.name)
+		});
+		this.#task = task;
+		await uploaded(task, sent);
+		this.#task = null;
+		return { ...f, size: blob.size, path: ref.fullPath, url: await st.getDownloadURL(ref) };
 	}
 
 	#stopIfCancelled() {

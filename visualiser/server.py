@@ -23,7 +23,9 @@ other, as a new scan in a new folder (its Info copied over).
 To publish a scan to the online library, `publish.py prepare` makes its two copies (raw.laz with
 every point, and small.laz, a thinned copy, with the view files the website shows made from it) in
 a cache folder beside the views, named with publish.FORMAT so older copies are made again, in the
-same queue but first. The page previews them and uploads them to Firebase itself.
+same queue but first. The page previews them and uploads them to Firebase itself. With them, if
+asked, go the raw recordings the scan was made from (recordings.py), each compressed by
+`publish.py recording` into the same cache.
 
 Only this computer can reach it. API calls need the token embedded in the page, and the Host
 header must be this server's own address, so other web pages can't drive it.
@@ -53,13 +55,15 @@ import finish
 import info as scaninfo
 import library
 import publish
+import recordings
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, 'web', 'build-editor')  # the editor's build (web/, by edit.sh)
 MIME = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
         '.css': 'text/css; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
         '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png',
-        '.woff2': 'font/woff2', '.laz': 'application/vnd.laszip', '.gz': 'application/gzip'}
+        '.woff2': 'font/woff2', '.laz': 'application/vnd.laszip', '.gz': 'application/gzip',
+        '.zst': 'application/zstd', '.yaml': 'application/yaml'}
 NOT_BUILT = ("The interface isn't built. Start it with ./run.sh edit, which builds it (with "
              "Bun) the first time.")
 DOWNLOADS = {'merged.pcd': 'application/octet-stream', 'merged.ply': 'application/octet-stream',
@@ -69,7 +73,8 @@ PATH_MAX = 64 << 20  # bytes in an uploaded path file: 10 h of FAST-LIO's is abo
 NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$')
 VERBS = {'merge': 'merge', 'find': 'look for those', 'drop': 'delete those', 'area': 'delete that',
          'cut': 'delete that', 'walls': 'make the walls', 'save': 'save',
-         'prepare': 'prepare the view', 'publish': 'prepare the copies to publish'}
+         'prepare': 'prepare the view', 'publish': 'prepare the copies to publish',
+         'recording': 'compress the recording'}
 # small.ply: the small copy before publish.FORMAT 2 (small.laz), left in older caches.
 PUBLISH_FILES = ('raw.laz', 'small.laz', 'small.ply', 'view.json', 'view.bin.gz', 'mesh.json',
                  'mesh.bin.gz', 'thumb.png', 'manifest.json')
@@ -148,7 +153,7 @@ class Build:
         self.key, self.cmd, self.tmp, self.folder = key, cmd, tmp, folder
         self.priority = priority  # 0: someone opened the scan; 1: a thumbnail for the list
         self.state = 'queued'     # then running, done, failed or cancelled
-        self.task = task          # prepare or publish
+        self.task = task          # prepare, publish or recording
         self.made = made          # the file that's there once the folder is complete
         self.log = []
         self.progress = 0.0
@@ -173,7 +178,8 @@ class App:
         self.tmp = _work_dir(os.path.join(os.path.dirname(self.library.cache), 'work'))
         cloudio.remove_parts(self.out_root)  # saves and merges cut off by a crash
         self.publish_cache = os.path.join(os.path.dirname(self.library.cache), 'publish')
-        self.builds = {}          # cache key (or publish:<folder name>) -> Build
+        self.builds = {}          # cache key (or publish:<folder name>, recording:<id>) -> Build
+        self.recordings = {}      # id -> recording (recordings.find), from the latest listing
         self.build_queue = queue.PriorityQueue()
         self.build_seq = itertools.count()
         self.builder = None
@@ -412,6 +418,8 @@ class App:
             }
             if prior.get('folder'):
                 report['edited_from'] = prior['folder']  # the library scan, relative to out_root
+            if prior.get('recordings'):
+                report['recordings'] = prior['recordings']  # so a renamed folder doesn't lose them
             report_path = job.next_dir('report') + '.json'
             with open(report_path, 'w') as f:
                 json.dump(report, f)
@@ -509,6 +517,8 @@ class App:
                          'edits': list(edits) if isinstance(edits, list) else [],
                          'merged_folder': report.get('merged_folder') if final else None,
                          'folder': scan.rel,
+                         'recordings': recordings.made_from(self.out_root, scan.dir,
+                                                            scan.report),
                          # Its Info and markers, which a save takes as they are then.
                          'place': None if scaninfo.problem(scan) else scaninfo.place(scan)}
         return job, self.suggest_name(scan)
@@ -667,6 +677,74 @@ class App:
     def cancel_publish(self, scan, spacing):
         self.cancel_build('publish:' + os.path.basename(self._publish_folder(scan, spacing)))
 
+    def list_recordings(self, scan):
+        """Every raw recording in out_root, and the ids of those scan was made from."""
+        found = recordings.find(self.out_root)
+        with self.lock:
+            self.recordings = {r['id']: r for r in found}
+        listed = [{k: r[k] for k in ('id', 'name', 'folder', 'duration_s', 'files')}
+                  for r in found]
+        linked = recordings.made_from(self.out_root, scan.dir, scan.report)
+        return {'recordings': listed, 'linked': [i for i in linked if i in self.recordings]}
+
+    def _recording(self, rid):
+        """(the recording with this id, from the latest listing, listed again if it's new; its
+        cache folder)."""
+        with self.lock:
+            rec = self.recordings.get(rid)
+        if rec is None:
+            found = {r['id']: r for r in recordings.find(self.out_root)}
+            with self.lock:
+                self.recordings = found
+            rec = found.get(rid)
+        if rec is None:
+            raise HttpError(404, 'No such recording: it may have been moved or deleted')
+        return rec, os.path.join(self.publish_cache, f'rec-{rid}-f{publish.FORMAT}')
+
+    def compress(self, rid):
+        """Queue compressing a recording to publish (publish.py recording), or join the one
+        queued. None when it's done already."""
+        rec, folder = self._recording(rid)
+        key = 'recording:' + rid
+        with self.lock:
+            build = self.builds.get(key)
+            if build and build.state in ('queued', 'running'):
+                return build
+            if self._manifest(folder) is not None:
+                return None
+            shutil.rmtree(folder, ignore_errors=True)
+            tmp = f'{folder}.part{os.getpid()}'
+            cmd = [sys.executable, os.path.join(HERE, 'publish.py'), 'recording', '--json',
+                   '--', rec['bag'], tmp]
+            build = Build(key, cmd, tmp, folder, 0, 'recording', 'manifest.json')
+            self._queue(build)
+        return build
+
+    def recording_state(self, rid):
+        """The compression's status, with the manifest once it's done, or {'state': 'none'}."""
+        _, folder = self._recording(rid)
+        build = self.builds.get('recording:' + rid)
+        if build and build.state in ('queued', 'running'):
+            return build.status()
+        manifest = self._manifest(folder)
+        if manifest is not None:
+            with contextlib.suppress(OSError):
+                os.utime(folder)
+            return {'state': 'done', 'progress': 1.0, 'error': None, 'log': None,
+                    'manifest': manifest}
+        if build is None or build.state == 'done':
+            return {'state': 'none'}
+        return build.status()
+
+    def recording_file(self, rid, name):
+        """One of a compressed recording's files (as its manifest lists them), or None."""
+        _, folder = self._recording(rid)
+        manifest = self._manifest(folder)
+        if manifest is None or name not in [f.get('name') for f in manifest.get('files', [])]:
+            return None
+        path = os.path.join(folder, name)
+        return path if os.path.isfile(path) else None
+
     def _builder(self):
         while True:
             priority, _, build = self.build_queue.get()
@@ -698,7 +776,7 @@ class App:
                      lambda done: _place(build.tmp, build.folder, build.made))
         if build.state == 'done':
             keep = {os.path.basename(build.folder)}
-            if build.task == 'publish':
+            if build.task in ('publish', 'recording'):
                 library.prune(self.publish_cache, PUBLISH_LIMIT, keep)
             else:
                 self.library.prune(keep | self._live_views())
@@ -959,6 +1037,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {'id': app.new_job().id})
         if api and api[0] == 'library':
             return self._library(api[1:], query, get)
+        if len(api) >= 2 and api[0] == 'recordings':
+            return self._recordings(api[1], api[2:], get)
         if len(api) < 2 or api[0] != 'jobs':
             raise HttpError(404, 'Not found')
         job = app.job(api[1])
@@ -1135,6 +1215,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._put_markers(scan)
         if rest[:1] == ['publish']:
             return self._publish(scan, rest[1:], query, get)
+        if rest == ['recordings'] and get:
+            return self._send(200, app.list_recordings(scan))
         if rest[:1] == ['info']:
             return self._info(scan, rest[1:], get)
         if rest == ['reveal'] and self.command == 'POST':
@@ -1162,6 +1244,25 @@ class Handler(BaseHTTPRequestHandler):
             if path is None:
                 raise HttpError(404, 'No walls to publish' if rest[0].startswith('mesh.')
                                 else 'Not prepared yet')
+            return self._send_file(path, _type(path))
+        raise HttpError(404, 'Not found')
+
+    def _recordings(self, rid, rest, get):
+        """Compressing a raw recording to publish (by its id from the latest listing), in the
+        publish cache."""
+        app = self.app
+        if rest == [] and self.command == 'POST':
+            build = app.compress(rid)
+            return self._send(200, build.status() if build else app.recording_state(rid))
+        if rest == [] and get:
+            return self._send(200, app.recording_state(rid))
+        if rest == ['cancel'] and self.command == 'POST':
+            app.cancel_build('recording:' + rid)
+            return self._send(200, {'ok': True})
+        if len(rest) == 1 and get:
+            path = app.recording_file(rid, rest[0])
+            if path is None:
+                raise HttpError(404, 'Not compressed yet')
             return self._send_file(path, _type(path))
         raise HttpError(404, 'Not found')
 

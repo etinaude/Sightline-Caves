@@ -131,7 +131,8 @@ Sign in as the owner (avatar, top right) and use a scan's **Publish** tab, where
 the view it opens on. Published scans appear at **[caves.etinaude.dev](https://caves.etinaude.dev)**
 with their info and a download button.
 Locations are shown to about 1 km unless you choose otherwise, and photos lose their GPS
-position. To run an online library of your own, see
+position. Tick **Publish the raw recordings** to add the sessions' bags, unprocessed, to the
+download (zstd-compressed, about half their size: several GB for a long trip). To run an online library of your own, see
 [CONTRIBUTING](.github/CONTRIBUTING.md#your-own-online-library).
 
 ## 🔧 Hardware

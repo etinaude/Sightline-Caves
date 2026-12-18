@@ -558,3 +558,88 @@ describe('the zip', () => {
 		await expect(collect(zip)).rejects.toThrow();
 	});
 });
+
+describe('raw recordings', () => {
+	const rec = (id: string, name: unknown, files: unknown[] = [file('bag_0.mcap.zst', 13)]) => ({
+		id,
+		name,
+		duration_s: 1960,
+		files: [file('metadata.yaml', 2), ...files]
+	});
+	// Started 2026-12-11 22:19:46 UTC.
+	const recorded = () =>
+		scan({
+			recordings: [
+				rec('1797027586467716554', 'somerset big scan'),
+				rec('1797021265034580002', 'Somerset Big Scan'), // the same folder to some systems
+				rec('1797023378252288216', 'a/b', [{ name: 'no link' }]), // not a file: left out
+				'junk'
+			]
+		});
+
+	test('go last, in raw/, a folder each named after its session', () => {
+		const p = zipPlan(recorded(), null);
+		const names = p.entries.map((e) => e.name.split('/').slice(1).join('/'));
+		expect(names.slice(-5)).toEqual([
+			'Cave 1.laz',
+			'raw/somerset big scan/metadata.yaml',
+			'raw/somerset big scan/bag_0.mcap.zst',
+			'raw/Somerset Big Scan (2)/metadata.yaml',
+			'raw/Somerset Big Scan (2)/bag_0.mcap.zst'
+		]);
+		expect(p.entries.at(-1)).toMatchObject({
+			what: 'the raw recordings',
+			size: 13,
+			url: 'https://files.test/bag_0.mcap.zst'
+		});
+		expect(contents(p)).toEndWith(
+			'the picture, the raw recordings, the details, and a README on using them'
+		);
+		expect(contents(zipPlan(scan(), null))).not.toContain('raw recordings');
+	});
+
+	test('scan.json says when each was recorded', () => {
+		const p = zipPlan(recorded(), null);
+		const j = JSON.parse(text(p.entries[1].data!));
+		expect(j.files.recordings).toBe('raw/');
+		expect(j.recordings).toEqual([
+			{ folder: 'raw/somerset big scan/', started: '2026-12-11T22:19:46.467Z', duration_s: 1960 },
+			{
+				folder: 'raw/Somerset Big Scan (2)/',
+				started: '2026-12-11T20:34:25.034Z',
+				duration_s: 1960
+			}
+		]);
+		expect(JSON.parse(text(zipPlan(scan(), null).entries[1].data!)).recordings).toBeUndefined();
+	});
+
+	test('the README says what they are and how to open them', () => {
+		const r = readme(recorded(), { ...zipNames(), recordings: 'raw/' }, null);
+		expect(r).toContain('raw/                 The raw recordings: what the scanner recorded');
+		expect(r).toContain('RAW RECORDINGS');
+		expect(r).toContain('zstd -d --rm raw/*/*.mcap.zst');
+		expect(r).toContain('ros2 bag info "raw/somerset big scan"');
+		expect(r).toContain('raw/somerset big scan/');
+		expect(r).toContain('started 2026-12-11 22:19 UTC, 33 min');
+		expect(
+			readme(
+				scan({ recordings: [{ ...rec('1797027586467716554', 'short'), duration_s: 10.7 }] }),
+				{ ...zipNames(), recordings: 'raw/' },
+				null
+			)
+		).toContain('started 2026-12-11 22:19 UTC, 11 s');
+		for (const line of r.split('\n')) expect(line.length).toBeLessThanOrEqual(80);
+		expect(readme(scan(), zipNames(), null)).not.toContain('RAW RECORDINGS');
+	});
+});
+
+const zipNames = (): NamesT => ({
+	raw: 'Cave 1.laz',
+	small: 'Cave 1 (small).laz',
+	walls: null,
+	markers: null,
+	markersCsv: null,
+	info: null,
+	entrance: null,
+	picture: null
+});

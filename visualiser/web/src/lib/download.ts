@@ -1,12 +1,12 @@
 // A published scan as one zip, made in the browser from its files in Storage (the website has no
 // server of its own): the points (LAZ), the walls (PLY), the markers (with their photos, in
 // photos/), its details (JSON), the picture, its Info, entrance photo and the files added to its
-// Info (in files/) when it has them, and a short README saying what each file is and how to open
-// it. client-zip streams it: each file is fetched only when the zip gets to it, and stored as it
+// Info (in files/) and its raw recordings (in raw/) when it has them, and a short README saying
+// what each file is and how to open it. client-zip streams it: each file is fetched only when the zip gets to it, and stored as it
 // is (LAZ, WebP and JPEG are compressed already). Chrome and Edge write it straight into the file
 // picked; other browsers build it in memory, then download that.
 import { makeZip, predictLength } from 'client-zip';
-import { extOf } from '#lib/files.ts';
+import { extOf, fmtDuration } from '#lib/files.ts';
 import { counted, gunzip } from '#lib/streams.ts';
 import type { CloudFileT, CloudScanT, MeshHeaderT } from '#lib/types/types.ts';
 
@@ -45,6 +45,15 @@ export type NamesT = {
 	picture: string | null;
 	attachments?: string | null; // the folder of files added to its Info
 	photos?: string | null; // the folder of the markers' photos
+	recordings?: string | null; // the folder of its raw recordings
+};
+
+// A raw recording in the zip: the folder it's in (raw/<folder>/), and its files.
+type ZipRecordingT = {
+	folder: string;
+	start: Date | null;
+	duration_s: number | null;
+	files: CloudFileT[];
 };
 
 const encode = (s: string) => new TextEncoder().encode(s);
@@ -106,6 +115,32 @@ function attachmentsOf(scan: CloudScanT): CloudFileT[] {
 		.filter((f) => !seen.has(f.name.toLowerCase()) && Boolean(seen.add(f.name.toLowerCase())));
 }
 
+// Its raw recordings that really are, each in a folder of its own named after its session, its
+// files under names with no folder in them.
+export function recordingsOf(scan: CloudScanT): ZipRecordingT[] {
+	const list = (scan as { recordings?: unknown }).recordings;
+	if (!Array.isArray(list)) return [];
+	const seen = new Set<string>();
+	return list.flatMap((v) => {
+		const r = v as Record<string, unknown> | null;
+		const files = Array.isArray(r?.files) ? r.files.map(fileOf) : [];
+		if (!r || typeof r.id !== 'string' || !files.length || files.includes(null)) return [];
+		const base = safeName(typeof r.name === 'string' ? r.name : r.id);
+		let folder = base;
+		for (let n = 2; seen.has(folder.toLowerCase()); n++) folder = `${base} (${n})`;
+		seen.add(folder.toLowerCase());
+		const ms = /^\d{7,20}$/.test(r.id) ? Number(r.id.slice(0, -6)) : NaN;
+		return [
+			{
+				folder,
+				start: Number.isFinite(ms) ? new Date(ms) : null,
+				duration_s: isNum(r.duration_s) ? r.duration_s : null,
+				files: (files as CloudFileT[]).map((f) => ({ ...f, name: f.name.replace(/[/\\]/g, '_') }))
+			}
+		];
+	});
+}
+
 // The walls' file, as long as the document says what's in it.
 function wallsOf(scan: CloudScanT): { file: CloudFileT; header: MeshHeaderT } | null {
 	const file = fileOf(scan.files.mesh);
@@ -143,6 +178,15 @@ export function scanJson(scan: CloudScanT, link: string | null, names: NamesT) {
 		savedAt: scan.savedAt,
 		publishedAt: scan.createdAt?.toISOString() ?? null,
 		updatedAt: scan.updatedAt?.toISOString() ?? null,
+		...(names.recordings
+			? {
+					recordings: recordingsOf(scan).map((r) => ({
+						folder: `${names.recordings}${r.folder}/`,
+						started: r.start?.toISOString() ?? null,
+						duration_s: r.duration_s
+					}))
+				}
+			: {}),
 		files: Object.fromEntries(Object.entries(names).filter(([, n]) => n))
 	};
 }
@@ -302,6 +346,13 @@ export function readme(
 			`${added.length === 1 ? 'A file' : `${added.length} files`} added to its Info, as they were:`,
 			...added.map((f) => f.name)
 		);
+	const recs = recordingsOf(scan);
+	if (names.recordings && recs.length)
+		row(
+			names.recordings,
+			`The raw recordings: what the scanner recorded, before any`,
+			'mapping. See RAW RECORDINGS below.'
+		);
 
 	out.push('', 'COORDINATES');
 	const parts = ['points', names.walls && 'walls', names.markers && 'markers'].filter(Boolean);
@@ -351,6 +402,27 @@ export function readme(
 	} else {
 		out.push('', 'OPENING THEM', '  CloudCompare, MeshLab and PDAL open PLY, PCD and LAS files.');
 	}
+
+	if (names.recordings && recs.length) {
+		const when = (r: ZipRecordingT) =>
+			[
+				r.start && `started ${r.start.toISOString().slice(0, 16).replace('T', ' ')} UTC`,
+				r.duration_s !== null && fmtDuration(r.duration_s)
+			]
+				.filter(Boolean)
+				.join(', ');
+		out.push(
+			'',
+			'RAW RECORDINGS',
+			`  Each folder in ${names.recordings} is one session as the scanner recorded it: a ROS 2 bag`,
+			"  (MCAP) of the lidar's points and IMU readings, unprocessed. metadata.yaml",
+			'  lists its topics and message types. Its .mcap files are compressed with',
+			'  zstd; to use them, uncompress them in place, then open the folder:',
+			`                 zstd -d --rm ${names.recordings}*/*.mcap.zst`,
+			`                 ros2 bag info "${names.recordings}${recs[0].folder}"`
+		);
+		for (const r of recs) row(`${names.recordings}${r.folder}/`, when(r) || 'A recording.');
+	}
 	return out.join('\n') + '\n';
 }
 
@@ -367,6 +439,7 @@ export function zipPlan(scan: CloudScanT, link: string | null, now = new Date())
 	const added = attachmentsOf(scan);
 	const marked = scan.markers.length > 0;
 	const photos = markerPhotos(scan);
+	const recs = recordingsOf(scan);
 	const names: NamesT = {
 		raw: raw && `${base}${extOf(raw.name)}`,
 		small: small && `${base} (small)${extOf(small.name)}`,
@@ -377,7 +450,8 @@ export function zipPlan(scan: CloudScanT, link: string | null, now = new Date())
 		entrance: entrance && `entrance${extOf(entrance.name)}`,
 		picture: thumb && `picture${extOf(thumb.name)}`,
 		attachments: added.length ? 'files/' : null,
-		photos: photos.length ? 'photos/' : null
+		photos: photos.length ? 'photos/' : null,
+		recordings: recs.length ? 'raw/' : null
 	};
 
 	const entries: EntryT[] = [];
@@ -409,6 +483,8 @@ export function zipPlan(scan: CloudScanT, link: string | null, now = new Date())
 		});
 	fetched(names.small, 'the small copy', small);
 	fetched(names.raw, 'every point', raw);
+	for (const r of recs)
+		for (const f of r.files) fetched(`raw/${r.folder}/${f.name}`, 'the raw recordings', f);
 	return { zip: `${base}.zip`, entries };
 }
 
@@ -422,7 +498,8 @@ export function contents(plan: ZipPlanT): string {
 		has('the Info') && 'the Info',
 		has('the photo of the place') && 'the photo of the place',
 		has('the files') && 'the files added to its Info',
-		has('the picture') && 'the picture'
+		has('the picture') && 'the picture',
+		has('the raw recordings') && 'the raw recordings'
 	].filter(Boolean);
 	return `A zip of ${parts.join(', ')}, the details, and a README on using them`;
 }

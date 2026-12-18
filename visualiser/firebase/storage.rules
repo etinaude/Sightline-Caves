@@ -46,6 +46,17 @@ service firebase.storage {
         && request.resource.size < 20 * 1024 * 1024;
     }
 
+    // scans/{scanId}/{upload}/raw/{recording}/{file}: a raw recording published with it, by the
+    // id it's known by (when it started, in ns): its metadata.yaml and its .mcap files compressed
+    // (publish.py recording). Several GB each.
+    match /scans/{scanId}/{upload}/raw/{recording}/{file} {
+      allow read, delete: if isOwner();
+      allow create, update: if isOwner()
+        && recording.matches('^[0-9]{1,20}$')
+        && file.matches('^(metadata\\.yaml|[A-Za-z0-9_.-]{1,80}\\.mcap\\.zst)$')
+        && request.resource.size < 100 * 1024 * 1024 * 1024;
+    }
+
     // Listing a scan's folders (to find and delete old or orphaned uploads): owner only.
     match /scans/{path=**} {
       allow list: if isOwner();

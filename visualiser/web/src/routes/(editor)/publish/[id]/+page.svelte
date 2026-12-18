@@ -15,12 +15,12 @@
 	import ScanHeading from '#lib/components/ScanHeading.svelte';
 	import Segmented from '#lib/components/Segmented.svelte';
 	import Viewport from '#lib/components/Viewport.svelte';
-	import { fmtSize, smallPhoto } from '#lib/files.ts';
+	import { fmtDuration, fmtSize, smallPhoto } from '#lib/files.ts';
 	import { configured, fbMessage, NOT_SET_UP } from '#lib/firebase.ts';
 	import { INFO_PHOTOS } from '#lib/info.ts';
 	import { drafts } from '#lib/info.svelte.ts';
 	import { savedId } from '#lib/library.svelte.ts';
-	import { publisher, type FormT } from '#lib/publish.svelte.ts';
+	import { PACKED, publisher, recordingSize, type FormT } from '#lib/publish.svelte.ts';
 	import {
 		cmText,
 		estimate,
@@ -40,6 +40,7 @@
 		InfoAnswerT,
 		ManifestT,
 		MarkerDetailsT,
+		RecordingsT,
 		ScanDetailT
 	} from '#lib/types/types.ts';
 	import { view } from '#lib/view.svelte.ts';
@@ -63,7 +64,11 @@
 	let detail = $state.raw<ScanDetailT | null>(null);
 	let error = $state.raw<AlertT | null>(null);
 	let previewError = $state<string | null>(null);
-	let form = $state<FormT>({ labels: [], public: true, startView: null });
+	let form = $state<FormT>({ labels: [], public: true, startView: null, recordings: [] });
+	// The raw recordings on this computer (null until listed), and whether to publish those ticked
+	// in form.recordings.
+	let recs = $state.raw<RecordingsT | null>(null);
+	let withRecs = $state(false);
 	let touched = false; // the form was changed here (so isn't filled again)
 	let separate = $state(false); // publish as a new scan even though it was published before
 	let shownFor = ''; // the manifest the preview is of
@@ -78,6 +83,15 @@
 	let existing = $derived<CloudScanT | null>(separate ? null : (before ?? null));
 	// What of the copy online can stay (publisher.kept), for one published before; null until known.
 	let kept = $state.raw<Map<string, CloudFileT> | null>(null);
+	// The recordings to choose from: those here, then any published with it that aren't any more.
+	let recChoices = $derived.by(() => {
+		const here = recs?.recordings ?? [];
+		const gone = (existing?.recordings ?? [])
+			.filter((r) => !here.some((h) => h.id === r.id))
+			.map((r) => ({ ...r, folder: '', online: true }));
+		return [...here.map((r) => ({ ...r, online: false })), ...gone];
+	});
+	let picked = $derived(withRecs ? form.recordings : []);
 	// What's uploaded: all of it for a new scan; for one published before, only what changed.
 	let uploads = $derived.by(() => {
 		if (!m || !detail || (existing && !kept)) return null;
@@ -95,6 +109,11 @@
 		const photos = (detail.marker_photos ?? []).filter((p) => !keep.has(`photo:${p.name}`));
 		if (photos.length)
 			files.push({ label: 'Marker photos', size: photos.reduce((n, p) => n + p.size, 0) });
+		for (const id of picked) {
+			const r = recs?.recordings.find((l) => l.id === id);
+			if (r && !existing?.recordings?.some((o) => o.id === id))
+				files.push({ label: `${r.name} (about)`, size: Math.round(recordingSize(r) * PACKED) });
+		}
 		return files;
 	});
 	let total = $derived(uploads?.reduce((n, f) => n + f.size, 0) ?? 0);
@@ -228,8 +247,16 @@
 				};
 				return;
 			}
-			const d = await apiJson<ScanDetailT>(`library/${scanId}`);
+			const [d, r] = await Promise.all([
+				apiJson<ScanDetailT>(`library/${scanId}`),
+				// Not being able to list them shouldn't stop it being published.
+				apiJson<RecordingsT>(`library/${scanId}/recordings`).catch((): RecordingsT => ({
+					recordings: [],
+					linked: []
+				}))
+			]);
 			if (scanId !== id) return;
+			recs = r;
 			if (!d.viewable) {
 				error = { title: "This scan can't be published", text: d.problem ?? 'It has no points.' };
 				return;
@@ -264,14 +291,34 @@
 	}
 
 	// The form starts from what was published before (the merged scans' names may have been
-	// changed online since), or from the scan's own report. The rest is its Info's.
+	// changed online since), or from the scan's own report. The rest is its Info's. Its raw
+	// recordings are published only if they were before, those it was made from ticked otherwise.
 	function fill(d: ScanDetailT, published: CloudScanT | null) {
+		const online = published?.recordings?.map((r) => r.id) ?? [];
 		form = {
 			labels: [...(published?.labels.length === d.labels.length ? published.labels : d.labels)],
 			public: published?.public ?? true,
-			startView: published?.startView ?? null
+			startView: published?.startView ?? null,
+			recordings: online.length ? online : [...(recs?.linked ?? [])]
 		};
+		withRecs = online.length > 0;
 	}
+
+	// Ticked or not, kept in the list's order (as they were recorded), which the zip's README keeps.
+	function pick(recId: string, on: boolean) {
+		touched = true;
+		const ids = new Set(form.recordings);
+		if (on) ids.add(recId);
+		else ids.delete(recId);
+		form.recordings = recChoices.map((r) => r.id).filter((i) => ids.has(i));
+	}
+
+	// When a recording started, from its id (ns since 1970).
+	const started = (recId: string) =>
+		new Date(Number(recId.slice(0, -6))).toLocaleString(undefined, {
+			dateStyle: 'medium',
+			timeStyle: 'short'
+		});
 
 	// Fill again once the online list arrives, unless something was changed already.
 	let filledFrom: string | null = null;
@@ -461,8 +508,13 @@
 		if (!detail) return;
 		publisher.publish(
 			detail,
-			{ ...form, labels: form.labels.map((l, i) => l.trim() || detail!.labels[i]) },
-			separate
+			{
+				...form,
+				labels: form.labels.map((l, i) => l.trim() || detail!.labels[i]),
+				recordings: picked
+			},
+			separate,
+			recs?.recordings ?? []
 		);
 	}
 </script>
@@ -488,11 +540,18 @@
 	{#if uploading}
 		<div class="busy">
 			<div>
-				<Progress
-					progress={publisher.total ? publisher.sent / publisher.total : 0}
-					message="Uploading {publisher.scanId === id ? '' : 'another scan, '}{publisher.current ||
-						'…'}: {fmtSize(publisher.sent)} of {fmtSize(publisher.total)}"
-				/>
+				{#if publisher.compressing}
+					<Progress
+						progress={publisher.compressing.progress}
+						message="Compressing the raw recording {publisher.compressing.name}…"
+					/>
+				{:else}
+					<Progress
+						progress={publisher.total ? publisher.sent / publisher.total : 0}
+						message="Uploading {publisher.scanId === id ? '' : 'another scan, '}{publisher.current ||
+							'…'}: {fmtSize(publisher.sent)} of {fmtSize(publisher.total)}"
+					/>
+				{/if}
 			</div>
 			<button onclick={() => publisher.cancelUpload()}>Cancel</button>
 		</div>
@@ -694,6 +753,59 @@
 			</div>
 		</section>
 
+		{#if recs}
+			<section>
+				<h2>Raw recordings</h2>
+				<p class="hint gap">
+					The lidar's data as it was recorded, before any mapping, for others to map again. Large
+					even compressed (about half), and in every download of the scan.
+				</p>
+				{#if recChoices.length}
+					<label class="check">
+						<input
+							type="checkbox"
+							bind:checked={withRecs}
+							disabled={uploading}
+							onchange={() => (touched = true)}
+						/>
+						Publish the raw recordings
+					</label>
+					{#if withRecs}
+						{#if !recs.linked.length && !existing?.recordings?.length}
+							<p class="hint">Tick those it was made from.</p>
+						{/if}
+						<ul class="recs">
+							{#each recChoices as r (r.id)}
+								<li>
+									<label class="check" title={r.folder || 'Online only: not on this computer'}>
+										<input
+											type="checkbox"
+											checked={form.recordings.includes(r.id)}
+											disabled={uploading}
+											onchange={(e) => pick(r.id, e.currentTarget.checked)}
+										/>
+										<span class="name">{r.name}</span>
+										<span class="about">
+											{[
+												started(r.id),
+												r.duration_s !== null && fmtDuration(r.duration_s),
+												fmtSize(recordingSize(r)),
+												r.online && 'online only'
+											]
+												.filter(Boolean)
+												.join(' · ')}
+										</span>
+									</label>
+								</li>
+							{/each}
+						</ul>
+					{/if}
+				{:else}
+					<p class="hint">No recordings (ROS 2 bags) were found in the scans folder.</p>
+				{/if}
+			</section>
+		{/if}
+
 		{#if account.editing || cover}
 			<section>
 				<h2>Cover photo</h2>
@@ -803,5 +915,25 @@
 		gap: 6px;
 		margin-top: 6px;
 		font-size: 13px;
+	}
+
+	.recs {
+		margin: 4px 0 0;
+		padding: 0;
+		list-style: none;
+
+		.name {
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+
+		.about {
+			margin-left: auto;
+			flex-shrink: 0;
+			color: $muted;
+			font-size: 12px;
+			font-variant-numeric: tabular-nums;
+		}
 	}
 </style>
