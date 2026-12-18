@@ -221,10 +221,10 @@ class Publisher {
 		return kept;
 	}
 
-	// Upload the prepared copies and write the document: a new online scan, or (existing) one
-	// published before, for which only what changed is uploaded; the files it no longer uses are
-	// then deleted.
-	async publish(detail: ScanDetailT, form: FormT, existing: CloudScanT | null) {
+	// Upload the prepared copies and write the document: a new online scan (separate, or never
+	// published), or the one published before, for which only what changed is uploaded; the files
+	// it no longer uses are then deleted.
+	async publish(detail: ScanDetailT, form: FormT, separate: boolean) {
 		const m = this.manifest;
 		if (!m || this.stage === 'uploading') return;
 		// As they are now: the Publish page of another scan can't change what this one uploads.
@@ -235,6 +235,11 @@ class Publisher {
 		try {
 			const { db, fs } = await firebase();
 			const { storage, st } = await fileStore();
+			// Which online scan is this one's, from the owner's list as it is now: one read as a
+			// visitor, or not read, lacks the hidden scans, and it would be published twice.
+			if (!cloud.loaded || !cloud.asOwner || cloud.error) await cloud.refresh();
+			if (cloud.error) throw new Error(`Couldn't read the online library: ${cloud.error}`);
+			const existing = separate ? null : (cloud.fromSource(detail.folder) ?? null);
 			// A retry carries on with the new scan it started; never with one published before (once
 			// "a separate new scan" is ticked, that one must stay as it is).
 			const retry = this.#target && !this.#target.existing ? this.#target.docId : null;
@@ -420,6 +425,9 @@ class Publisher {
 	}
 
 	#forget() {
+		// A new scan's upload that stopped part way has no document: nothing else would delete it.
+		const dropped = this.#target;
+		if (dropped && !dropped.existing) void removeUnused(dropped.docId, new Set()).catch(() => {});
 		this.#target = null;
 		this.#uploaded.clear();
 		this.#photoOf.clear();
@@ -428,3 +436,9 @@ class Publisher {
 }
 
 export const publisher = new Publisher();
+
+// A reload or closing the tab would stop an upload, and a new scan's would start over.
+if (typeof window !== 'undefined')
+	addEventListener('beforeunload', (e) => {
+		if (publisher.stage === 'uploading') e.preventDefault();
+	});

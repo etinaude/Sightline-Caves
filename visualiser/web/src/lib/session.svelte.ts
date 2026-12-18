@@ -510,9 +510,10 @@ class Session {
 
 export const session = new Session();
 
-// A reload or closing the tab would lose an unsaved edit (the page can't find its job again):
-// the browser asks first, as for the Info (info.svelte.ts). Unsaved as the scan's badge says.
+// A reload or closing the tab would lose an unsaved edit of a library scan (its page can't find
+// the job again; a merge's comes back from the address, restore()): the browser asks first, as
+// for the Info (info.svelte.ts). Unsaved as the scan's badge says.
 if (typeof window !== 'undefined')
 	addEventListener('beforeunload', (e) => {
-		if (session.jobId && !session.job.saved && session.changed) e.preventDefault();
+		if (session.source && !session.job.saved && session.changed) e.preventDefault();
 	});

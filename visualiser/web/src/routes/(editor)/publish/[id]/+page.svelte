@@ -152,22 +152,16 @@
 			m.smallPoints < FEW &&
 			m.options.some((o) => o.spacing < m.spacing && o.points > m.smallPoints)
 	);
-	// Not while markers are changing: what's published is them as kept. Nor before the online list
-	// is read: until then a scan published before looks new, and would be published twice.
+	// Not while markers are changing: what's published is them as kept.
 	let canPublish = $derived(
-		account.owner &&
-			Boolean(m) &&
-			cloud.loaded &&
-			!cloud.error &&
-			!uploading &&
-			!preparing &&
-			!tools.adding &&
-			!tools.saving
+		account.owner && Boolean(m) && !uploading && !preparing && !tools.adding && !tools.saving
 	);
 
-	// Opened while another scan was uploading: its copies are made once that ends.
+	// Opened while another scan was uploading: its copies are made once that ends, unless it failed
+	// (that's said below, so it isn't lost by going on with this one).
 	$effect(() => {
-		if (detail?.id === id && publisher.scanId !== id && publisher.stage !== 'uploading')
+		const stage = publisher.stage;
+		if (detail?.id === id && publisher.scanId !== id && stage !== 'uploading' && stage !== 'failed')
 			untrack(() => publisher.prepare(id, startSpacing(before)));
 	});
 
@@ -204,6 +198,9 @@
 	async function open(scanId: string) {
 		detail = null;
 		error = null;
+		shownFor = ''; // another scan's preview still downloading isn't this one's
+		previewError = null;
+		separate = false;
 		slid = null;
 		options = null;
 		touched = false;
@@ -213,6 +210,15 @@
 		}
 		try {
 			await drafts.flush(scanId); // its Info as just changed is what's published
+			if (drafts.dirty(scanId)) {
+				// The last save failed: what would go online is the Info before it, which may show
+				// where the entrance is after it was hidden.
+				error = {
+					title: "The Info isn't saved",
+					text: 'Save it on the Info tab (it says why it failed), then come back to publish.'
+				};
+				return;
+			}
 			const d = await apiJson<ScanDetailT>(`library/${scanId}`);
 			if (scanId !== id) return;
 			if (!d.viewable) {
@@ -239,7 +245,9 @@
 			chosen = publisher.scanId === scanId;
 			spacingFrom = before?.id ?? null;
 			const cm = chosen ? publisher.spacing : startSpacing(before);
-			if (publisher.scanId !== scanId || publisher.stage === 'idle' || publisher.stage === 'failed')
+			// Published before in this tab: ready again, to publish what's changed since.
+			const stage = publisher.stage;
+			if (publisher.scanId !== scanId || stage === 'idle' || stage === 'failed' || stage === 'done')
 				publisher.prepare(scanId, cm);
 		} catch (err) {
 			error = { title: "Couldn't open this scan", text: message(err) };
@@ -299,7 +307,7 @@
 	async function preview(scanId: string, asked: number, key: string) {
 		const manifest = m;
 		if (!manifest) return;
-		const current = () => key === shownFor; // not another spacing's, asked for since
+		const current = () => key === shownFor && scanId === id; // not another's, asked for since
 		previewError = null;
 		try {
 			const at = (f: string) => tokenUrl(`library/${scanId}/publish/${f}?spacing=${asked}`);
@@ -433,7 +441,7 @@
 		publisher.publish(
 			detail,
 			{ ...form, labels: form.labels.map((l, i) => l.trim() || detail!.labels[i]) },
-			existing
+			separate
 		);
 	}
 </script>
@@ -467,6 +475,11 @@
 			</div>
 			<button onclick={() => publisher.cancelUpload()}>Cancel</button>
 		</div>
+	{:else if publisher.stage === 'failed' && publisher.scanId !== id}
+		<p class="error" role="alert">Another scan's upload stopped: {publisher.error}</p>
+		<button class="primary" onclick={() => publisher.prepare(id, startSpacing(before))}>
+			Publish this scan instead
+		</button>
 	{:else if done && publisher.published}
 		<a class="button go" href="/scans/{publisher.slug}">
 			<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
