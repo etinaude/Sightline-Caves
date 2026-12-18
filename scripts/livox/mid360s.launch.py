@@ -65,9 +65,11 @@ def _launch(context):
 
     if _true(arg('record')):
         os.makedirs(out_dir, exist_ok=True)
+        # rosbag2 holds up to twice its cache in memory before writing (100 MiB by default, ~50 s
+        # of lidar), where the sync loop in env.sh can't reach it in a power cut. 4 MiB is ~1 s.
         actions.append(ExecuteProcess(
             cmd=['ros2', 'bag', 'record', '-s', 'mcap', '-o', os.path.join(out_dir, 'bag'),
-                 '--topics', '/livox/lidar', '/livox/imu'],
+                 '--max-cache-size', str(4 << 20), '--topics', '/livox/lidar', '/livox/imu'],
             output='screen',
         ))
     return actions

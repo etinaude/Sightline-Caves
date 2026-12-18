@@ -65,7 +65,8 @@ for example `./run.sh process`; `./run.sh --help` lists them.
 
 ### 📸 Scan
 
-On the rig, **press the button** to start recording and again to stop; wait for _Saving_ to end
+On the rig, **press the button** to start recording and **hold it for 2 s** to stop (a short
+press while recording only shows how, so a knock can't end it); wait for _Saving_ to end
 before pulling the battery. On a laptop, choose **Scan** and press Ctrl-C to stop.
 
 - **Hold the rig still for the first 10 s**, then walk slowly.
